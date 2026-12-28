@@ -13,6 +13,7 @@ namespace USceneGraph.Unity.Editor
         internal Action<VisualElement, GraphNode> PreviewControls;
         internal Action<VisualElement, VisualElement, GraphNode> EditControls;
         internal Action ToggleTrace;
+        internal Action<VisualElement, GraphNode> Breadcrumbs;
         internal bool Tracing;
         private readonly Action<string> _select;
         private readonly HashSet<string> _collapsed = new()
@@ -70,6 +71,7 @@ namespace USceneGraph.Unity.Editor
                 return;
             }
 
+            Breadcrumbs?.Invoke(_header, node);
             var heading = _header.Part("row");
             heading.Line(node.Key, "heading").name = "selection";
             if (_state != null)

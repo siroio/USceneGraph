@@ -64,6 +64,9 @@ namespace USceneGraph.Unity.Editor
         internal readonly List<GraphEdge> Edges = new();
         internal readonly List<string> Issues = new();
         private readonly HashSet<string> _issueSet = new(StringComparer.Ordinal);
+        private SceneCatalogAsset _source;
+        private int _revision;
+        internal bool IsCurrentCatalog => _source && UnityEditor.EditorUtility.GetDirtyCount(_source) == _revision;
         internal SceneRuntimeSnapshot Sample { get; private set; }
         internal SceneCatalog Catalog { get; private set; }
         internal GraphEdge LatestRun => Edges.Where(e => e.IsDirectRun)
@@ -116,6 +119,8 @@ namespace USceneGraph.Unity.Editor
         {
             var doc = new GraphDocument();
             if (!asset) return doc;
+            doc._source = asset;
+            doc._revision = UnityEditor.EditorUtility.GetDirtyCount(asset);
             var entries = asset.scenes ?? Array.Empty<SceneCatalogAsset.Entry>();
             for (int i = 0; i < entries.Length; i++)
             {

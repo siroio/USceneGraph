@@ -10,6 +10,9 @@ namespace USceneGraph.Unity.Editor
 {
     internal sealed partial class GraphPanel
     {
+        internal Action<SearchWindowContext, SceneGraphSearch> PresentSearch =
+            (context, provider) => SearchWindow.Open(context, provider);
+
         private SceneGraphSearch _picker;
         private string _pendingSelection;
 
@@ -51,7 +54,7 @@ namespace USceneGraph.Unity.Editor
                 _canvas.OnError?.Invoke(source == null ? "追加できるシーンはありません。" : "接続できるシーンはありません。");
                 return;
             }
-            SearchWindow.Open(context, _picker);
+            PresentSearch(context, _picker);
         }
 
         internal void PopulateSearch(SceneGraphSearch picker, string source, SceneLink kind, Vector2 point)

@@ -48,15 +48,21 @@ namespace USceneGraph.Unity.Editor
 
         internal static IEnumerable<GraphNode> Trace(GraphNode selected)
         {
-            var seen = new HashSet<GraphNode> { selected };
-            var queue = new Queue<GraphNode>();
-            queue.Enqueue(selected);
+            bool edit = !selected.IsScope && selected.State == null;
+            return Walk(new[] { selected }, selected.IsScope || edit, edit);
+        }
+
+        internal static IEnumerable<GraphNode> Required(IEnumerable<GraphNode> roots) =>
+            Walk(roots, downstream: true, edit: true);
+
+        private static IEnumerable<GraphNode> Walk(IEnumerable<GraphNode> roots, bool downstream, bool edit)
+        {
+            var queue = new Queue<GraphNode>(roots.Distinct());
+            var seen = new HashSet<GraphNode>(queue);
             while (queue.Count > 0)
             {
                 var node = queue.Dequeue();
                 yield return node;
-                bool edit = !selected.IsScope && selected.State == null;
-                bool downstream = selected.IsScope || edit;
                 foreach (var edge in downstream ? node.Outgoing : node.Incoming)
                 {
                     if (edit ? edge.Kind != Relation.Dependency : edge.Demand == null) continue;

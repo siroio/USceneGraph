@@ -19,6 +19,7 @@ namespace USceneGraph.Unity.Editor
         private bool _framing;
         private bool _framePending;
         private bool _overview;
+        private string _focusId;
         private bool? _mapPreference;
         private MiniMap _map;
         internal Action<bool> MapVisibilityChanged;
@@ -147,6 +148,7 @@ namespace USceneGraph.Unity.Editor
 
         internal void Highlight(GraphNode node)
         {
+            _focusId = node?.Id;
             if (node == null || !_nodes.TryGetValue(node.Id, out var visual) || selection.Contains(visual)) return;
             bool before = _synchronizing;
             _synchronizing = true;
@@ -196,7 +198,8 @@ namespace USceneGraph.Unity.Editor
             if (!(scale > 0)) return;
             _overview = false;
             var center = contentRect.center;
-            var anchor = selection.OfType<Node>().FirstOrDefault();
+            var anchor = _focusId != null && _nodes.TryGetValue(_focusId, out var current)
+                ? current : selection.OfType<Node>().FirstOrDefault();
             var position = anchor != null ? anchor.GetPosition().center :
                 contentViewContainer.WorldToLocal(this.LocalToWorld(center));
             UpdateViewTransform(center - position, Vector3.one);
@@ -207,8 +210,9 @@ namespace USceneGraph.Unity.Editor
             schedule.Execute(() =>
             {
                 if (!_nodes.TryGetValue(id, out var node) || !selection.Contains(node)) return;
-                if (!worldBound.Contains(node.worldBound.min) || !worldBound.Contains(node.worldBound.max))
-                    FrameSelection();
+                if (worldBound.Contains(node.worldBound.min) && worldBound.Contains(node.worldBound.max)) return;
+                if (selection.Count == 1) FrameSelection();
+                else ActualSize();
             });
         }
 
@@ -247,8 +251,14 @@ namespace USceneGraph.Unity.Editor
                 FrameAll();
                 // A whole-world frame in a docked tab can shrink labels to a few pixels.
                 // Keep the selected scene readable and offer a deliberate full overview.
-                bool focus = !_overview && scale < .74f && selection.Count == 1 && selection[0] is Node;
-                if (focus) FrameSelection();
+                bool focus = !_overview && scale < .74f && _focusId != null && _nodes.ContainsKey(_focusId);
+                if (focus)
+                {
+                    // FrameSelection frames every selected node. Keep the last scene legible
+                    // even for distant selections and while a tab is taking keyboard focus.
+                    if (selection.Count == 1 && selection[0] is Node) FrameSelection();
+                    else ActualSize();
+                }
                 ShowMap(_mapPreference ?? focus);
             }
             finally { _framing = false; }

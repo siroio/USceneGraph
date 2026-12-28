@@ -14,6 +14,7 @@ namespace USceneGraph.Unity.Editor
         private SceneGraphAuthoring _edit;
         internal Action<string> OnError;
         internal Action<string> FocusAfterEdit;
+        internal Action AddToWorkset;
         internal Action<string, SceneLink, Vector2> OpenSearch;
 
         internal void SetAuthoring(SceneGraphAuthoring edit)
@@ -192,6 +193,8 @@ namespace USceneGraph.Unity.Editor
         private Node[] SelectedNodes() => selection.OfType<Node>().Concat(selection.OfType<Group>()
             .SelectMany(g => g.containedElements.OfType<Node>())).Distinct().Where(n => !Model(n).Missing).ToArray();
 
+        internal IEnumerable<GraphNode> SelectedScenes() => SelectedNodes().Select(Model).Where(n => !n.IsScope);
+
         internal void GroupSelection()
         {
             if (_edit == null) return;
@@ -219,6 +222,7 @@ namespace USceneGraph.Unity.Editor
                 evt.menu.AppendAction("先読みを追加…", _ => OpenSearch?.Invoke(key, SceneLink.Preload, screen));
             }
             evt.menu.AppendSeparator();
+            evt.menu.AppendAction("作業セットに追加", _ => AddToWorkset?.Invoke());
             evt.menu.AppendAction("グループにまとめる", _ => GroupSelection());
             evt.menu.AppendAction("グループから外す", _ => UngroupSelection());
         }

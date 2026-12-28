@@ -19,8 +19,7 @@ namespace USceneGraph.Unity.Editor
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || document.Sample != null ||
                 string.IsNullOrWhiteSpace(group)) return false;
-            var nodes = document.Scenes.Values.Where(n => n.Layout.group == group)
-                .SelectMany(GraphQuery.Trace).Distinct().ToArray();
+            var nodes = GraphQuery.Required(document.Scenes.Values.Where(n => n.Layout.group == group)).ToArray();
             return nodes.Length != 0 && OpenAll(nodes);
         }
 

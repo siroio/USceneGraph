@@ -1,7 +1,7 @@
 {
   "name": "com.siroio.uscenegraph",
   "displayName": "USceneGraph",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "unity": "6000.3",
-  "description": "Author additive scene graphs, share ownership, preload nearby scenes and trace live owners in Unity."
+  "description": "Edit multi-scene worksets, share additive scenes, preload nearby scenes and trace live owners in Unity."
 }

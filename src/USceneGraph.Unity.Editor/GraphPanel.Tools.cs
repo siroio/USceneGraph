@@ -23,7 +23,11 @@ namespace USceneGraph.Unity.Editor
         private Label _testName;
         private readonly GraphPreview _preview = new();
         private bool _busy;
-        internal Action<string> StartTest;
+        internal Action<string> StartTest
+        {
+            get => _workset.StartTest;
+            set => _workset.StartTest = value;
+        }
         internal GraphPreview Preview => _preview;
 
         private void AddGraphTools(Toolbar bar)

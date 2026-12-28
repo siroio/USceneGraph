@@ -11,6 +11,7 @@ namespace USceneGraph.Unity.Editor
     public sealed class SceneGraphWindow : EditorWindow
     {
         [SerializeField] private SceneCatalogAsset catalog;
+        [SerializeField] private WorksetDraft workset = new();
         [SerializeField] private string testOnPlay;
         [SerializeField] private bool editRequested;
         [SerializeField] private string editSelection;
@@ -36,12 +37,18 @@ namespace USceneGraph.Unity.Editor
         [UnityEditor.Callbacks.OnOpenAsset]
         private static bool OpenCatalog(EntityId id, int line)
         {
-            if (EditorUtility.EntityIdToObject(id) is not SceneCatalogAsset asset) return false;
+            var item = EditorUtility.EntityIdToObject(id);
+            if (item is SceneWorkset set && set.catalog && !EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                ShowCatalog(set.catalog).UseWorkset(set);
+                return true;
+            }
+            if (item is not SceneCatalogAsset asset) return false;
             ShowCatalog(asset);
             return true;
         }
 
-        private static void ShowCatalog(SceneCatalogAsset asset)
+        private static SceneGraphWindow ShowCatalog(SceneCatalogAsset asset)
         {
             bool first = !HasOpenInstances<SceneGraphWindow>();
             var window = GetWindow<SceneGraphWindow>("Scene Graph");
@@ -58,6 +65,16 @@ namespace USceneGraph.Unity.Editor
                 if (!EditorApplication.isPlayingOrWillChangePlaymode) window._panel?.Edit(true);
             }
             window.Show();
+            return window;
+        }
+
+        internal void UseWorkset(SceneWorkset set)
+        {
+            UseCatalog(set.catalog);
+            workset.UseCatalog(set.catalog);
+            workset.Load(set);
+            workset.visible = true;
+            _panel?.ShowWorkset(set);
         }
 
         internal void UseCatalog(SceneCatalogAsset asset)
@@ -113,6 +130,8 @@ namespace USceneGraph.Unity.Editor
             EditorApplication.playModeStateChanged += ChangeMode;
             EditorApplication.projectChanged += Invalidate;
             EditorBuildSettings.sceneListChanged += Invalidate;
+            EditorSceneManager.sceneOpened += Opened;
+            EditorSceneManager.activeSceneChangedInEditMode += ActiveChanged;
             EditorSceneManager.sceneClosed += Changed;
             EditorSceneManager.sceneSaved += Changed;
             Undo.postprocessModifications += Edited;
@@ -134,6 +153,8 @@ namespace USceneGraph.Unity.Editor
             EditorApplication.playModeStateChanged -= ChangeMode;
             EditorApplication.projectChanged -= Invalidate;
             EditorBuildSettings.sceneListChanged -= Invalidate;
+            EditorSceneManager.sceneOpened -= Opened;
+            EditorSceneManager.activeSceneChangedInEditMode -= ActiveChanged;
             EditorSceneManager.sceneClosed -= Changed;
             EditorSceneManager.sceneSaved -= Changed;
             Undo.postprocessModifications -= Edited;
@@ -151,7 +172,7 @@ namespace USceneGraph.Unity.Editor
             {
                 _preferred = id;
                 _next = 0;
-            }, Refresh);
+            }, Refresh, workset);
             _panel.StartTest = StartTest;
             rootVisualElement.Add(_panel);
             Begin(EditorApplication.isPlaying);
@@ -182,6 +203,13 @@ namespace USceneGraph.Unity.Editor
             _panel?.Display(null, true);
         }
 
+        private void Opened(Scene scene, OpenSceneMode mode) => Changed(scene);
+
+        private void ActiveChanged(Scene previous, Scene next)
+        {
+            if (!_reading && !_play) _panel?.RefreshWorkset();
+        }
+
         private void Changed(Scene scene)
         {
             if (!_reading && (!scene.IsValid() || !EditorSceneManager.IsPreviewScene(scene))) Invalidate();
@@ -193,7 +221,7 @@ namespace USceneGraph.Unity.Editor
             foreach (var change in changes)
             {
                 var target = change.currentValue?.target;
-                if (target == catalog)
+                if (target == catalog || (workset.File && target == workset.File))
                 {
                     _catalogRevision = int.MinValue;
                     _next = 0;

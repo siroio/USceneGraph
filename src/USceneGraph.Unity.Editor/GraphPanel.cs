@@ -12,6 +12,10 @@ namespace USceneGraph.Unity.Editor
     {
         private readonly GraphCanvas _canvas;
         private readonly GraphInspector _inspector;
+        private readonly VisualElement _sidebar;
+        private readonly TabView _tabs;
+        private readonly Tab _selectionTab, _worksetTab;
+        private readonly WorksetView _workset;
         private readonly GraphQuery _query = new();
         private readonly ObjectField _catalog;
         private readonly DropdownField _hosts;
@@ -30,12 +34,14 @@ namespace USceneGraph.Unity.Editor
         private readonly List<Guid> _ids = new();
         private readonly Action<Guid> _switch;
         private string _selected;
+        private readonly List<(string Id, GraphArea Area, string Search)> _trail = new();
         private bool _play;
         internal string SelectionId => _selected;
         internal bool Editing => _query.Authoring;
         internal GraphDocument Document { get; private set; }
 
-        internal GraphPanel(Action<SceneCatalogAsset> change, Action<Guid> switchHost, Action refresh)
+        internal GraphPanel(Action<SceneCatalogAsset> change, Action<Guid> switchHost, Action refresh,
+            WorksetDraft draft = null)
         {
             _switch = switchHost;
             AddToClassList("usg");
@@ -132,11 +138,44 @@ namespace USceneGraph.Unity.Editor
             _canvas.MapVisibilityChanged = map.SetValueWithoutNotify;
             map.RegisterValueChangedCallback(e => _canvas.ToggleMap(e.newValue));
             bottom.Append(new ToolbarButton(_canvas.Arrange) { text = "整列", tooltip = "依存順に再配置。編集時は位置をカタログに反映します。" });
-            _inspector = split.Append(new GraphInspector(Navigate));
+            _sidebar = split.Part("sidebar");
+            _tabs = _sidebar.Append(new TabView { name = "detail-tabs" });
+            _selectionTab = _tabs.Append(new Tab("選択シーン"));
+            _worksetTab = _tabs.Append(new Tab("作業セット") { name = "workset-tab" });
+            foreach (var item in new[] { _tabs.contentContainer, _selectionTab.contentContainer, _worksetTab.contentContainer })
+            {
+                item.style.flexGrow = 1;
+                item.style.minHeight = 0;
+            }
+            _inspector = _selectionTab.Append(new GraphInspector(Navigate));
+            _workset = _worksetTab.Append(new WorksetView(draft ?? new WorksetDraft(),
+                _canvas.SelectedScenes, Jump, refresh));
+            _canvas.AddToWorkset = () =>
+            {
+                var nodes = _canvas.SelectedScenes().ToArray();
+                ShowWorkset();
+                _workset.SetMembers(nodes, true);
+            };
+            _tabs.activeTabChanged += (_, tab) =>
+            {
+                if (!_play) _workset.SetVisible(tab == _worksetTab);
+            };
+            _inspector.Breadcrumbs = ShowTrail;
             _inspector.ToggleTrace = () => SetView(_query.Area == GraphArea.Owners ? GraphArea.All : GraphArea.Owners);
             ConfigureSearch();
             _inspector.PreviewControls = PreviewControls;
         }
+
+        internal void ShowWorkset(SceneWorkset asset = null)
+        {
+            if (_play) return;
+            if (!_details.value) _details.value = true;
+            if (asset) _workset.Load(asset);
+            _tabs.activeTab = _worksetTab;
+            _workset.SetVisible(true);
+        }
+
+        internal void RefreshWorkset() => _workset.Refresh();
 
         private void CreateCatalog()
         {
@@ -170,7 +209,19 @@ namespace USceneGraph.Unity.Editor
                 _references.SetValueWithoutNotify(_query.References = !play);
                 _claims.SetValueWithoutNotify(_query.Claims = true);
             }
+            if (_play != play)
+            {
+                _inspector.RemoveFromHierarchy();
+                if (play) _sidebar.Add(_inspector);
+                else _selectionTab.Add(_inspector);
+                _tabs.style.display = play ? DisplayStyle.None : DisplayStyle.Flex;
+            }
             _play = play;
+            if (!play)
+            {
+                _workset.UseCatalog(asset);
+                _tabs.activeTab = _workset.Visible ? _worksetTab : _selectionTab;
+            }
             _mode.text = play ? "再生中" : "";
             _dependencies.text = play ? "必須定義" : "必須";
             _preloads.text = play ? "先読み候補" : "先読み";
@@ -210,6 +261,7 @@ namespace USceneGraph.Unity.Editor
             Document = doc;
             if (reset)
             {
+                _trail.Clear();
                 _selected = restoreSelection;
                 _query.Area = doc?.Scenes.Count > 60 ? GraphArea.Nearby : GraphArea.All;
                 _area.SetValueWithoutNotify(_area.choices[(int)_query.Area]);
@@ -227,7 +279,10 @@ namespace USceneGraph.Unity.Editor
                         n.Incoming.Count(e => e.Demand != null))
                     .ThenBy(n => n.Key, StringComparer.Ordinal).FirstOrDefault()?.Id;
             bool reveal = UpdateTracking(doc, reset);
+            if (reveal) _trail.Clear();
+            else _trail.RemoveAll(entry => doc?.Find(entry.Id) == null);
             Redraw(reset, false);
+            _workset.Display(_play ? null : doc);
             if (reveal || edited) _canvas.Reveal(_selected);
         }
 
@@ -245,15 +300,68 @@ namespace USceneGraph.Unity.Editor
             Redraw(false, true);
         }
 
-        private void Navigate(string id)
+        private void Jump(string id)
         {
-            if (_query.Area == GraphArea.Owners) SetView(GraphArea.All);
             Select(id);
             _canvas.Reveal(id);
         }
 
+        // This is the inspection path, never a second source of ownership information.
+        internal void Navigate(string id)
+        {
+            if (Document?.Find(id) == null || _selected == id) return;
+            var previous = _trail.FindIndex(entry => entry.Id == id);
+            if (previous >= 0)
+            {
+                ReturnTo(previous);
+                return;
+            }
+            if (Document.Find(_selected) != null)
+            {
+                _trail.Add((_selected, _query.Area, _query.Text));
+                if (_trail.Count > 32) _trail.RemoveAt(0);
+            }
+            if (_play) Tracking(false);
+            ClearSearch();
+            SetArea(_query.Area == GraphArea.Nearby ? GraphArea.Nearby : GraphArea.All);
+            _selected = id;
+            Redraw(false, false);
+            _canvas.Reveal(id);
+        }
+
+        private void ShowTrail(VisualElement header, GraphNode current)
+        {
+            if (_trail.Count == 0) return;
+            var bar = header.Append(new Toolbar { name = "inspection-path", tooltip = "詳細欄の移動履歴。選ぶと絞り込みも戻ります。" });
+            var crumbs = bar.Append(new ToolbarBreadcrumbs());
+            // Keep the most recent hops in the narrow inspector. Returning reveals earlier hops.
+            for (int i = Math.Max(0, _trail.Count - 2); i < _trail.Count; i++)
+            {
+                int index = i;
+                var node = Document?.Find(_trail[i].Id);
+                if (node != null) crumbs.PushItem(node.Key, () => ReturnTo(index));
+            }
+            crumbs.PushItem(current.Key);
+        }
+
+        internal void ReturnTo(int index)
+        {
+            if (index < 0 || index >= _trail.Count) return;
+            var entry = _trail[index];
+            _trail.RemoveRange(index, _trail.Count - index);
+            if (Document?.Find(entry.Id) == null) return;
+            if (_play) Tracking(false);
+            _selected = entry.Id;
+            SetArea(entry.Area);
+            _query.Text = entry.Search;
+            _search.SetValueWithoutNotify(entry.Search);
+            Redraw(false, false);
+            _canvas.Reveal(_selected);
+        }
+
         internal void Select(string id)
         {
+            _trail.Clear();
             var node = Document?.Find(id);
             if (node == null) return;
             if (_play && id != _current?.To.Id) Tracking(false);
@@ -278,6 +386,7 @@ namespace USceneGraph.Unity.Editor
 
         internal void Search(string text)
         {
+            _trail.Clear();
             _query.Text = text ?? "";
             if (_play && !string.IsNullOrEmpty(_query.Text)) Tracking(false);
             _search.SetValueWithoutNotify(_query.Text);
