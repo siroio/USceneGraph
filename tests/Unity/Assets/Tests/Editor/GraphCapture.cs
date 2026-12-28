@@ -38,8 +38,17 @@ namespace USceneGraph.Tests
                     ?? graph.Scenes[e.key].Index);
                 yield return Save(GraphDocument.Authoring(asset, entries), "scene/A", "edit");
                 yield return Save(graph, id, "docked-live");
+                yield return Save(graph, id, "list-live");
+                yield return Save(graph, id, "route");
+                yield return Save(graph, id, "route-compact");
             }
-            bool compact = name is "docked" or "docked-live" or "workset-compact";
+            if (name == "authoring")
+            {
+                yield return Save(graph, id, "list", catalog);
+                yield return Save(graph, id, "list-compact", catalog);
+            }
+            bool listing = name.StartsWith("list", StringComparison.Ordinal);
+            bool compact = name is "docked" or "docked-live" || name.EndsWith("-compact", StringComparison.Ordinal);
             int width = compact ? 840 : 1440, height = name == "workset-compact" ? 440 : compact ? 540 : 820;
             var target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
             var settings = ScriptableObject.CreateInstance<PanelSettings>();
@@ -71,9 +80,16 @@ namespace USceneGraph.Tests
                     AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.GraphCatalog));
                 if (graph.Sample != null) panel.Hosts(new[] { graph.Sample.RuntimeId }, graph.Sample.RuntimeId);
                 panel.Display(graph, true);
-                if (name is "authoring" or "docked" or "workset" or "workset-compact") panel.Edit(true);
+                if (name is "authoring" or "docked" or "workset" or "workset-compact" or "list" or "list-compact") panel.Edit(true);
                 if (name == "docked") panel.Q<UnityEditor.UIElements.ToolbarToggle>("settings").value = true;
                 panel.Select(id);
+                if (listing)
+                {
+                    panel.Browse(true);
+                    if (compact) panel.Search("Area.unity");
+                }
+                if (name is "route" or "route-compact")
+                    panel.TraceReason(graph.Scenes["Terrain"].Reasons.Single(r => r.Origin.Key == "Quest"));
                 if (name is "owners" or "origin") panel.SetView(GraphArea.Owners);
                 if (name == "origin") panel.Navigate(graph.Scopes.Values.Single(s => s.Key == "Quest").Id);
                 if (name is "workset" or "workset-compact")
@@ -83,14 +99,43 @@ namespace USceneGraph.Tests
                 // docked EditorWindow test covers the actual map and both zoom modes.
                 canvas.ToggleMap(false);
                 double timeout = EditorApplication.timeSinceStartup + 2;
-                bool AllVisible() => canvas.worldBound.width > 0 && canvas.graphElements.ToList()
-                    .Where(e => !compact || e.name == id)
+                bool AllVisible() => listing ? panel.Q<GraphTable>().worldBound.width > 0 :
+                    canvas.worldBound.width > 0 && canvas.graphElements.ToList()
+                    .Where(e => !compact || name == "route-compact" || e.name == id)
                     .Where(e => e is Node or Group)
                     .All(n => canvas.worldBound.Contains(n.worldBound.min) && canvas.worldBound.Contains(n.worldBound.max));
                 while (!AllVisible() && EditorApplication.timeSinceStartup < timeout) yield return null;
                 for (int i = 0; i < 5; ++i) yield return null;
                 Assert.That(AllVisible(), Is.True, "the initial frame should contain the selection or all nodes when they fit");
-                Debug.Log($"USG-RENDER {name} {root.layout} {panel.layout} {panel.Q(id).worldBound}");
+                if (name is "route" or "route-compact")
+                {
+                    Assert.That(canvas.scale, Is.GreaterThanOrEqualTo(.75f));
+                    Assert.That(canvas.edges.ToList().All(edge =>
+                        edge.output.worldBound.xMax <= edge.input.worldBound.xMin), "wires run forward between nodes");
+                    Assert.That(panel.Query<Label>(className: "reason-path").ToList().Count, Is.EqualTo(1));
+                    Assert.That(panel.Q<Label>("aggregate-demand")?.text, Does.Contain("A → Terrain の Run"));
+                    var nodeWidth = canvas.Q<Node>("scene/A").style.width;
+                    panel.Display(graph, false);
+                    Assert.That(canvas.Q<Node>("scene/A").style.width, Is.EqualTo(nodeWidth),
+                        "the next live sample must not replace the compact layout for one frame");
+                    yield return null;
+                }
+                var focus = listing ? panel.Q("scene-list") : panel.Q(id);
+                Debug.Log($"USG-RENDER {name} {root.layout} {panel.layout} {focus.worldBound}");
+                if (listing)
+                {
+                    var list = panel.Q<GraphTable>();
+                    Assert.That(list.worldBound.height, Is.GreaterThan(220));
+                    Assert.That(list.Query<Label>().ToList().Any(l => l.text == "B"), "list rendered actual cells");
+                    Assert.That(list.itemsSource.Count, Is.EqualTo(compact ? 2 : graph.Nodes.Count()));
+                    if (name == "list-live")
+                    {
+                        var text = list.Query<Label>().ToList().Select(l => l.text).ToList();
+                        Assert.That(text, Does.Contain("← A, B").Or.Contain("← B, A"));
+                        Assert.That(text, Does.Contain("→ A"));
+                        Assert.That(text.Any(t => t != null && t.Contains("App/World") && t.Contains("App/Quest")));
+                    }
+                }
                 if (name.StartsWith("workset"))
                 {
                     var pane = panel.Q<WorksetView>();
@@ -114,7 +159,7 @@ namespace USceneGraph.Tests
                 if (name == "live") yield return PointerInteraction(panel);
                 if (compact)
                 {
-                    Assert.That(canvas.scale, Is.GreaterThanOrEqualTo(.75f));
+                    if (!listing) Assert.That(canvas.scale, Is.GreaterThanOrEqualTo(.75f));
                     foreach (var toolbar in new[] { "commands", "view-options", "navigation", "authoring" })
                     {
                         var bar = panel.Q(toolbar);

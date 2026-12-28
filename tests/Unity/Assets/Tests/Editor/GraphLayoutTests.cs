@@ -88,6 +88,21 @@ namespace USceneGraph.Tests
         }
 
         [Test]
+        public void ObjectPathAndQualifiedFieldSearchFindBothEndsOfTheSavedReference()
+        {
+            var source = new GraphNode { Key = "East" };
+            var target = new GraphNode { Key = "West" };
+            var edge = new GraphEdge { From = source, To = target, Kind = Relation.Serialized,
+                Location = new SceneLocation { ObjectPath = "World/Gate", Component = "DoorLink", Field = "destination" } };
+            source.Outgoing.Add(edge);
+            target.Incoming.Add(edge);
+            var nodes = new[] { source, target, new GraphNode { Key = "Terrain" } };
+            foreach (var search in new[] { "World/Gate", "DoorLink", "destination", "  doorlink.DESTINATION " })
+                Assert.That(GraphQuery.Matches(nodes, search), Is.EquivalentTo(new[] { source, target }));
+            Assert.That(GraphQuery.Matches(nodes, "DoorLink.other"), Is.Empty);
+        }
+
+        [Test]
         public void BoundedViewCanFindAMatchOutsideTheInitialWindow()
         {
             var doc = new GraphDocument();

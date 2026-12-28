@@ -344,6 +344,129 @@ namespace USceneGraph.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator PanelSearchNavigatesToTheListAndAcceptsTheMatchingRow()
+        {
+            var window = CreateTestGraph();
+            try
+            {
+                var panel = window.rootVisualElement.Q<GraphPanel>();
+                window.UseCatalog(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog));
+                yield return Until(() => panel?.Document?.Scenes.Count == 4, "searchable catalog");
+                if (!GraphCapture.NativeWindows)
+                {
+                    panel.Search("West/Area");
+                    panel.Browse(true);
+                    panel.RevealRow();
+                }
+                else
+                {
+                    var search = panel.Q<ToolbarSearchField>("search");
+                    yield return Until(() => search.worldBound.width > 0, "search field");
+                    VisualElement Focused() => panel.panel.focusController.focusedElement as VisualElement;
+                    void Key(VisualElement target, KeyCode code, EventModifiers modifiers = EventModifiers.None)
+                    {
+                        var key = new Event { type = EventType.KeyDown, keyCode = code, modifiers = modifiers };
+                        using var down = KeyDownEvent.GetPooled(key);
+                        down.target = target;
+                        target.SendEvent(down);
+                    }
+                    Key(panel, KeyCode.F, Application.platform == RuntimePlatform.OSXEditor
+                        ? EventModifiers.Command : EventModifiers.Control);
+                    yield return null;
+                    Assert.That(Focused() == search || Focused() != null && search.Contains(Focused()),
+                        "Ctrl/Cmd+F focuses only this search field");
+                    search.value = "Area.unity";
+                    Key(search.Q<TextField>(), KeyCode.DownArrow);
+                    yield return null;
+                    var list = panel.Q<GraphTable>();
+                    Assert.That(list?.Count, Is.EqualTo(2), "Down opens the list");
+                    Assert.That(Focused() == list || Focused() != null && list.Contains(Focused()),
+                        "keyboard focus moved to the list");
+                    // focusController.focusedElement is retargeted to the composite root.
+                    // The native keyboard manipulator receives events on the scroll content.
+                    var content = list.Q<ScrollView>().contentContainer;
+                    Assert.That(panel.SelectionId, Is.EqualTo("scene/A"));
+                    using (var move = NavigationMoveEvent.GetPooled(Vector2.down))
+                    {
+                        move.target = content;
+                        content.SendEvent(move);
+                    }
+                    Assert.That(panel.SelectionId, Is.EqualTo("scene/B"), "Unity moved the highlighted row");
+                    using var submit = NavigationSubmitEvent.GetPooled();
+                    submit.target = content;
+                    content.SendEvent(submit);
+                    yield return null;
+                }
+                Assert.That(panel.Q<ToolbarToggle>("browse").value, Is.False);
+                Assert.That(panel.SelectionId, Is.EqualTo("scene/B"));
+                Assert.That(panel.Q<GraphCanvas>().selection.Single(), Is.SameAs(panel.Q<Node>("scene/B")));
+                Debug.Log("USG-TEST panel search, list and submit revealed West");
+            }
+            finally { CloseGraph(window); }
+        }
+
+        [UnityTest]
+        public IEnumerator DoubleNamedSceneCanBeChosenAfterSortingAndThenOpenedInGraphView()
+        {
+            var window = CreateTestGraph();
+            try
+            {
+                var asset = AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog);
+                window.UseCatalog(asset);
+                var root = window.rootVisualElement;
+                var panel = root.Q<GraphPanel>();
+                yield return Until(() => panel?.Document?.Scenes.Count == 4, "World catalog");
+                if (!GraphCapture.NativeWindows)
+                {
+                    panel.Browse(true);
+                    panel.Search("Area.unity");
+                    var table = panel.Q<GraphTable>();
+                    Assert.That(table.Count, Is.EqualTo(2));
+                    table.SetSelection(1);
+                }
+                else
+                {
+                    window.position = new Rect(12, 12, 840, 540);
+                    var toggle = panel.Q<ToolbarToggle>("browse");
+                    yield return Until(() => toggle.worldBound.width > 0, "list toggle");
+                    var click = toggle.worldBound.center;
+                    yield return Drag(toggle, click, click);
+                    var table = panel.Q<GraphTable>();
+                    Assert.That(table, Is.Not.Null);
+                    panel.Q<ToolbarSearchField>("search").value = "Area.unity";
+                    yield return Until(() => table.Count == 2 && table.worldBound.width > 0, "two areas");
+                    table.sortColumnDescriptions.Add(new SortColumnDescription("key", SortDirection.Descending));
+                    Label Cell(string key) => table.Query<Label>().ToList().FirstOrDefault(l => l.text == key);
+                    yield return Until(() => Cell("B")?.worldBound.yMin < Cell("A")?.worldBound.yMin, "descending key sort");
+                    click = Cell("B").worldBound.center;
+                    yield return Drag(root.panel.Pick(click), click, click);
+                    Assert.That(panel.SelectionId, Is.EqualTo("scene/B"), "visual row B is the western area");
+                    panel.Display(panel.Document, false);
+                    yield return null;
+                    Assert.That(((GraphNode)table.selectedItem).Key, Is.EqualTo("B"), "sorting survives a live refresh");
+                    panel.Search("West/Area");
+                    panel.Search("Area.unity");
+                    Assert.That(table.selectedIndex, Is.EqualTo(0), "search selects the top visible row");
+                    Assert.That(panel.SelectionId, Is.EqualTo("scene/B"), "the top row follows the native sort");
+                    Assert.That(panel.Q<ToolbarSearchField>("search").value, Is.EqualTo("Area.unity"));
+                }
+                Assert.That(panel.Q<GraphInspector>().Q<TextField>("key").value, Is.EqualTo("B"));
+                if (GraphCapture.NativeWindows)
+                {
+                    var jump = root.Q<ToolbarButton>("reveal-row");
+                    var point = jump.worldBound.center;
+                    yield return Drag(jump, point, point);
+                }
+                else panel.RevealRow();
+                Assert.That(panel.Q<ToolbarToggle>("browse").value, Is.False);
+                Assert.That(panel.Q<GraphCanvas>().selection.Single(), Is.SameAs(panel.Q<Node>("scene/B")));
+                Assert.That(panel.Q<Button>("test-play").enabledSelf, Is.True);
+                Debug.Log("USG-TEST selected West/Area from the list and revealed B in GraphView");
+            }
+            finally { CloseGraph(window); }
+        }
+
         internal static IEnumerator Drag(VisualElement target, Vector2 start, Vector2 end, System.Action whilePressed = null)
         {
             var pointer = new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = start };

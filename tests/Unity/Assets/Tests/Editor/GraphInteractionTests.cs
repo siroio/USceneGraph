@@ -42,6 +42,81 @@ namespace USceneGraph.Tests
         }
 
         [Test]
+        public void SceneListFindsSameNamedAssetsWithoutNeighborsAndRevealsTheChosenOne()
+        {
+            _panel.Browse(true);
+            var list = _panel.Q<MultiColumnListView>("scene-list");
+            Assert.That(list.sortingMode, Is.EqualTo(ColumnSortingMode.Default));
+            Assert.That(list.itemsSource.Count, Is.EqualTo(4));
+            _panel.Search("Area.unity");
+            Assert.That(list.itemsSource.Cast<GraphNode>().Select(n => n.Path),
+                Is.EquivalentTo(new[] { Paths.East, Paths.West }));
+            int west = list.itemsSource.IndexOf(_panel.Document.Scenes["B"]);
+            list.SetSelection(west);
+            Assert.That(_panel.SelectionId, Is.EqualTo("scene/B"));
+            Assert.That(_panel.Q<Label>("selection").text, Is.EqualTo("B"));
+            Assert.That(_panel.Q<ToolbarSearchField>("search").value, Is.EqualTo("Area.unity"));
+            Refresh();
+            Assert.That(list.selectedItem, Is.SameAs(_panel.Document.Scenes["B"]));
+            _panel.RevealRow();
+            Assert.That(_panel.Q<ToolbarToggle>("browse").value, Is.False);
+            Assert.That(_panel.Q<ToolbarSearchField>("search").value, Is.Empty);
+            Assert.That(_canvas.selection.Single(), Is.SameAs(Node("B")));
+            _panel.Browse(true);
+            Assert.That(_panel.Q<ToolbarSearchField>("search").value, Is.EqualTo("Area.unity"));
+            Assert.That(list.itemsSource.Count, Is.EqualTo(2));
+            Assert.That(((GraphNode)list.selectedItem).Key, Is.EqualTo("B"));
+            _panel.RevealRow();
+            _panel.Search("Terrain");
+            _panel.Browse(true);
+            Assert.That(_panel.SelectionId, Is.EqualTo("scene/Terrain"), "a new graph search takes priority");
+        }
+
+        [Test]
+        public void NoListResultsNeverLeavesAnActionPointingAtThePreviousRow()
+        {
+            _panel.Edit(true);
+            _panel.Browse(true);
+            _panel.Search("does-not-exist");
+            Assert.That(_panel.Q<MultiColumnListView>().itemsSource.Count, Is.Zero);
+            Assert.That(_panel.Q<Button>("test-play"), Is.Null);
+            Assert.That(_panel.Q<ToolbarButton>("reveal-row").enabledSelf, Is.False);
+            _panel.RevealRow();
+            Assert.That(_panel.Q<ToolbarToggle>("browse").value, Is.True);
+            _panel.Search("West/Area");
+            Assert.That(_panel.SelectionId, Is.EqualTo("scene/B"));
+            Assert.That(_panel.Q<GraphInspector>().Q<TextField>("key").value, Is.EqualTo("B"));
+            _panel.FilterRows(GraphRowFilter.Problems);
+            Assert.That(_panel.Q<MultiColumnListView>().itemsSource.Count, Is.Zero);
+            _panel.FilterRows(GraphRowFilter.All);
+            Assert.That(_panel.Q<Label>("selection").text, Is.EqualTo("B"));
+        }
+
+        [Test]
+        public void SceneListReachesRowsPastTheGraphLimitAndKeepsSelectionOnRefresh()
+        {
+            var doc = new GraphDocument();
+            for (int i = 0; i < 1200; i++)
+            {
+                string key = $"Area{i:0000}";
+                doc.Scenes[key] = new GraphNode { Key = key, Path = "World/" + key };
+            }
+            _panel.Browse(true);
+            _panel.Display(doc, true);
+            _panel.Search("Area");
+            var list = _panel.Q<MultiColumnListView>("scene-list");
+            Assert.That(list.itemsSource.Count, Is.EqualTo(1200));
+            Assert.That(_canvas.nodes.ToList(), Is.Empty, "a hidden graph must not rebuild hundreds of controls");
+            list.SetSelection(list.itemsSource.IndexOf(doc.Scenes["Area1199"]));
+            Assert.That(_panel.SelectionId, Is.EqualTo("scene/Area1199"));
+            _panel.Display(doc, false);
+            Assert.That(list.selectedItem, Is.SameAs(doc.Scenes["Area1199"]));
+            _panel.RevealRow();
+            Assert.That(_canvas.selection.Single(), Is.SameAs(Node("Area1199")));
+            Assert.That(_canvas.nodes.ToList().Count, Is.LessThanOrEqualTo(150));
+        }
+
+        [Test]
         public void EditablePortsUseGraphViewAndDoNotPermitReferenceEditsOrRequiredCycles()
         {
             Assert.That(_canvas.Q<Port>("out-preload"), Is.Null);
@@ -168,6 +243,30 @@ namespace USceneGraph.Tests
                 Assert.That(scenes.Any(e => e.content.tooltip == Paths.Audio || e.content.tooltip == Paths.Bootstrap), Is.False);
                 Assert.That(scenes.Single(e => e.content.tooltip == Paths.East).name, Does.Contain("East"));
                 Assert.That(scenes.Single(e => e.content.tooltip == Paths.West).name, Does.Contain("West"));
+            }
+            finally { Object.DestroyImmediate(picker); }
+        }
+
+        [Test]
+        public void AddingFromTheListUsesAutomaticPositionsAndRevealsTheNewScene()
+        {
+            _panel.Edit(true);
+            _panel.Browse(true);
+            _panel.FilterRows(GraphRowFilter.Problems);
+            var picker = ScriptableObject.CreateInstance<SceneGraphSearch>();
+            var context = new SearchWindowContext(Vector2.zero);
+            try
+            {
+                _panel.PopulateSearch(picker, null, default, Vector2.zero);
+                var option = picker.CreateSearchTree(context).Single(e => e.content.tooltip == Paths.Plain);
+                Assert.That(picker.OnSelectEntry(option, context), Is.True);
+                Refresh();
+                var added = _asset.scenes.Single(e => e.assetPath == Paths.Plain);
+                Assert.That(added.layout.positioned, Is.False);
+                var table = _panel.Q<GraphTable>();
+                Assert.That(table.Filter, Is.EqualTo(GraphRowFilter.All));
+                Assert.That(((GraphNode)table.selectedItem).Path, Is.EqualTo(Paths.Plain));
+                Assert.That(_panel.SelectionId, Is.EqualTo("scene/" + added.key));
             }
             finally { Object.DestroyImmediate(picker); }
         }

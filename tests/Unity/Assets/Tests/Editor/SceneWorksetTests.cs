@@ -53,6 +53,57 @@ namespace USceneGraph.Tests
             .Select(s => $"{s.path} / {s.isLoaded} / {s.isActive}").ToArray();
 
         [UnityTest]
+        public IEnumerator AddBothFilteredListRowsToTheWorksetWithoutChangingTheOpenScenes()
+        {
+            var window = CreateTestGraph();
+            try
+            {
+                var root = window.rootVisualElement;
+                var panel = root.Q<GraphPanel>();
+                window.UseCatalog(_catalog);
+                yield return Until(() => panel?.Document?.Scenes.Count == 4, "workset list");
+                if (GraphCapture.NativeWindows) window.position = new Rect(20, 20, 840, 540);
+                var before = Setup();
+                panel.Browse(true);
+                panel.Search("Area.unity");
+                var table = panel.Q<GraphTable>();
+                table.SetSelection(new[] { 0, 1 });
+                panel.Display(panel.Document, false);
+                Assert.That(table.SelectedScenes().Select(n => n.Path), Is.EquivalentTo(new[] { Paths.East, Paths.West }));
+                var add = root.Q<Button>("add-rows");
+                Assert.That(add.enabledSelf);
+                if (GraphCapture.NativeWindows)
+                {
+                    yield return Until(() => add.worldBound.width > 0 && root.panel.Pick(add.worldBound.center) == add,
+                        "add filtered scenes directly from the list");
+                    var point = add.worldBound.center;
+                    yield return Drag(add, point, point);
+                }
+                else panel.AddSelectionToWorkset();
+                Assert.That(root.Q<TabView>("detail-tabs").activeTab, Is.SameAs(root.Q<Tab>("workset-tab")));
+                Assert.That(root.Q<DropdownField>("workset-active").choices, Is.EquivalentTo(new[] { "A", "B", "Terrain" }));
+                Assert.That(Setup(), Is.EqualTo(before), "a draft must not open any scenes");
+                Assert.That(table.Count, Is.EqualTo(2));
+                panel.FilterRows(GraphRowFilter.Open);
+                Assert.That(table.Count, Is.Zero);
+                Assert.That(add.enabledSelf, Is.False);
+                EditorSceneManager.OpenScene(Paths.West, OpenSceneMode.Additive);
+                panel.Display(panel.Document, false);
+                Assert.That(table.Count, Is.EqualTo(1));
+                Assert.That(panel.SelectionId, Is.EqualTo("scene/B"));
+                panel.Navigate("scene/Terrain");
+                Assert.That(panel.Q("inspection-path"), Is.Not.Null);
+                panel.ReturnTo(0);
+                Assert.That(table.Filter, Is.EqualTo(GraphRowFilter.Open));
+                Assert.That(table.Count, Is.EqualTo(1));
+                Assert.That(panel.SelectionId, Is.EqualTo("scene/B"));
+                Assert.That(root.Q<UnityEditor.UIElements.ToolbarSearchField>("search").value, Is.EqualTo("Area.unity"));
+                Debug.Log("USG-TEST selected two list rows, staged A, B and shared Terrain, restored the filtered list");
+            }
+            finally { CloseGraph(window); }
+        }
+
+        [UnityTest]
         public IEnumerator AddSelectedScenesInTheNativeWorksetTabAndSeeTheActualSceneSetup()
         {
             var window = CreateTestGraph();

@@ -72,7 +72,7 @@ foreach ($mode in @('EditMode', 'PlayMode')) {
     }
     Select-String -LiteralPath $log -Pattern '^USG-TEST' | ForEach-Object Line
     if ($CaptureGraphs -and $mode -eq 'EditMode') {
-        foreach ($view in @('edit', 'live', 'owners', 'origin', 'held', 'released', 'blocked', 'authoring', 'docked', 'docked-live', 'workset', 'workset-compact', 'preload', 'sources', 'tracking')) {
+        foreach ($view in @('edit', 'live', 'owners', 'origin', 'held', 'released', 'blocked', 'authoring', 'docked', 'docked-live', 'workset', 'workset-compact', 'list', 'list-compact', 'list-live', 'route', 'route-compact', 'preload', 'sources', 'tracking')) {
             $file = Get-Item -LiteralPath (Join-Path $output "graph-$view.png")
             if ($file.Length -eq 0 -or $file.LastWriteTimeUtc -lt $started) { throw "Missing graph capture for $view" }
             Write-Output $file.FullName

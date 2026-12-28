@@ -240,6 +240,9 @@ namespace USceneGraph.Tests
                     ScenePreloadState.Held, "automatic Hold in the second ring");
                 Assert.That(panel.Document.Scenes["B"].State.Phase, Is.EqualTo(ScenePhase.Held));
                 Assert.That(panel.Document.Scenes["B"].State.Owners.Single().OwnerPath, Is.EqualTo("App/AutoPreload"));
+                var heldList = new GraphTable(true, _ => { }, () => { }) { Filter = GraphRowFilter.Preloaded };
+                heldList.Display(panel.Document, "", null, true, false);
+                Assert.That(heldList.itemsSource.Cast<GraphNode>().Select(n => n.Key), Is.EquivalentTo(new[] { "B", "Audio" }));
                 var inherited = Retention.Explain(panel.Document.Scenes["Terrain"])
                     .Single(reason => reason.Path == "App/AutoPreload → B → Terrain");
                 Assert.That(inherited.Text, Does.Contain("A から 1 段"));
@@ -354,8 +357,24 @@ namespace USceneGraph.Tests
                 Assert.That(view.edges.ToList().Count, Is.EqualTo(5));
                 Assert.That(root.Q<Button>("show-holders")?.text, Does.Contain("解除"));
                 yield return GraphCapture.Save(panel.Document, "scene/Terrain", "owners");
-                var origin = root.Query<Label>(className: "reason-path").ToList()
-                    .Single(l => l.text.StartsWith("App/Quest")).parent.Q<Button>();
+                Button QuestButton(string name) => root.Query<Label>(className: "reason-path").ToList()
+                    .Single(l => l.text.StartsWith("App/Quest")).parent.Q<Button>(name);
+                if (GraphCapture.NativeWindows)
+                {
+                    var route = QuestButton("reason-route");
+                    yield return Until(() => route.worldBound.width > 0, "single route");
+                    var at = route.worldBound.center;
+                    yield return Drag(route, at, at);
+                    Assert.That(panel.ActiveRoute?.Origin.Key, Is.EqualTo("Quest"));
+                    Assert.That(view.edges.ToList().Count, Is.EqualTo(2));
+                    var all = root.Q<Button>("show-holders");
+                    yield return Until(() => all.worldBound.width > 0, "all owners");
+                    at = all.worldBound.center;
+                    yield return Drag(all, at, at);
+                    Assert.That(panel.ActiveRoute, Is.Null);
+                    Assert.That(view.edges.ToList().Count, Is.EqualTo(5));
+                }
+                var origin = QuestButton("reason-origin");
                 if (!GraphCapture.NativeWindows || root.panel == null)
                 {
                     panel.Navigate(panel.Document.Scopes.Values.Single(s => s.Key == "Quest").Id);
