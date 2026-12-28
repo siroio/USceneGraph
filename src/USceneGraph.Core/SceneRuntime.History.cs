@@ -68,6 +68,7 @@ namespace USceneGraph
             if (_capacity == 0) return;
             lock (_gate)
             {
+                _revision++;
                 if (_history.Count == _capacity) _history.Dequeue();
                 _history.Enqueue(new SceneEvent(++_sequence, kind, id, phase, operation?.Id,
                     lease?.Owner ?? request?.Scope, lease?.RequestId ?? request?.Id, lease?.LeaseId,

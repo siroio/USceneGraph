@@ -78,6 +78,8 @@ namespace USceneGraph
             _maxLoads = options.MaxConcurrentLoads;
             _timeout = CheckDuration(options.OperationTimeout, nameof(options.OperationTimeout), false);
             _grace = CheckDuration(options.CancellationGracePeriod, nameof(options.CancellationGracePeriod), true);
+            _catalog = catalog;
+            _trackDependencyReads = options.TrackDependencyReads;
             _context = options.SynchronizationContext;
             foreach (var key in catalog.LoadOrder)
             {
@@ -136,6 +138,7 @@ namespace USceneGraph
                     }
                     _events.Dequeue()();
                     Settle();
+                    _revision++;
                 }
                 while (_effects.Count > 0) _effects.Dequeue()();
             }
@@ -235,6 +238,7 @@ namespace USceneGraph
                 return new SceneSnapshot(node.Id, node.ActivationId, node.Work?.Id, node.Phase, node.Target,
                     owners, pending)
                 {
+                    OperationElapsed = node.Work?.Elapsed,
                     ObserverCount = node.Observers.Count,
                     IsIsolated = node.Isolated,
                     IsRecovering = _blocked.Contains(node),

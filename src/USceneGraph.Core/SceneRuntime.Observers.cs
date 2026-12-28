@@ -18,6 +18,7 @@ namespace USceneGraph
         }
 
         internal bool Open => Volatile.Read(ref _disposed) == 0 && Owner.IsOpen;
+        internal abstract Type Contract { get; }
         internal abstract void Available(SceneExport export);
         internal abstract void Lost(SceneExport export);
         internal void Close() => Interlocked.Exchange(ref _disposed, 1);
@@ -41,6 +42,7 @@ namespace USceneGraph
             _lost = lost;
         }
 
+        internal override Type Contract => typeof(T);
         internal override void Available(SceneExport export)
         {
             if (!Open || _current != null || !(export is SceneExport<T> typed)) return;

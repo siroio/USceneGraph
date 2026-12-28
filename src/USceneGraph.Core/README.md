@@ -109,6 +109,9 @@ public static class AudioExample
 3. 拡張処理同士で完了を待つ場合は、待機する区間を `using (runtime.Waits.Enter("UI#1", "World#2")) { await ready; }` のように登録する。逆方向の経路があれば `SceneWaitCycleException`（USG008）でその辺だけを拒否する。操作ごとに一意な名前を使う。未登録の Task や外部ロックは検出対象外。
 4. `Explain(key)` で `Phase` と `Target`、直接の保持者 `Owners`、未成立の要求 `Pending`、購読者数と直近の障害を確認する。依存経由なら `Parent` をたどる。`History()` は要求・権利・世代・稼働・処理の ID、理由、時刻、操作時間などを記録する。物理ロード前の要求は `RequestId` で追い、成功した世代は `Granted` で確認する。理由には個人情報やセーブデータを含めない。
 
+5. [`CaptureDiagnostics(previous)`](SceneRuntimeSnapshot.cs) で全シーン、公開契約、参照と履歴を同じ時点の値として読み取る。`previous` は省略可能。同じ Runtime で変更がなければ渡したインスタンスが戻る。`OperationElapsed` は採取時点の値。新たな権利を作らず、公開物の値を渡さず、生存確認のコールバックも呼ばない。
+6. `SceneRuntimeOptions.TrackDependencyReads` を有効にすると、稼働単位で成功した `SceneActivation.Require<T>` の参照先を記録する。購読はスコープ別に収録する。参照の記録は保持条件に影響しない。履歴容量を 0 にしても現在の状態を確認できる。
+
 [検証モデルの Roslyn 解析器](../../verification/README.md) は別プロジェクトで動く。Core の利用だけでコンパイル時の診断が有効になることはない。
 
 ## 競合テストを再現する

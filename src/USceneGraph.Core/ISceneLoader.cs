@@ -71,6 +71,8 @@ namespace USceneGraph
     public sealed class SceneRuntimeOptions
     {
         public int MaxConcurrentLoads { get; set; } = 1;
+        /// <summary>Record distinct successful dependency reads for the lifetime of each activation.</summary>
+        public bool TrackDependencyReads { get; set; }
         public int HistoryCapacity { get; set; } = 128;
         public TimeSpan OperationTimeout { get; set; } = TimeSpan.FromMinutes(1);
         public TimeSpan CancellationGracePeriod { get; set; } = TimeSpan.FromSeconds(5);

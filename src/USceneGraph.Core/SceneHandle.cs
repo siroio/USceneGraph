@@ -53,6 +53,7 @@ namespace USceneGraph
         internal SceneActivation Activation { get; }
         internal string Id { get; }
         internal bool Required { get; }
+        internal abstract Type Contract { get; }
         internal abstract void Clear();
         internal abstract bool Alive();
     }
@@ -69,6 +70,7 @@ namespace USceneGraph
             _alive = alive;
         }
 
+        internal override Type Contract => typeof(T);
         internal override bool Alive()
         {
             var value = Volatile.Read(ref _value);

@@ -116,7 +116,16 @@ namespace USceneGraph
                 var export = Lookup<T>(target, id);
                 if (export != null) handle = new SceneHandle<T>(export, () => !activation.Ended);
             }
-            return RequireLive(handle, key, id);
+            var live = RequireLive(handle, key, id);
+            if (_trackDependencyReads)
+            {
+                lock (_gate)
+                {
+                    activation.Reads ??= new HashSet<(SceneKey, string, Type)>();
+                    if (activation.Reads.Add((key, id, typeof(T)))) _revision++;
+                }
+            }
+            return live;
         }
 
         internal bool TryBorrow<T>(SceneScope owner, SceneRef<T> reference, out SceneHandle<T> handle)

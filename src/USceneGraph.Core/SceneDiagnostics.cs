@@ -43,6 +43,7 @@ namespace USceneGraph
         public SceneInstanceId InstanceId { get; }
         public long ActivationId { get; }
         public long? OperationId { get; }
+        public TimeSpan? OperationElapsed { get; internal set; }
         public int ObserverCount { get; internal set; }
         public bool IsIsolated { get; internal set; }
         public bool IsRecovering { get; internal set; }

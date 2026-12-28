@@ -13,6 +13,7 @@ namespace USceneGraph
     {
         internal readonly SceneRuntime Runtime;
         internal readonly Dictionary<string, SceneExport> Exports = new(StringComparer.Ordinal);
+        internal HashSet<(SceneKey Key, string Id, Type Contract)>? Reads;
         internal bool Staging = true;
         internal volatile bool Ended;
         private volatile SceneOperationException? _loss;
