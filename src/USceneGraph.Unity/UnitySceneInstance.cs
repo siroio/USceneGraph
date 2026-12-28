@@ -56,11 +56,12 @@ namespace USceneGraph.Unity
         {
             if (_faulted) return false;
             if (_entry && _entry!.isActiveAndEnabled && _entry.ContentRoot &&
+                _entry.ContentRoot.activeSelf == _activated &&
                 (_controller is null || (_controller && _controller.isActiveAndEnabled))) return true;
             if (!Releasing && IsLoaded)
             {
                 _faulted = true;
-                Loader.ReportFault(Id, new InvalidOperationException("Lost SceneEntry, content or controller in " + Id));
+                Loader.ReportFault(Id, new InvalidOperationException("Invalid SceneEntry, content state or controller in " + Id));
             }
             return false;
         }
@@ -81,11 +82,8 @@ namespace USceneGraph.Unity
 
             lifetime.ThrowIfCancellationRequested();
             _entry.ContentRoot.SetActive(true);
-            if (_controller)
-            {
-                _activated = true;
-                await _controller!.ActivateAsync(activation, lifetime);
-            }
+            _activated = true;
+            if (_controller) await _controller!.ActivateAsync(activation, lifetime);
             lifetime.ThrowIfCancellationRequested();
             if (!IsLoaded || !CheckIntegrity() || !_entry.ContentRoot.activeInHierarchy)
                 throw new InvalidOperationException("Content lost while starting " + Id);

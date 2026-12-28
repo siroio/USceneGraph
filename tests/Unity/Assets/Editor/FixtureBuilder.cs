@@ -3,7 +3,6 @@ using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 using USceneGraph.Fixtures;
 using USceneGraph.Unity;
 
@@ -16,7 +15,7 @@ namespace USceneGraph.Tests
         {
             if (!Application.isBatchMode) throw new System.InvalidOperationException("Use a clean batch Editor.");
             var paths = new[] { Paths.Bootstrap, Paths.Terrain, Paths.East, Paths.West,
-                Paths.Audio, Paths.Missing, Paths.Duplicate };
+                Paths.Audio, Paths.Missing, Paths.Duplicate, Paths.Plain };
             foreach (var path in paths)
             {
                 if (File.Exists(path)) continue;
@@ -39,7 +38,8 @@ namespace USceneGraph.Tests
 
         private static void CreateEntry(string path)
         {
-            var entry = new GameObject("Entry", typeof(SceneEntry), typeof(FixtureController));
+            var entry = new GameObject("Entry", typeof(SceneEntry));
+            if (path != Paths.Plain) entry.AddComponent<FixtureController>();
             var content = new GameObject("Content", typeof(ContentProbe));
             content.transform.SetParent(entry.transform, false);
             var door = new GameObject("Door");

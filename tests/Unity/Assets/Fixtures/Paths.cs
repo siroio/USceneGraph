@@ -7,6 +7,7 @@ namespace USceneGraph.Fixtures
         public const string East = "Assets/Scenes/East/Area.unity";
         public const string West = "Assets/Scenes/West/Area.unity";
         public const string Audio = "Assets/Scenes/Audio.unity";
+        public const string Plain = "Assets/Scenes/Plain.unity";
         public const string Missing = "Assets/Scenes/MissingEntry.unity";
         public const string Duplicate = "Assets/Scenes/DuplicateEntry.unity";
 
@@ -16,6 +17,7 @@ namespace USceneGraph.Fixtures
             SceneDefinition.ForAsset("A", East, "Terrain"),
             SceneDefinition.ForAsset("B", West, "Terrain"),
             SceneDefinition.ForAsset("Audio", Audio),
+            SceneDefinition.ForAsset("Plain", Plain),
             SceneDefinition.ForAsset("NoEntry", Missing),
             SceneDefinition.ForAsset("TwoEntries", Duplicate)
         });

@@ -92,7 +92,7 @@ public sealed class AudioController : SceneController
 - `Run` の所有者は `audio.Require<AudioSource>("Mixer")` で参照を取得する。`Hold` からの取得は拒否する。使用直前と `await` の後で必ず `TryGet` を呼ぶ。取り出した生のオブジェクトは失効させられない。
 - ほかのシーンが必須の場合は `SceneDefinition.ForAsset` で直接の依存を宣言し、`InitializeAsync` で `activation.Require<ITerrain>("Terrain", "Service")` のように取得する。循環はカタログ構築時に拒否する。フック内で `AcquireAsync` や解放完了を待たない。
 - 保持しない参照には `scope.TryResolve` または `scope.Observe` を使う。`new SceneRef<GameObject>("A", "Door")` が対象を表す。監視は対象のロードや保持を要求しない。購読は `Dispose` またはスコープ終了で解除する。
-- 公開後は明示登録した対象だけを `LateUpdate` で確認する。任意の対象が消えたらその ID だけを取り下げる。必須の対象、入口、管理コントローラーを失った場合は依存元の権利も失効し、まだ存在するシーンを回収する。
+- 公開後は明示登録した対象だけを `LateUpdate` で確認する。任意の対象が消えたらその ID だけを取り下げる。必須の対象、入口、管理コントローラーを失った場合は依存元の権利も失効し、まだ存在するシーンを回収する。Content 自体の有効状態は Adapter が管理する。外部から切り替えて稼働状態と矛盾した場合も障害として扱う。表示制御が必要な場合はその下の子を使う。
 
 ## 起動と停止の順序
 

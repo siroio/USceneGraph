@@ -28,6 +28,7 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 | A | [East/Area](Assets/Scenes/East/Area.unity) | World、Quest、Debug の共有対象。Terrain に依存 |
 | B | [West/Area](Assets/Scenes/West/Area.unity) | A と同名の別シーン。Terrain に依存 |
 | Terrain | [Terrain](Assets/Scenes/Terrain.unity) | インターフェース経由で地形サービスを公開 |
+| Plain | [Plain](Assets/Scenes/Plain.unity) | コントローラーなしの最小構成。外部による Content の切り替えを検出 |
 | NoEntry / TwoEntries | [MissingEntry](Assets/Scenes/MissingEntry.unity) / [DuplicateEntry](Assets/Scenes/DuplicateEntry.unity) | 入口がない場合と重複する場合の検査 |
 
 [FixtureBuilder](Assets/Editor/FixtureBuilder.cs) で作成したアセットと Build Scene List を同梱している。通常の試験で再生成は不要。テストでは音声クリップの再生や描画品質を評価しない。

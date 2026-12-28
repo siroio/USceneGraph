@@ -203,6 +203,36 @@ namespace USceneGraph.Tests
         }
 
         [UnityTest]
+        public IEnumerator PlainEntryRunsWithoutControllerAndRejectsOutsideContentToggles() =>
+            Await(PlainContent());
+
+        private async Task PlainContent()
+        {
+            foreach (var mode in new[] { SceneMode.Run, SceneMode.Hold })
+            {
+                var lease = await App.AcquireAsync("Plain", mode, "entry only");
+                var root = Loaded("Plain").GetRootGameObjects().Single();
+                Assert.That(root.GetComponent<FixtureController>() == null, Is.True);
+                var content = root.GetComponent<USceneGraph.Unity.SceneEntry>().ContentRoot;
+                await Task.Yield();
+                await Task.Yield();
+                Assert.That(lease.IsValid, Is.True);
+                Assert.That(content.activeSelf, Is.EqualTo(mode == SceneMode.Run));
+                var handle = mode == SceneMode.Run ? lease.Require<GameObject>("Door") : default;
+                Assert.That(handle.TryGet(out _), Is.EqualTo(mode == SceneMode.Run));
+
+                content.SetActive(!content.activeSelf);
+                await Task.Yield();
+                await Task.Yield();
+                await Runtime.WhenIdleAsync();
+                Assert.That(lease.IsValid, Is.False, "Lost content state during " + mode);
+                Assert.That(lease.Loss.InstanceId, Is.EqualTo(lease.InstanceId));
+                Assert.That(handle.TryGet(out _), Is.False);
+                Absent("Plain", Paths.Plain);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator AControllerCannotExportAnObjectFromAnotherScene() => Await(RejectExport());
 
         private async Task RejectExport()

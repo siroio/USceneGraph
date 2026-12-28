@@ -26,5 +26,8 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/DuplicateEntry.unity
     guid: b9b8cc09e36de1445bfc849c8ad3e428
+  - enabled: 1
+    path: Assets/Scenes/Plain.unity
+    guid: 17b58bc3288670e43b79a634c81d884d
   m_configObjects: {}
   m_UseUCBPForAssetBundles: 0
