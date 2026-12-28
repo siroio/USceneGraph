@@ -7,11 +7,17 @@
 ## Unity で動かす
 
 - 既存プロジェクトには Package Manager の **Install package from disk** から [src/package.json](src/package.json) を指定します。[シーン構成と利用例](src/README.md) を参照してください。
-- まず挙動を確認する場合は、Unity 6000.3.21f1 で [tests/Unity](tests/Unity) を開いて Test Runner で EditMode と PlayMode を実行します。[再現手順](tests/Unity/README.md) には Windows Player での確認方法もあります。
+- サンプルを操作するときは Unity 6000.3.21f1 で [tests/Unity](tests/Unity) を開きます。自動検証は [Verify.ps1](tests/Unity/Verify.ps1) で実行できます。Windows では検証専用の非入力デスクトップを使用します。[実行方法](tests/Unity/README.md) に、開発中の Editor と分けて試す手順があります。
 
 東西の区画が共通の地形を利用し、常駐の音声も読み込む試験では、起動シーンを含めて 5 シーンが同時に存在します。西区画、東区画、地形を返却しても音声は使用できます。セッション終了後は起動シーンだけが残ります。
 
 ほかのプロジェクト向けにローカル配布用のアーカイブを作る場合は、リポジトリのルートで `npm pack ./src --offline --ignore-scripts` を実行し、生成された `.tgz` を Package Manager の **Install package from tarball** で指定します。
+
+## 東西の区画をまとめて編集する
+
+1. [検証プロジェクト](tests/Unity) で [Bootstrap.unity](tests/Unity/Assets/Scenes/Bootstrap.unity) を開き、[WorldEditing.asset](tests/Unity/Assets/Scenes/WorldEditing.asset) をダブルクリックします。Scene Graph の「作業セット」に追加予定のシーンと編集先が表示されます。この時点では Hierarchy の構成は変わりません。
+2. **追加で開く** を押すと、東区画 `A`、西区画 `B`、共有する `Terrain` が開きます。`Bootstrap` は残り、編集先は `B` です。先読み候補の `Audio` は開きません。
+3. **テスト再生** で編集先の `B` を試せます。再生を停止すると編集していた構成に戻り、**前の構成に戻す…** で追加前の `Bootstrap` だけに戻せます。**切り替える…** を使う場合は、セット外で閉じるシーンを確認できます。
 
 ## グラフで先読みを試す
 
@@ -25,7 +31,7 @@
 ## グラフで解放されない理由を調べる
 
 1. [検証プロジェクト](tests/Unity) で `Assets/Scenes/Bootstrap.unity` を単独で開き、[Town.asset](tests/Unity/Assets/Scenes/Town.asset) をダブルクリックします。 `A` と `B` は `Terrain` を必須とし、`A` の `DoorLink.destination` は `B` の扉を参照します。
-2. Play に入り、**Tools → USceneGraph Demo → 1 Start** を選びます。`Terrain` を選択すると、直接の保持元 2 件に対して、`World`、`Quest`、`Map` から来た 3 件の理由が表示されます。**保持経路を表示** を押すと、`Terrain` に関係する経路だけが残ります。
+2. Play に入り、**Tools → USceneGraph Demo → 1 Start** を選びます。`Terrain` を選択すると、直接の保持元 2 件に対して、`World`、`Quest`、`Map` から来た 3 件の理由が表示されます。**保持経路を表示** を押すと、`Terrain` に関係する経路だけが残ります。保持理由の「起点」から `Quest` へ移動し、パンくずの `Terrain` で元の絞り込みに戻れます。
 3. **2 Release World** と **3 Release Map** を順に選ぶと、`App/Quest → A → Terrain` の `Hold` だけが残ります。**4 Release Quest** で監視中の `HUD` を残して地形が解放されます。**5 Stop** で音声を含むデモを終了します。
 
 デモメニューは検証プロジェクト専用です。導入先のゲームでは実際の `UnitySceneHost` を自動検出します。[カタログと参照の設定](src/README.md) と [検証の手順](tests/Unity/README.md) を参照してください。

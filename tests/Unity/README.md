@@ -6,21 +6,34 @@
 
 Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジトリのルートから、次のいずれかで実行する。
 
-- **Editor**　Unity Hub で `tests/Unity` を開く。`Assets/Scenes/Bootstrap.unity` を単独で開き、Window → General → Test Runner で EditMode と PlayMode をそれぞれ Run All する。再生設定の試験ではドメインリロードやシーンリロードの設定を一時的に切り替え、終了時に元に戻す。
-- **コマンドライン**　このプロジェクトを開いている Editor を閉じる。Unity CLI 1.4.0 が `unity` コマンドとして使える環境で、PowerShell から以下を実行する。パスを明示する場合の `-UnityCli` には Unity CLI の実行ファイルを渡す。
+- **Editor**　`Assets/Scenes/Bootstrap.unity` を単独で開き、Window → General → Test Runner から実行する。通常のグラフ試験は Scene Graph や検索ポップアップを開かない。Unity 自身の再生に伴う Game ビューの切り替えは Editor の設定に従う。作業セットの試験はシーン構成を入れ替えるため、手動実行中はスキップする。全件の検証には次のスクリプトを使う。
+- **コマンドライン**　PowerShell と Unity CLI 1.4.0 を使う。`-UnityCli` には CLI の実行ファイルを指定できる。開いているプロジェクトは操作しない。Editor を開いたまま試すには、リポジトリの別コピーで実行する。作業用の `Library`、`Temp`、`UserSettings` はコピーしない。
 
 ```powershell
-# Editor での全試験
+# Windows でデスクトップの分離だけを確認する。Unity は起動しない
+./tests/Unity/CheckTestDesktop.ps1
+
+# 通常の自動検証。描画と Windows Player の起動は行わない
 ./tests/Unity/Verify.ps1
 
 # Windows での全試験と StandaloneWindows64 のビルド・実行
 ./tests/Unity/Verify.ps1 -WindowsPlayer
 
-# グラフィックスを有効にしてグラフの操作と描画も検証
+# グラフの操作と描画を追加する
 ./tests/Unity/Verify.ps1 -CaptureGraphs
 ```
 
 [Verify.ps1](Verify.ps1) はリポジトリ配下の `artifacts/unity/reports-<UTC時刻>/` に NUnit XML とログを出力する。テスト実行が 0 件、失敗、スキップのいずれかであれば失敗とする。Windows 版はビルドサポートが必要。作成した Player を `-batchmode -nographics -usgSmoke` で起動し、終了コード 0 と `USG-TEST PASS` の両方を検査する。Player はテスト専用で、ゲーム側のパッケージに含めない。
+
+### Windows でのフォーカス保護
+
+[WindowsTestDesktop.cs](WindowsTestDesktop.cs) は各プロセスに専用の [Windows デスクトップ](https://learn.microsoft.com/en-us/windows/win32/winstation/desktops) を割り当てる。入力中のデスクトップは切り替えない。作成や確認に失敗した場合は検証を停止する。Editor、PlayMode、Windows Player でも [デスクトップ名と入力状態](Assets/Fixtures/TestDesktop.cs) を照合する。各ログに `verified non-input desktop` が残る。デスクトップの分離は画面と入力を対象とする。CPU、メモリ、GPU は共有する。
+
+通常は `-nographics` を付け、描画可能な環境で手動実行したときもグラフ試験は UI ツリーを画面に接続しない。実ウィンドウでの操作試験は `-CaptureGraphs` を指定し、バッチ実行と入力を受け取らない専用デスクトップの両方を確認した場合だけ行う。検索は Unity の `ISearchWindowProvider` に選択を渡し、ポップアップの表示やキーボードフォーカスに依存しない。
+
+## 作業セットで東西の区画を編集する
+
+[WorldEditing.asset](Assets/Scenes/WorldEditing.asset) をダブルクリックして、`A` と `B` の間で共有する `Terrain` が一つだけ追加されることを確認する。「追加で開く」では `Bootstrap` が残り、「切り替える…」では閉じる対象になる。「編集先」は `B`。テスト再生を停止すると編集時の構成に戻り、「前の構成に戻す…」で作業セットを反映する前に戻せる。先読み候補や参照だけのシーンは追加されない。
 
 ## World で先読みと引き継ぎを検証する
 
@@ -45,7 +58,7 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 | 4 Release Quest | Absent | HUD の監視を残して A と地形が解放される。Audio は Active |
 | 5 Stop | ホスト終了 | Audio も解放される |
 
-`-CaptureGraphs` はグラフィックスデバイスが必要。[ウィンドウ試験](Assets/Tests/Editor/GraphWindowTests.cs) は実際の EditorWindow を開いて Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。`SearchWindow` からの接続、再検査中の解除、`MiniMap` の切り替えも EditorWindow で試す。加えて [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,owners,held,released,blocked,authoring,docked,docked-live,preload,sources,tracking}.png` に出力する。`owners` は `Terrain` の保持経路、`docked` と `docked-live` は幅 840 px の表示。画像保存用のパネルでは Editor 専用のミニマップとテスト開始を無効にしている。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
+`-CaptureGraphs` はグラフィックスデバイスが必要。[グラフ試験](Assets/Tests/Editor/GraphWindowTests.cs) は Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。Windows の専用デスクトップではポートのドラッグ、インスペクターからの接続、再検査中の解除、`MiniMap` の切り替えも試す。 [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,owners,origin,held,released,blocked,authoring,docked,docked-live,workset,workset-compact,preload,sources,tracking}.png` に出力する。`owners` は `Terrain` の保持経路、`origin` は保持の起点、`workset` は作業セットの切り替え前の差分。`docked`、`docked-live`、`workset-compact` は幅 840 px の表示。画像保存用のパネルでは Editor 専用のミニマップを無効にしている。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
 
 ## 実際に読み込むシーン
 
@@ -84,6 +97,7 @@ A の所有者は 3 件でも、Terrain に対する A の要求は 1 件。A �
 | S5 | [起動・停止・参照消失](Assets/Tests/PlayMode/LifecycleTests.cs) で開始途中の失敗、公開前の中断、停止失敗からの再試行、管理ルートや必須コンポーネントの破棄を調べる |
 | 実体の識別 | [識別試験](Assets/Tests/PlayMode/IdentityTests.cs) で不正なパス、外部ロードとの競合、同じアセットの別実体、早過ぎる Awake を検出する |
 | W1・W3 | [再稼働](Assets/Tests/PlayMode/AdditiveTests.cs) と [境界往復](Assets/Tests/PlayMode/RepeatedLoadsTests.cs) で 100 周、各周 3 回の再稼働を実行。ロードと解放が各 301 回、扉の公開と失効が各 400 回。各周で区画・地形の権利と待機要求、扉の購読を回収する |
+| E1 | [作業セット](Assets/Tests/Editor/SceneWorksetTests.cs) で必須依存の共有、未保存の変更の保護、キャンセル、差分の再検査、操作失敗時の復帰、未ロードのシーンを含む順序と編集先の復元を検証 |
 | E5 | [編集と再生](Assets/Tests/Editor/AuthoringTests.cs) でマルチシーン編集とドメインリロードなしの連続再生を確認。通常の Play Mode と Player でも初回 Run 前の Awake は 0 回。編集用の有効状態を変えない |
 | 依存と参照 | [保存データの検査](Assets/Tests/Editor/SceneIndexTests.cs)、[必須循環・参照型の診断](Assets/Tests/Editor/GraphDocumentTests.cs)、[大規模カタログの表示](Assets/Tests/Editor/GraphLayoutTests.cs) を確認 |
 | 保持理由 | [実ホストの切替](Assets/Tests/Editor/LiveGraphTests.cs) で予約、保持経路、監視、隔離、回収後の消滅を確認。グラフ表示による追加取得がないことを確認 |
