@@ -4,7 +4,16 @@
 .usg #search { width: 190px; min-width: 100px; }
 .usg .spacer { flex-grow: 1; }
 .usg .counter { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.usg .main { min-width: 440px; }
+.usg .main { min-width: 450px; }
+.usg #current { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.usg #authoring { height: auto; align-items: center; }
+.usg #authoring .unity-base-field__label { min-width: 0; width: auto; }
+.usg #authoring #add-scene { width: 164px; }
+.usg #authoring #start-scene { width: 210px; min-width: 115px; }
+.usg #authoring .unity-integer-field .unity-base-field__input { width: 54px; }
+.usg .fields { padding: 3px; }
+.usg .fields .unity-base-field__label { min-width: 66px; width: 66px; }
+.usg .fields .unity-base-field__input { min-width: 0; }
 .usg .viewport { flex-grow: 1; min-height: 0; }
 .usg .empty {
     position: absolute; top: 0; bottom: 0; left: 0; right: 0;
@@ -17,5 +26,5 @@
 .usg .inspector .unity-foldout { margin-top: 6px; }
 .usg .inspector .row { flex-direction: row; align-items: center; flex-wrap: wrap; }
 .usg .inspector .row .unity-button { max-width: 100%; white-space: normal; }
-.usg .inspector .reason-path { flex-grow: 1; }
+.usg .inspector .reason-path, .usg .inspector .preload-route { flex-grow: 1; }
 .usg .inspector .detail { margin-bottom: 5px; }

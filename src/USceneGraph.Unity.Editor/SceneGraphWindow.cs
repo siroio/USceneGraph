@@ -11,6 +11,8 @@ namespace USceneGraph.Unity.Editor
     public sealed class SceneGraphWindow : EditorWindow
     {
         [SerializeField] private SceneCatalogAsset catalog;
+        [SerializeField] private string testOnPlay;
+        private bool _enteredPlay;
         private readonly Dictionary<string, IndexedScene> _index = new(StringComparer.Ordinal);
         private readonly Queue<string> _paths = new();
         private readonly SceneIndex _reader = new();
@@ -27,12 +29,77 @@ namespace USceneGraph.Unity.Editor
         private int _total;
 
         [MenuItem("Window/USceneGraph/Scene Graph")]
-        public static void Open() => GetWindow<SceneGraphWindow>("Scene Graph").Show();
+        public static void Open() => ShowCatalog(Selection.activeObject as SceneCatalogAsset);
+
+        [UnityEditor.Callbacks.OnOpenAsset]
+        private static bool OpenCatalog(EntityId id, int line)
+        {
+            if (EditorUtility.EntityIdToObject(id) is not SceneCatalogAsset asset) return false;
+            ShowCatalog(asset);
+            return true;
+        }
+
+        private static void ShowCatalog(SceneCatalogAsset asset)
+        {
+            bool first = !HasOpenInstances<SceneGraphWindow>();
+            var window = GetWindow<SceneGraphWindow>("Scene Graph");
+            if (first && !window.docked)
+            {
+                var main = EditorGUIUtility.GetMainWindowPosition();
+                var size = Vector2.Max(window.minSize, Vector2.Min(main.size * .9f, new Vector2(1460, 850)));
+                window.position = new Rect(main.center - size / 2, size);
+            }
+            if (asset) window.UseCatalog(asset);
+            window.Show();
+        }
+
+        internal void UseCatalog(SceneCatalogAsset asset)
+        {
+            if (asset == catalog) return;
+            catalog = asset;
+            if (!_play)
+            {
+                _panel?.Mode(false, asset);
+                _panel?.Display(null, true);
+            }
+            _reset = true;
+            Invalidate();
+        }
+
+        internal void QueueTest(string key)
+        {
+            if (!catalog || !catalog.Build().Contains(key))
+                throw new InvalidOperationException("カタログにないシーンです。");
+            if (catalog.testStartScene && catalog.scenes.Any(entry =>
+                entry.assetPath == AssetDatabase.GetAssetPath(catalog.testStartScene)))
+                throw new InvalidOperationException("テスト起点は管理対象外の Bootstrap を選んでください。");
+            TestStartScene.Apply(catalog.testStartScene);
+            testOnPlay = key;
+        }
+
+        private void StartTest(string key)
+        {
+            if (!catalog || EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling) return;
+            try { QueueTest(key); }
+            catch (Exception error)
+            {
+                ShowNotification(new GUIContent(error.Message));
+                return;
+            }
+            EditorApplication.EnterPlaymode();
+            EditorApplication.delayCall += () =>
+            {
+                if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+                if (this) testOnPlay = null;
+                TestStartScene.RestoreIfCancelled();
+            };
+        }
 
         private void OnEnable()
         {
             titleContent = new GUIContent("Scene Graph");
             minSize = new Vector2(840, 440);
+            if (!EditorApplication.isPlayingOrWillChangePlaymode) testOnPlay = null;
             EditorApplication.update += Sample;
             EditorApplication.playModeStateChanged += ChangeMode;
             EditorApplication.projectChanged += Invalidate;
@@ -56,30 +123,30 @@ namespace USceneGraph.Unity.Editor
             EditorSceneManager.sceneDirtied -= Changed;
             Undo.undoRedoPerformed -= Invalidate;
             _live = null;
+            _panel?.EndTest();
             _panel = null;
         }
 
         public void CreateGUI()
         {
             rootVisualElement.Clear();
-            _panel = new GraphPanel(asset =>
-            {
-                catalog = asset;
-                _reset = true;
-                Invalidate();
-            }, id =>
+            _panel = new GraphPanel(UseCatalog, id =>
             {
                 _preferred = id;
                 _next = 0;
             }, Refresh);
+            _panel.StartTest = StartTest;
             rootVisualElement.Add(_panel);
             Begin(EditorApplication.isPlaying);
         }
 
         private void ChangeMode(PlayModeStateChange state)
         {
-            if (state == PlayModeStateChange.EnteredPlayMode || state == PlayModeStateChange.EnteredEditMode)
-                Begin(state == PlayModeStateChange.EnteredPlayMode);
+            if (state == PlayModeStateChange.ExitingPlayMode) _panel?.EndTest();
+            if (state != PlayModeStateChange.EnteredPlayMode && state != PlayModeStateChange.EnteredEditMode) return;
+            _enteredPlay = state == PlayModeStateChange.EnteredPlayMode;
+            if (!_enteredPlay) testOnPlay = null;
+            Begin(_enteredPlay);
         }
 
         private void Begin(bool play)
@@ -108,7 +175,12 @@ namespace USceneGraph.Unity.Editor
             foreach (var change in changes)
             {
                 var target = change.currentValue?.target;
-                if (target == catalog || (target is Component component && component && component.gameObject.scene.IsValid()))
+                if (target == catalog)
+                {
+                    _catalogRevision = int.MinValue;
+                    _next = 0;
+                }
+                else if (target is Component component && component && component.gameObject.scene.IsValid())
                 {
                     Invalidate();
                     break;
@@ -141,6 +213,12 @@ namespace USceneGraph.Unity.Editor
 
             if (_play)
             {
+                if (_enteredPlay && !string.IsNullOrWhiteSpace(testOnPlay))
+                {
+                    string key = testOnPlay;
+                    testOnPlay = null;
+                    _panel.BeginTest(catalog, key);
+                }
                 if (_panel.Frozen) return;
                 bool changed = _live.Poll(_preferred, _force);
                 if (changed || _dirty)
@@ -158,6 +236,7 @@ namespace USceneGraph.Unity.Editor
 
             if (_dirty || _catalogRevision != (catalog ? EditorUtility.GetDirtyCount(catalog) : -1))
             {
+                bool rescan = _dirty || _force || _reset;
                 _dirty = false;
                 if (!catalog)
                 {
@@ -169,11 +248,12 @@ namespace USceneGraph.Unity.Editor
                 _catalogRevision = catalog ? EditorUtility.GetDirtyCount(catalog) : -1;
                 _panel.Mode(false, catalog);
                 _paths.Clear();
-                _index.Clear();
+                // A layout, port or estimate edit must not reopen every scene in a large world.
+                if (rescan) _index.Clear();
                 if (catalog && catalog.scenes != null)
                     foreach (var path in catalog.scenes.Select(e => e?.assetPath)
                         .Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.Ordinal))
-                        _paths.Enqueue(path);
+                        if (!_index.ContainsKey(path)) _paths.Enqueue(path);
                 _total = _paths.Count;
                 if (_total == 0) FinishIndex();
             }

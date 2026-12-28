@@ -8,7 +8,7 @@ using UnityEngine.UIElements;
 
 namespace USceneGraph.Unity.Editor
 {
-    internal sealed class GraphPanel : VisualElement
+    internal sealed partial class GraphPanel : VisualElement
     {
         private readonly GraphCanvas _canvas;
         private readonly GraphInspector _inspector;
@@ -42,20 +42,20 @@ namespace USceneGraph.Unity.Editor
             if (sheet) styleSheets.Add(sheet);
 
             var top = this.Append(new Toolbar());
-            _mode = top.Line("編集");
+            _mode = top.Line("");
             _catalog = top.Append(new ObjectField
             {
                 name = "catalog", objectType = typeof(SceneCatalogAsset), allowSceneObjects = false
             });
             _catalog.RegisterValueChangedCallback(e => change((SceneCatalogAsset)e.newValue));
-            _create = top.Append(new ToolbarButton(() =>
-                ProjectWindowUtil.CreateAsset(ScriptableObject.CreateInstance<SceneCatalogAsset>(), "SceneCatalog.asset"))
+            _create = top.Append(new ToolbarButton(CreateCatalog)
                 { text = "新規", tooltip = "Scene Catalog を作成" });
             _hosts = top.Append(new DropdownField { name = "hosts" });
             _hosts.RegisterValueChangedCallback(e =>
             {
                 if (_hosts.index >= 0 && _hosts.index < _ids.Count) _switch(_ids[_hosts.index]);
             });
+            AddGraphTools(top);
             _progress = top.Line("", "counter");
             top.Part("spacer");
             _freeze = top.Append(new ToolbarToggle { text = "表示を固定", name = "freeze",
@@ -65,6 +65,8 @@ namespace USceneGraph.Unity.Editor
                 _hosts.SetEnabled(!e.newValue && _ids.Count > 1);
                 if (!e.newValue) refresh();
             });
+            _details = top.Append(new ToolbarToggle { text = "詳細", value = true, name = "details",
+                tooltip = "選択したシーンの詳細を表示" });
             _search = top.Append(new ToolbarSearchField
                 { name = "search", tooltip = "シーン、パス、保持者、理由、公開 ID を検索" });
             var input = _search.Q<TextField>();
@@ -76,7 +78,13 @@ namespace USceneGraph.Unity.Editor
                 refresh();
             }) { name = "refresh", text = "再検査", tooltip = "最新の状態と参照フィールドを確認" });
 
+            AddAuthoringTools();
             var split = this.Append(new TwoPaneSplitView(1, 335, TwoPaneSplitViewOrientation.Horizontal));
+            _details.RegisterValueChangedCallback(e =>
+            {
+                if (e.newValue) split.UnCollapse();
+                else split.CollapseChild(1);
+            });
             split.style.flexGrow = 1;
             var main = split.Part("main");
             var bar = main.Append(new Toolbar());
@@ -88,6 +96,7 @@ namespace USceneGraph.Unity.Editor
                 Redraw(false, true);
             });
             Filter(bar, "必須依存", v => _query.Dependencies = v, "カタログで宣言した依存先");
+            Filter(bar, "先読み", v => _query.Preloads = v, "明示した自動先読み候補。接続だけでは保持しません");
             Filter(bar, "参照", v => _query.References = v, "保存参照・Require・監視を表示。参照だけでは保持しません");
             _claims = Filter(bar, "保持・予約", v => _query.Claims = v, "Run・Hold と成立前の予約を表示");
             bar.Part("spacer");
@@ -95,6 +104,12 @@ namespace USceneGraph.Unity.Editor
                 _area.index = _query.Area == GraphArea.Problems ? 0 : 3) { tooltip = "問題があるノードを表示" });
             var viewport = main.Part("viewport");
             _canvas = viewport.Append(new GraphCanvas(Select, value => _zoom.text = Mathf.RoundToInt(value * 100) + "%"));
+            _canvas.OnError = message =>
+            {
+                _progress.text = message;
+                _progress.tooltip = message;
+                EditorWindow.focusedWindow?.ShowNotification(new GUIContent(message));
+            };
             _empty = viewport.Line("", "empty");
             _empty.pickingMode = PickingMode.Ignore;
             var bottom = main.Append(new Toolbar());
@@ -102,9 +117,20 @@ namespace USceneGraph.Unity.Editor
             bottom.Part("spacer");
             _zoom = bottom.Line("100%");
             bottom.Append(new ToolbarButton(() => _canvas.FrameSelection()) { text = "選択", tooltip = "選択を中央に表示" });
-            bottom.Append(new ToolbarButton(() => _canvas.FrameAll()) { text = "全体", tooltip = "全体に合わせる" });
+            bottom.Append(new ToolbarButton(_canvas.ScheduleFrame) { text = "全体", tooltip = "全体に合わせる" });
             bottom.Append(new ToolbarButton(_canvas.Arrange) { text = "整列", tooltip = "依存順に再配置" });
             _inspector = split.Append(new GraphInspector(Select));
+            _inspector.PreviewControls = PreviewControls;
+        }
+
+        private void CreateCatalog()
+        {
+            var path = EditorUtility.SaveFilePanelInProject("新しいカタログ", "SceneCatalog", "asset", "保存先を選んでください。");
+            if (string.IsNullOrEmpty(path)) return;
+            var asset = ScriptableObject.CreateInstance<SceneCatalogAsset>();
+            AssetDatabase.CreateAsset(asset, AssetDatabase.GenerateUniqueAssetPath(path));
+            _catalog.value = asset;
+            Edit(true);
         }
 
         private Toggle Filter(VisualElement parent, string label, Action<bool> set, string tip)
@@ -121,7 +147,8 @@ namespace USceneGraph.Unity.Editor
         internal void Mode(bool play, SceneCatalogAsset asset)
         {
             _play = play;
-            _mode.text = play ? "再生中" : "編集";
+            _mode.text = play ? "再生中" : "";
+            ModeTools(play, asset);
             _freeze.SetValueWithoutNotify(false);
             _freeze.style.display = play ? DisplayStyle.Flex : DisplayStyle.None;
             _catalog.SetValueWithoutNotify(asset);
@@ -162,13 +189,16 @@ namespace USceneGraph.Unity.Editor
                     .ThenByDescending(n => n.State?.Owners.Count ?? 0)
                     .ThenByDescending(n => n.Incoming.Count(e => e.Kind == Relation.Dependency))
                     .ThenBy(n => n.Key, StringComparer.Ordinal).FirstOrDefault()?.Id;
+            bool reveal = UpdateTracking(doc, reset);
             Redraw(reset, false);
+            if (reveal) _canvas.Reveal(_selected);
         }
 
         internal void Select(string id)
         {
             var node = Document?.Find(id);
             if (node == null) return;
+            if (_play && id != _current?.To.Id) Tracking(false);
             _selected = id;
             if (!string.IsNullOrWhiteSpace(_query.Text) || _query.Area != GraphArea.All ||
                 _canvas.Q(id) == null)
@@ -191,6 +221,7 @@ namespace USceneGraph.Unity.Editor
         internal void Search(string text)
         {
             _query.Text = text ?? "";
+            if (_play && !string.IsNullOrEmpty(_query.Text)) Tracking(false);
             _search.SetValueWithoutNotify(_query.Text);
             Redraw(false, true);
         }
@@ -213,6 +244,7 @@ namespace USceneGraph.Unity.Editor
             }
             else node = null;
             _canvas.Show(plan, _query, node, reset, fit);
+            UpdatePreviewBar();
             _inspector.Show(Document, node);
             int issues = Document?.Issues.Count ?? 0;
             _issues.text = "問題  " + issues;
@@ -222,7 +254,8 @@ namespace USceneGraph.Unity.Editor
             _empty.text = Document == null ? _play ?
                 "UnitySceneHost の生成を待っています\nゲームからシーンを取得すると、ここに保持経路が表示されます。" :
                 "Scene Catalog を選択してください\n上部の「新規」から新しいカタログを作成できます。" :
-                Document.Scenes.Count == 0 ? "カタログの Scenes にシーンを追加してください。" :
+                Document.Scenes.Count == 0 ? _query.Authoring ? "Project からシーンをここにドロップしてください。" :
+                    "「編集」でシーンを追加できます。" :
                 "表示条件に一致するノードはありません。";
             _counter.text = plan == null ? "" : plan.Omitted > 0 || plan.OmittedWires > 0 ?
                 $"表示外  ノード {plan.Omitted}  接続 {plan.OmittedWires}  (検索で絞り込み)" :

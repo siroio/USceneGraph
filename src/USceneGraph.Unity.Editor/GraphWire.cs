@@ -1,3 +1,4 @@
+using System.Linq;
 using UnityEditor.Experimental.GraphView;
 using UnityEngine.UIElements;
 
@@ -9,9 +10,21 @@ namespace USceneGraph.Unity.Editor
         internal static Edge Connect(Node from, Node to, WireGroup group, GraphQuery query)
         {
             var edge = group.Edge;
+            if (query.Authoring && query.Shows(edge) && (edge.Kind is Relation.Dependency or Relation.Preload) &&
+                !edge.From.Missing && !edge.To.Missing)
+            {
+                var kindOfLink = edge.Kind == Relation.Dependency ? SceneLink.Required : SceneLink.Preload;
+                var source = from.outputContainer.Children().OfType<Port>().Single(p => Equals(p.userData, kindOfLink));
+                var target = to.inputContainer.Children().OfType<Port>().Single(p => Equals(p.userData, kindOfLink));
+                var wire = source.ConnectTo(target);
+                wire.capabilities = Capabilities.Selectable | Capabilities.Deletable;
+                wire.tooltip = $"{edge.From.Key} → {edge.To.Key}   {edge.Label}";
+                return wire;
+            }
             var claim = edge.Demand != null && (query.Claims || query.Area == GraphArea.Owners);
             string kind = edge.Kind switch
             {
+                Relation.Preload => "先読み",
                 Relation.Serialized => "参照",
                 Relation.Read => "Require",
                 Relation.Observe => "監視",
@@ -28,6 +41,22 @@ namespace USceneGraph.Unity.Editor
             connection.capabilities = Capabilities.Selectable;
             connection.tooltip = tip;
             return connection;
+        }
+
+        internal static void AddConnectors(Node node, SceneLink kind)
+        {
+            bool required = kind == SceneLink.Required;
+            foreach (var direction in new[] { Direction.Input, Direction.Output })
+            {
+                var port = node.InstantiatePort(Orientation.Horizontal, direction, Port.Capacity.Multi, typeof(SceneKey));
+                port.userData = kind;
+                bool input = direction == Direction.Input;
+                port.name = (input ? "in-" : "out-") + (required ? "required" : "preload");
+                port.portName = required ? "必須" : "先読み";
+                port.tooltip = required ? "起動に必要なシーン。循環する接続は作成できません。" :
+                    "自動先読みの候補。必須依存と独立して設定します。";
+                (input ? node.inputContainer : node.outputContainer).Add(port);
+            }
         }
 
         private static Port Terminal(Node node, Direction direction, string label, string tip)

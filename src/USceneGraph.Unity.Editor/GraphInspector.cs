@@ -9,6 +9,7 @@ namespace USceneGraph.Unity.Editor
 {
     internal sealed class GraphInspector : ScrollView
     {
+        internal Action<VisualElement, GraphNode> PreviewControls;
         private readonly Action<string> _select;
         private readonly HashSet<string> _collapsed = new();
         private string _selection;
@@ -46,16 +47,28 @@ namespace USceneGraph.Unity.Editor
                 this.Line(node.Index == null ? "参照元は未検査" : node.Index.Instance ? "参照元は実行中のシーン" :
                     node.Index.Unsaved ? "参照元は編集中のシーン (未保存)" : "参照元は保存済みのシーン");
                 var actions = this.Part("row");
+                PreviewControls?.Invoke(actions, node);
                 actions.Action("アセットを選択", () => Ping(node.Path));
                 if (doc.Sample == null)
                 {
                     actions.Action("追加で開く", () => Open(node.Path), "現在のシーンを残して開きます");
+                    if (!string.IsNullOrWhiteSpace(node.Layout.group))
+                        actions.Action("グループを開く", () => OpenGroup(doc, node.Layout.group),
+                            node.Layout.group + " とその必須依存を追加で開きます");
                     if (node.Outgoing.Any(e => e.Kind == Relation.Dependency))
                         actions.Action("必須依存も開く", () => OpenRequired(node), "選択シーンとその必須依存を追加で開きます");
                 }
             }
 
-            if (_state != null) Ownership(node);
+            if (node.State?.Preload != null) Preload(node.State.Preload);
+            if (_state == null && !node.IsScope && !node.Missing && node.Outgoing.Any(e => e.Kind == Relation.Preload))
+                Preview(doc.Catalog, node);
+            if (_state != null)
+            {
+                Ownership(node);
+                if (_state.Preload != null && _state.Preload.State != ScenePreloadState.Consumed)
+                    PreloadRoutes(node, doc.Sample.PreloadLimits.Depth);
+            }
             else if (node.IsScope)
             {
                 int leases = node.Outgoing.Count(e => e.Demand != null && !e.Pending);
@@ -99,6 +112,67 @@ namespace USceneGraph.Unity.Editor
                 });
             }
             More();
+        }
+
+        private void Preload(ScenePreload info)
+        {
+            var row = this.Part("row");
+            row.Line($"先読み元  {info.Distance} 段");
+            row.Action(info.Source.Value, () => _select("scene/" + info.Source.Value));
+            row.Line(GraphElements.PreloadState(info));
+        }
+
+        // Reverse search only for the inspected candidate. Multiple Runs may explain
+        // a single automatic Hold. Never count these routes as extra owners.
+        private void PreloadRoutes(GraphNode target, int depth)
+        {
+            var next = new Dictionary<GraphNode, GraphNode> { [target] = null };
+            var work = new Queue<(GraphNode node, int distance)>();
+            var runs = new List<GraphEdge>();
+            work.Enqueue((target, 0));
+            while (work.Count > 0)
+            {
+                var (node, distance) = work.Dequeue();
+                foreach (var edge in node.Incoming)
+                {
+                    if (edge.IsDirectRun) runs.Add(edge);
+                    if (distance < depth && edge.Kind == Relation.Preload && next.TryAdd(edge.From, node))
+                        work.Enqueue((edge.From, distance + 1));
+                }
+            }
+            if (runs.Count == 0) return;
+            var section = Section("先読み範囲内の Run", runs.Count);
+            Rows(section, runs, run =>
+            {
+                var keys = new List<string> { run.From.Path };
+                for (var item = run.To; item != null; item = next[item]) keys.Add(item.Key);
+                var row = section.Part("row");
+                row.Line(string.Join(" → ", keys), "preload-route").tooltip = run.Demand.Reason;
+                row.Action("起点", () => _select(run.To.Id), $"Run #{run.Demand.LeaseId}   {run.Demand.Reason}");
+            });
+        }
+
+        private void Preview(SceneCatalog catalog, GraphNode node)
+        {
+            if (catalog == null) return;
+            var limits = catalog.PreloadLimits;
+            if (limits.Depth == 0)
+            {
+                this.Line("先読みは無効です。編集で深さを 1 以上にしてください。");
+                return;
+            }
+            var plan = catalog.PlanPreloads(new SceneKey[] { node.Key });
+            var section = Section("このシーンからの先読み", plan.Count);
+            long total = plan.Where(c => c.State == ScenePreloadState.Selected).Sum(c => c.AdditionalMiB);
+            section.Line($"追加見積もり {total} / {limits.BudgetMiB} MiB   深さ {limits.Depth}   上限 {limits.MaxScenes} 件");
+            Rows(section, plan, candidate =>
+            {
+                var row = section.Part("row");
+                row.Action(candidate.Key.Value, () => _select("scene/" + candidate.Key.Value));
+                var cost = candidate.State is ScenePreloadState.Selected or ScenePreloadState.OverBudget
+                    ? $"   +{candidate.AdditionalMiB} MiB" : "";
+                row.Line($"{candidate.Distance} 段   {GraphElements.PreloadState(candidate)}{cost}");
+            });
         }
 
         private void Ownership(GraphNode node)
@@ -153,7 +227,7 @@ namespace USceneGraph.Unity.Editor
                 row.Line(label);
                 if (edge.Contract != null) section.Line(edge.Contract);
                 if (edge.Unverified) section.Line("公開未確認");
-                if (edge.Kind == Relation.Lease) section.Line(edge.Demand.Reason);
+                if (edge.Kind == Relation.Lease) section.Line(GraphElements.Reason(edge.Demand));
                 var location = edge.Location;
                 if (location == null) return;
                 section.Line($"{location.ObjectPath}\n{location.Component}.{location.Field}");

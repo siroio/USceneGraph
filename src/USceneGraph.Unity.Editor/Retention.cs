@@ -48,7 +48,7 @@ namespace USceneGraph.Unity.Editor
                         reasons.Add(new RetentionReason
                         {
                             Path = edge.From.Path + " → " + Route(scene),
-                            Text = $"{demand.Mode}   {ticket}   ·   {demand.Reason}",
+                            Text = $"{demand.Mode}   {ticket}   ·   {GraphElements.Reason(demand)}",
                             Origin = edge.From,
                             Pending = edge.Pending,
                             Mode = demand.Mode

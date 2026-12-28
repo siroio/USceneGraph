@@ -12,7 +12,20 @@ namespace USceneGraph.Unity.Editor
         internal static bool OpenRequired(GraphNode start)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || start.IsScope || start.State != null) return false;
-            var nodes = GraphQuery.Trace(start).ToArray();
+            return OpenAll(GraphQuery.Trace(start).ToArray());
+        }
+
+        internal static bool OpenGroup(GraphDocument document, string group)
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || document.Sample != null ||
+                string.IsNullOrWhiteSpace(group)) return false;
+            var nodes = document.Scenes.Values.Where(n => n.Layout.group == group)
+                .SelectMany(GraphQuery.Trace).Distinct().ToArray();
+            return nodes.Length != 0 && OpenAll(nodes);
+        }
+
+        private static bool OpenAll(GraphNode[] nodes)
+        {
             // Preflight the entire closure before opening anything. A reference never opens its target.
             if (nodes.Any(n => n.Missing || !AssetDatabase.LoadAssetAtPath<SceneAsset>(n.Path)))
             {

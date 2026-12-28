@@ -11,11 +11,14 @@ namespace USceneGraph.Unity.Editor
     {
         internal string Text = "";
         internal bool Dependencies = true;
+        internal bool Preloads = true;
+        internal bool Authoring;
         internal bool References = true;
         internal bool Claims = true;
         internal GraphArea Area;
 
         internal bool Shows(GraphEdge edge) => edge.IsReference ? References :
+            edge.Kind == Relation.Preload ? Preloads :
             (Claims && edge.Demand != null) || (Dependencies && edge.Kind == Relation.Dependency);
 
         internal IEnumerable<GraphNode> Filter(GraphDocument doc, GraphNode selected)
@@ -103,24 +106,53 @@ namespace USceneGraph.Unity.Editor
             foreach (var count in Edges.GroupBy(w => w.Edge.From)) _ports[count.Key] = count.Count();
             foreach (var count in Edges.GroupBy(w => w.Edge.To))
                 _ports[count.Key] = Math.Max(_ports.GetValueOrDefault(count.Key), count.Count());
+            // GraphView.Group encloses all its members. Give each group consecutive columns
+            // so its bounds cannot accidentally surround a scene from another group.
             var levels = Levels(nodes);
-            foreach (var column in levels.GroupBy(item => item.Value))
+            var blocks = levels.GroupBy(item => (Group: item.Key.Layout.group ?? "",
+                    Level: string.IsNullOrEmpty(item.Key.Layout.group) ? item.Value : -1))
+                .OrderBy(block => block.Max(item => item.Value))
+                .ThenBy(block => block.Key.Group, StringComparer.Ordinal);
+            int x = 0;
+            foreach (var block in blocks)
             {
-                var sorted = column.Select(item => item.Key)
-                    .OrderByDescending(n => n.Outgoing.Count(e => e.Kind == Relation.Dependency))
-                    .ThenBy(n => n.Key, StringComparer.Ordinal);
-                Place(sorted, 332 * column.Key, 238, 80, 50);
+                foreach (var column in block.GroupBy(item => item.Value).OrderBy(c => c.Key))
+                {
+                    var sorted = column.Select(item => item.Key)
+                        .OrderByDescending(n => n.Outgoing.Count(e => e.Kind == Relation.Dependency))
+                        .ThenBy(n => n.Key, StringComparer.Ordinal);
+                    if (query.Authoring) Place(sorted, x, 286, 196, 68);
+                    else Place(sorted, x, 238, 84, 54);
+                    x += query.Authoring ? 386 : 340;
+                }
             }
 
-            // Put a scope next to its first target, keeping multiple owners of one scene together.
-            float TargetY(GraphNode scope) => scope.Outgoing.Where(e => Boxes.ContainsKey(e.To))
-                .Select(e => Boxes[e.To].center.y).DefaultIfEmpty(float.MaxValue).Min();
+            // Align each scope with the center of its visible targets. Repeated leases
+            // on the same scene shouldn't pull the scope toward that scene.
+            float CenterY(GraphNode node) => node.Layout.positioned
+                ? node.Layout.position.y + Boxes[node].height / 2 : Boxes[node].center.y;
+            float TargetY(GraphNode scope) => scope.Outgoing.Where(Include).Select(e => e.To)
+                .Where(Boxes.ContainsKey).Distinct().Select(CenterY).DefaultIfEmpty(float.MaxValue).Average();
             var owners = nodes.Where(n => n.IsScope).OrderBy(TargetY)
                 .ThenBy(n => n.Path, StringComparer.Ordinal).ThenBy(n => n.ScopeId);
-            Place(owners, -266, 174, 62, 28);
+            var left = Boxes.Keys.Where(n => n.Layout.positioned).Select(n => n.Layout.position.x)
+                .DefaultIfEmpty(0).Min();
+            Place(owners, Mathf.Min(0, left) - 292, 174, 62, 28);
+            if (Boxes.Keys.Any(n => n.Layout.positioned))
+            {
+                float bottom = float.MinValue;
+                foreach (var scope in owners)
+                {
+                    var box = Boxes[scope];
+                    var targetY = TargetY(scope);
+                    if (targetY != float.MaxValue) box.y = Mathf.Max(bottom, targetY - box.height / 2);
+                    Boxes[scope] = box;
+                    bottom = box.yMax + 28;
+                }
+            }
             // Let GraphView create its ports in visual order at both ends of each link.
-            Edges = Edges.OrderBy(w => Boxes[w.Edge.From].center.y)
-                .ThenBy(w => Boxes[w.Edge.To].center.y).ThenBy(w => w.Edge.Kind).ToList();
+            Edges = Edges.OrderBy(w => CenterY(w.Edge.From))
+                .ThenBy(w => CenterY(w.Edge.To)).ThenBy(w => w.Edge.Kind).ToList();
         }
 
         // Longest required path, independent of observed/serialized backlinks. Cycle members
@@ -146,7 +178,8 @@ namespace USceneGraph.Unity.Editor
 
         private void Place(IEnumerable<GraphNode> nodes, float x, float width, float baseHeight, float gap)
         {
-            float Height(GraphNode node) => baseHeight + 24 * _ports.GetValueOrDefault(node);
+            float Height(GraphNode node) => baseHeight + 24 * _ports.GetValueOrDefault(node) +
+                (node.State?.Preload == null ? 0 : 22);
             var list = nodes.ToList();
             float top = -(list.Sum(Height) + (list.Count - 1) * gap) * .5f;
             foreach (var node in list)

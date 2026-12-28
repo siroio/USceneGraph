@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace USceneGraph.Unity.Editor
 {
-    internal enum Relation { Dependency, Serialized, Read, Observe, Lease }
+    internal enum Relation { Dependency, Preload, Serialized, Read, Observe, Lease }
 
     internal sealed class GraphEdge
     {
@@ -21,8 +21,9 @@ namespace USceneGraph.Unity.Editor
         internal SceneLocation Location;
 
         internal bool IsReference => Kind == Relation.Serialized || Kind == Relation.Observe || Kind == Relation.Read;
+        internal bool IsDirectRun => Kind == Relation.Lease && !Pending && Demand.Mode == SceneMode.Run;
         internal string Label => Demand != null ? (Pending ? "予約 " : "") + Demand.Mode :
-            Kind == Relation.Dependency ? "必須" : Kind == Relation.Observe ? "監視  " + ExportId : ExportId;
+            Kind == Relation.Dependency ? "必須" : Kind == Relation.Preload ? "先読み" : Kind == Relation.Observe ? "監視  " + ExportId : ExportId;
     }
 
     internal sealed class GraphNode
@@ -32,6 +33,9 @@ namespace USceneGraph.Unity.Editor
         internal long? ScopeId;
         internal bool Missing;
         internal IndexedScene Index;
+        internal SceneCatalogAsset.NodeLayout Layout;
+        internal int EstimatedMiB;
+        internal int Priority;
         internal SceneSnapshot State;
         internal readonly List<GraphEdge> Incoming = new();
         internal readonly List<GraphEdge> Outgoing = new();
@@ -45,7 +49,7 @@ namespace USceneGraph.Unity.Editor
         internal bool Matches(string query)
         {
             bool Contains(string text) => text?.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
-            return string.IsNullOrEmpty(query) || Contains(Key) || Contains(Path) ||
+            return string.IsNullOrEmpty(query) || Contains(Key) || Contains(Path) || Contains(Layout.group) ||
                 Incoming.Concat(Outgoing).Any(e => Contains(e.Demand?.Reason) || Contains(e.ExportId)) ||
                 Exports.Any(e => Contains(e.ExportId)) || Index?.Exports.Exists(e => Contains(e.Id)) == true ||
                 Problems.Any(Contains);
@@ -61,6 +65,9 @@ namespace USceneGraph.Unity.Editor
         internal readonly List<string> Issues = new();
         private readonly HashSet<string> _issueSet = new(StringComparer.Ordinal);
         internal SceneRuntimeSnapshot Sample { get; private set; }
+        internal SceneCatalog Catalog { get; private set; }
+        internal GraphEdge LatestRun => Edges.Where(e => e.IsDirectRun)
+            .OrderByDescending(e => e.Demand.LeaseId).FirstOrDefault();
         internal IEnumerable<GraphNode> Nodes => Scopes.Values.Concat(Scenes.Values);
         internal GraphNode Find(string id)
         {
@@ -126,6 +133,11 @@ namespace USceneGraph.Unity.Editor
                 }
                 node.Missing = false;
                 node.Path = entry.assetPath ?? "";
+                node.Layout = entry.layout;
+                node.EstimatedMiB = entry.estimatedMiB;
+                node.Priority = entry.preloadPriority;
+                foreach (var target in entry.preloadTargets ?? Array.Empty<string>())
+                    doc.Connect(node, doc.Scene(target), Relation.Preload);
                 var buildIndex = node.Path.Length > 0 ? SceneUtility.GetBuildIndexByScenePath(node.Path) : -1;
                 if (buildIndex < 0 || SceneUtility.GetScenePathByBuildIndex(buildIndex) != node.Path)
                     doc.Problem(node, $"{node.Key}  Scene List に未登録  {node.Path}");
@@ -133,7 +145,7 @@ namespace USceneGraph.Unity.Editor
                     doc.Connect(node, doc.Scene(key), Relation.Dependency);
             }
 
-            try { asset.Build(); }
+            try { doc.Catalog = asset.Build(); }
             catch (SceneCatalogException error)
             {
                 foreach (var issue in error.Issues)
@@ -159,7 +171,7 @@ namespace USceneGraph.Unity.Editor
 
         internal static GraphDocument Live(SceneRuntimeSnapshot sample, IReadOnlyDictionary<string, IndexedScene> index)
         {
-            var doc = new GraphDocument { Sample = sample };
+            var doc = new GraphDocument { Sample = sample, Catalog = sample.Catalog };
             foreach (var key in sample.Catalog.LoadOrder)
             {
                 var definition = sample.Catalog[key];
@@ -167,6 +179,11 @@ namespace USceneGraph.Unity.Editor
                 node.Missing = false;
                 node.Path = definition.AssetId;
                 node.State = sample.Scenes[key];
+                node.Layout = SceneCatalogAsset.GetLayout(sample.Catalog, key);
+                node.EstimatedMiB = definition.EstimatedMiB;
+                node.Priority = definition.PreloadPriority;
+                foreach (var target in definition.PreloadTargets)
+                    doc.Connect(node, doc.Scene(target.Value), Relation.Preload);
                 foreach (var child in definition.Requires)
                     doc.Connect(node, doc.Scene(child.Value), Relation.Dependency);
             }
@@ -177,6 +194,8 @@ namespace USceneGraph.Unity.Editor
             {
                 foreach (var owner in node.State.Owners) doc.AddDemand(node, owner, false);
                 foreach (var request in node.State.Pending) doc.AddDemand(node, request, true);
+                if (node.State.Preload?.State == ScenePreloadState.Failed)
+                    doc.Problem(node, node.Key + "  先読み失敗  " + node.State.LastFailure?.InnerException?.Message);
                 if (node.State.IsIsolated)
                     doc.Problem(node, node.Key + "  隔離中  " + node.State.LastFailure?.InnerException?.Message);
             }
