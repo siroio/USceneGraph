@@ -16,6 +16,8 @@ namespace USceneGraph
             internal readonly HashSet<Node> Parents = new();
             internal readonly HashSet<Request> Pending = new();
             internal readonly HashSet<SceneLease> Leases = new();
+            internal readonly HashSet<SceneObserver> Observers = new();
+            internal SceneActivation? Activation;
             internal SceneInstanceId Id;
             internal long ActivationId;
             internal ScenePhase Phase;
@@ -88,6 +90,7 @@ namespace USceneGraph
         /// <summary>Wait for the current queue and in-flight operations, not the end of live leases.</summary>
         public Task WhenIdleAsync()
         {
+            EnsureOutsideHook();
             lock (_gate)
             {
                 if (!_pumping && _operations == 0) return Task.CompletedTask;
@@ -229,6 +232,7 @@ namespace USceneGraph
                 return new SceneSnapshot(node.Id, node.ActivationId, node.Work?.Id, node.Phase, node.Target,
                     owners, pending)
                 {
+                    ObserverCount = node.Observers.Count,
                     IsIsolated = node.Isolated,
                     IsRecovering = _blocked.Contains(node),
                     LastFailure = node.LastFailure

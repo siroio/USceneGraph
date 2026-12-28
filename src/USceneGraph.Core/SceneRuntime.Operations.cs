@@ -6,6 +6,20 @@ namespace USceneGraph
 {
     public sealed partial class SceneRuntime
     {
+        private sealed class Hook
+        {
+            internal volatile bool Running = true;
+        }
+
+        // Scope the restriction to this async call chain, never to unrelated world/UI work.
+        private readonly AsyncLocal<Hook?> _hook = new();
+
+        internal void EnsureOutsideHook()
+        {
+            if (_hook.Value?.Running == true)
+                throw new InvalidOperationException("USG004: A lifecycle hook cannot wait on the scene runtime.");
+        }
+
         private sealed class Operation
         {
             internal readonly long Id;
@@ -16,20 +30,21 @@ namespace USceneGraph
             internal Timer? Timer;
             internal TimeoutException? Timeout;
 
-            internal Operation(Node node, long id, ScenePhase phase)
+            internal Operation(SceneRuntime runtime, Node node, long id, ScenePhase phase)
             {
                 Id = id;
                 InstanceId = node.Id;
                 Phase = phase;
                 if (phase == ScenePhase.Starting)
-                    Activation = new SceneActivation(node.Id, ++node.ActivationId);
+                    node.Activation = Activation = new SceneActivation(runtime, node.Id, ++node.ActivationId);
             }
         }
 
         private void Begin(Node node, ScenePhase phase)
         {
             node.Phase = phase;
-            var operation = node.Work = new Operation(node, ++_lastOperation, phase);
+            if (phase == ScenePhase.Stopping) Unpublish(node);
+            var operation = node.Work = new Operation(this, node, ++_lastOperation, phase);
             Trace(SceneEventKind.Begin, node.Id, phase, operation);
             _operations++;
             _effects.Enqueue(() => _ = InvokeAsync(node, operation));
@@ -41,6 +56,7 @@ namespace USceneGraph
             ISceneInstance? loaded = null;
             Watch(node, operation);
             var token = operation.Source.Token;
+            var marker = _hook.Value = new Hook();
             try
             {
                 switch (operation.Phase)
@@ -52,9 +68,10 @@ namespace USceneGraph
                         break;
                     case ScenePhase.Starting:
                         await node.Instance!.ActivateAsync(operation.Activation!, token);
+                        ValidateExports(operation.Activation!);
                         break;
                     case ScenePhase.Stopping:
-                        if (node.Lifetime != null) CancelLifetime(node.Lifetime, operation.InstanceId, operation.Phase);
+                        if (node.Lifetime != null) SignalCancellation(node.Lifetime, operation.InstanceId, operation.Phase);
                         await node.Instance!.DeactivateAsync(token);
                         break;
                     case ScenePhase.Unloading:
@@ -65,6 +82,11 @@ namespace USceneGraph
             catch (Exception ex)
             {
                 failure = ex;
+            }
+            finally
+            {
+                marker.Running = false;
+                _hook.Value = null;
             }
             Post(() =>
             {
@@ -80,8 +102,14 @@ namespace USceneGraph
         private void ValidateLoaded(Node node, Operation op, ISceneInstance loaded)
         {
             Exception? failure = null;
+            var marker = _hook.Value = new Hook();
             try { loaded.Validate(); }
             catch (Exception error) { failure = error; }
+            finally
+            {
+                marker.Running = false;
+                _hook.Value = null;
+            }
             Post(() => Complete(node, op, loaded, failure));
         }
 
@@ -113,7 +141,12 @@ namespace USceneGraph
             }
             if (op.Phase == ScenePhase.Starting) node.Lifetime = op.Source;
             else op.Source.Dispose();
-            if (op.Phase == ScenePhase.Stopping) node.Lifetime = null;
+            if (op.Phase == ScenePhase.Stopping && failure == null)
+            {
+                node.Lifetime?.Dispose();
+                node.Lifetime = null;
+                EndActivation(node);
+            }
 
             if (node.Missing)
             {
@@ -146,7 +179,9 @@ namespace USceneGraph
                     break;
                 case ScenePhase.Starting:
                     node.Phase = ScenePhase.Active;
-                    if (failure != null || node.Target != SceneMode.Run) Begin(node, ScenePhase.Stopping);
+                    if (failure != null || node.Target != SceneMode.Run || _blocked.Contains(node))
+                        Begin(node, ScenePhase.Stopping);
+                    else Publish(node);
                     break;
                 case ScenePhase.Stopping:
                     node.Phase = ScenePhase.Held;

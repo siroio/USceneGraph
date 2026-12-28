@@ -111,6 +111,7 @@ namespace USceneGraph
             foreach (var node in affected)
             {
                 _blocked.Add(node);
+                Unpublish(node);
                 Mark(node);
                 if (node.Work is { Phase: ScenePhase.Starting } op)
                     _effects.Enqueue(() => SignalCancellation(op.Source, op.InstanceId, op.Phase));
@@ -128,6 +129,7 @@ namespace USceneGraph
 
         private void ForgetMissing(Node node)
         {
+            EndActivation(node);
             var lifetime = node.Lifetime;
             if (lifetime != null)
             {

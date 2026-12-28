@@ -39,6 +39,7 @@ namespace USceneGraph
 
         public ValueTask DisposeAsync()
         {
+            Owner.Runtime.EnsureOutsideHook();
             if (Invalidate()) Owner.Runtime.Release(this);
             return new ValueTask(Completion.Task);
         }

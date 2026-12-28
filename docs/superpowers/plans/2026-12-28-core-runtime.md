@@ -65,10 +65,10 @@
 
 **Interfaces**　`SceneActivation.Publish<T>(string id, T value, …)`、`SceneHandle<T> SceneLease.Require<T>(string id)`、`bool SceneScope.TryResolve<T>(SceneRef<T> reference, out SceneHandle<T> handle)`、`IDisposable SceneScope.Observe<T>(SceneRef<T> reference, Action<SceneHandle<T>> available, Action lost)` を接続する。
 
-- [ ] `ExportTests` の `OldHandleDoesNotRevive` で `Assert.False(old.TryGet(out _))` を確認。監視だけでロードしないこと、失効の重複、購読解除、監視中の再入、サービスの型取り違え、フック内取得拒否を検査。
-- [ ] `dotnet test tests/USceneGraph.Core.Tests -c Release --filter FullyQualifiedName~ExportTests` で未実装の公開処理を検出する。
-- [ ] 開始完了時の一括公開、利用権・所有者・公開世代・生存確認、直接依存へのアクセス、購読者ごとの例外隔離を実装する。
-- [ ] 全件確認後に `feat: scope typed scene exports and invalidate stale handles` でコミットする。
+- [x] `ExportTests` の `OldHandleDoesNotRevive` で `Assert.False(old.TryGet(out _))` を確認。監視だけでロードしないこと、失効の重複、購読解除、監視中の再入、サービスの型取り違え、フック内取得拒否を検査。
+- [x] `dotnet test tests/USceneGraph.Core.Tests -c Release --filter FullyQualifiedName~ExportTests` で未実装の公開処理を検出する。
+- [x] 開始完了時の一括公開、利用権・所有者・公開世代・生存確認、直接依存へのアクセス、購読者ごとの例外隔離を実装する。
+- [x] 全件確認後に `feat: scope typed scene exports and invalidate stale handles` でコミットする。
 
 ### Task 5: 競合と利用例の検証
 

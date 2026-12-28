@@ -45,6 +45,7 @@ namespace USceneGraph
         internal Task<SceneLease> AcquireAsync(SceneScope owner, SceneKey key, SceneMode mode, string reason,
             CancellationToken token)
         {
+            EnsureOutsideHook();
             if (!_nodes.ContainsKey(key)) throw new ArgumentException("Unknown scene " + key, nameof(key));
             if (mode != SceneMode.Hold && mode != SceneMode.Run) throw new ArgumentOutOfRangeException(nameof(mode));
             if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Supply an acquisition reason.", nameof(reason));
@@ -149,6 +150,7 @@ namespace USceneGraph
                 current.Invalidate();
                 current.Closing = true;
                 foreach (var child in current.Children) descendants.Push(child);
+                foreach (var observer in current.Observers.ToArray()) DetachObserver(observer);
                 foreach (var request in current.Waiting.ToArray()) Cancel(request);
                 _closing.Enqueue(current);
             }
