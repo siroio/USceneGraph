@@ -4,7 +4,7 @@
 
 **合意した方針**　Additive シーンの共有・解放と参照管理を共通化する。UI スタックとワールドの読み込みは、それぞれ独立して動かす。
 
-**設計の基準**　同一キーの実体は一つ、利用権は取得ごとに発行し、要求の強さを Hold と Run に分ける。UI の変更窓口は実行環境ごとに一つとする。[Unity 非依存の Core](../../../src/USceneGraph.Core/README.md) で所有権、依存、公開参照、回収処理を実装した。Unity の物理ローダー、Navigation、Streaming、Editor は今後の実装範囲。
+**設計の基準**　同一キーの実体は一つ、利用権は取得ごとに発行し、要求の強さを Hold と Run に分ける。UI の変更窓口は実行環境ごとに一つとする。[Unity 非依存の Core](../../../src/USceneGraph.Core/README.md) で所有権、依存、公開参照、回収処理を実装した。[Unity Adapter](../../../src/README.md) が Additive の実体、ゲーム側の起動・停止、参照の生存確認を担当する。Navigation、Streaming、Editor グラフは今後の実装範囲。
 
 - [Core の所有権と障害復旧](2026-12-28-core-ownership-design.md) に権利の発行時点、解放順、競合時の優先順と失敗時の処置を定める。
 - [画面遷移と依存検証](2026-12-28-navigation-validation-design.md) に遷移の確定点、先読み、生成物と原本、Roslyn と実行時検出の分担を定める。
@@ -335,9 +335,9 @@ USceneGraph    [編集 | 再生中]      検索 [ TownA  ]      関係の種類 
 
 #### 編集中の見た目を保つ
 
-編集時は区画のコンテンツを表示したまま地形やオブジェクトを配置できるようにする。実行開始時に無効なルートが必要なため、[IProcessSceneWithReport.OnProcessScene](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Build.IProcessSceneWithReport.OnProcessScene.html) で実行用のコピーだけを準備する方法を第一候補とする。元のシーンに無効状態を書き戻さない。
+編集時は区画のコンテンツを表示したまま地形やオブジェクトを配置する。Player ビルドでは [IProcessSceneWithReport.OnProcessScene](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Build.IProcessSceneWithReport.OnProcessScene.html) が実行用のコピーだけを無効化する。元のシーンに無効状態を書き戻さない。
 
-Editor の通常再生、追加ロード、ドメインリロード無効時、プレイヤービルドで、`Run` 取得前にゲーム側の `Awake` が走らないことを最初に検証する。シーンリロードを無効にした構成など、準備を保証できない経路は起動前の検査で理由を表示して止める。後からコンテンツを無効にしても実行済みの初期化は取り消せない。
+Unity 6000.3.21f1 の Editor 再生中に Additive ロードすると、シーン加工処理だけではコンテンツの `Awake` に間に合わなかった。Editor では `SceneEntry` を実行順 `-32000` で先に動かし、コンテンツを止める。起動済みの `MonoBehaviour` を入口検査で検出した場合は取得を拒否する。実行済みの副作用は取り消せないため、この順序を予約する。シーンリロードを無効にした構成はホスト生成時に理由を表示して止める。通常再生、ドメインリロード無効時、Windows Player の検証は [Unity 結合試験](../../../tests/Unity/README.md) を参照。
 
 ### デバッグシーン・任意地点からの起動
 

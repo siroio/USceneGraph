@@ -2,7 +2,14 @@
 
 複数のシーンが同じ地形や音声を安全に共有するための管理基盤です。[USceneGraph.Core](src/USceneGraph.Core/README.md) は **Unity に依存しない .NET Standard 2.1 ライブラリ** です。ローダーを渡すと、所有者別の取得と返却、必須依存の検査、型付き参照の失効、障害時の回収を実行できます。
 
-Unity の Additive ローダー、UI スタック、ワールドの読込方針、Editor のグラフ、配布用 Roslyn Analyzer と UPM パッケージは今後の実装範囲です。
+[Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。UI スタック、ワールドの読込方針、Editor グラフ、配布用 Roslyn Analyzer は今後の実装範囲です。
+
+## Unity で動かす
+
+- 既存プロジェクトには Package Manager の **Install package from disk** から [src/package.json](src/package.json) を指定します。[シーン構成と利用例](src/README.md) を参照してください。
+- まず挙動を確認する場合は、Unity 6000.3.21f1 で [tests/Unity](tests/Unity) を開いて Test Runner で EditMode と PlayMode を実行します。[再現手順](tests/Unity/README.md) には Windows Player での確認方法もあります。
+
+東西の区画が共通の地形を利用し、常駐の音声も読み込む試験では、起動シーンを含めて 5 シーンが同時に存在します。西区画、東区画、地形を返却しても音声は使用できます。セッション終了後は起動シーンだけが残ります。
 
 ## Unity なしで動かす
 
