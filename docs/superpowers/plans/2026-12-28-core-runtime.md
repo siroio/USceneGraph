@@ -54,10 +54,10 @@
 
 **Interfaces**　Task 2 の操作と世代に対して `Task<bool> ReportUnloadedAsync(SceneInstanceId id)`、`Task RetryCleanupAsync(SceneInstanceId id)`、`SceneCleanupException` を提供する。
 
-- [ ] `RecoveryTests` で S4・S5 を再現。`NestedCleanupFailure` は A 返却の失敗経路に Terrain を含め、`Assert.AreEqual(ScenePhase.Quarantined, runtime.Explain(terrain).Phase)` を確認。再試行中、ロード中の依存消失、遅延完了、期限超過を含める。
-- [ ] `dotnet test tests/USceneGraph.Core.Tests -c Release --filter FullyQualifiedName~RecoveryTests` で障害が正しく伝播しないことを検出する。
-- [ ] 初期化失敗の補償、失敗段階別の保持、世代照合、利用不能の伝播、期限と明示的な再試行、後始末の例外集約を実装する。
-- [ ] 全件確認後に `feat: recover lost scenes and quarantine incomplete cleanup` でコミットする。
+- [x] `RecoveryTests` で S4・S5 を再現。`NestedCleanupFailure` は A 返却の失敗経路に Terrain を含め、`Assert.AreEqual(ScenePhase.Quarantined, runtime.Explain(terrain).Phase)` を確認。再試行中、ロード中の依存消失、遅延完了、期限超過を含める。
+- [x] `dotnet test tests/USceneGraph.Core.Tests -c Release --filter FullyQualifiedName~RecoveryTests` で障害が正しく伝播しないことを検出する。
+- [x] 初期化失敗の補償、失敗段階別の保持、世代照合、利用不能の伝播、期限と明示的な再試行、後始末の例外集約を実装する。
+- [x] 全件確認後に `feat: recover lost scenes and quarantine incomplete cleanup` でコミットする。
 
 ### Task 4: シーン公開物と有効期間
 

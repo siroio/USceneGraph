@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,6 +13,8 @@ namespace USceneGraph
             internal readonly ScenePhase Phase;
             internal readonly CancellationTokenSource Source = new();
             internal readonly SceneActivation? Activation;
+            internal Timer? Timer;
+            internal TimeoutException? Timeout;
 
             internal Operation(Node node, long id, ScenePhase phase)
             {
@@ -30,6 +30,7 @@ namespace USceneGraph
         {
             node.Phase = phase;
             var operation = node.Work = new Operation(node, ++_lastOperation, phase);
+            Trace(SceneEventKind.Begin, node.Id, phase, operation);
             _operations++;
             _effects.Enqueue(() => _ = InvokeAsync(node, operation));
         }
@@ -38,6 +39,7 @@ namespace USceneGraph
         {
             Exception? failure = null;
             ISceneInstance? loaded = null;
+            Watch(node, operation);
             var token = operation.Source.Token;
             try
             {
@@ -47,13 +49,12 @@ namespace USceneGraph
                         var request = new SceneLoadRequest(node.Definition, operation.InstanceId, operation.Id);
                         loaded = await _loader.LoadAsync(request, token)
                             ?? throw new InvalidOperationException("The loader returned no instance.");
-                        loaded.Validate();
                         break;
                     case ScenePhase.Starting:
                         await node.Instance!.ActivateAsync(operation.Activation!, token);
                         break;
                     case ScenePhase.Stopping:
-                        if (node.Lifetime != null) CancelLifetime(node.Lifetime);
+                        if (node.Lifetime != null) CancelLifetime(node.Lifetime, operation.InstanceId, operation.Phase);
                         await node.Instance!.DeactivateAsync(token);
                         break;
                     case ScenePhase.Unloading:
@@ -65,35 +66,76 @@ namespace USceneGraph
             {
                 failure = ex;
             }
-            Post(() => Complete(node, operation, loaded, failure));
+            Post(() =>
+            {
+                if (loaded == null || node.Missing || operation.Timeout != null)
+                    Complete(node, operation, loaded, failure);
+                else
+                    _effects.Enqueue(() => ValidateLoaded(node, operation, loaded));
+            });
         }
 
-        private static void CancelLifetime(CancellationTokenSource source)
+        // Re-enter the coordinator after native I/O before touching local objects. A loss
+        // event can have arrived while the host was awaiting the native handle.
+        private void ValidateLoaded(Node node, Operation op, ISceneInstance loaded)
+        {
+            Exception? failure = null;
+            try { loaded.Validate(); }
+            catch (Exception error) { failure = error; }
+            Post(() => Complete(node, op, loaded, failure));
+        }
+
+        private void SignalCancellation(CancellationTokenSource source, SceneInstanceId id, ScenePhase phase)
         {
             try { source.Cancel(); }
-            catch (AggregateException) { /* Cancellation callbacks cannot stop retirement. */ }
-            finally { source.Dispose(); }
+            catch (AggregateException error) { Trace(SceneEventKind.CallbackFailed, id, phase, error: error); }
+        }
+
+        private void CancelLifetime(CancellationTokenSource source, SceneInstanceId id, ScenePhase phase)
+        {
+            SignalCancellation(source, id, phase);
+            source.Dispose();
         }
 
         private void Complete(Node node, Operation op, ISceneInstance? loaded, Exception? failure)
         {
             if (node.Work != op || node.Id != op.InstanceId) return;
+            Trace(SceneEventKind.End, node.Id, op.Phase, op, error: failure);
+            op.Timer?.Dispose();
             node.Work = null;
             _operations--;
+            bool late = node.Phase == ScenePhase.Quarantined;
             if (op.Phase == ScenePhase.Loading)
             {
                 _loads--;
+                if (late) _stalledLoads--;
                 node.Instance = loaded;
             }
             if (op.Phase == ScenePhase.Starting) node.Lifetime = op.Source;
             else op.Source.Dispose();
             if (op.Phase == ScenePhase.Stopping) node.Lifetime = null;
 
+            if (node.Missing)
+            {
+                ForgetMissing(node);
+                return;
+            }
+
+            if (late)
+            {
+                CompleteLate(node, op, failure);
+                return;
+            }
+            if (op.Timeout != null && (failure != null || op.Phase is ScenePhase.Loading or ScenePhase.Starting))
+                failure = op.Timeout;
             if (failure != null)
             {
-                foreach (var request in DependentRequests(node))
-                    if (op.Phase != ScenePhase.Starting || request.Mode == SceneMode.Run)
-                        Cancel(request, failure);
+                if (op.Phase is ScenePhase.Stopping or ScenePhase.Unloading)
+                {
+                    Quarantine(node, op.Phase, failure);
+                    return;
+                }
+                FailRequests(node, op.Phase, failure);
             }
 
             switch (op.Phase)
@@ -107,14 +149,14 @@ namespace USceneGraph
                     if (failure != null || node.Target != SceneMode.Run) Begin(node, ScenePhase.Stopping);
                     break;
                 case ScenePhase.Stopping:
-                    node.Phase = failure == null ? ScenePhase.Held : ScenePhase.Quarantined;
+                    node.Phase = ScenePhase.Held;
                     Propagate(node, node.StopOwner);
                     Finish(node.StopOwner);
                     node.StopOwner = null;
                     break;
                 case ScenePhase.Unloading:
-                    node.Phase = failure == null ? ScenePhase.Absent : ScenePhase.Quarantined;
-                    if (failure == null) node.Instance = null;
+                    node.Phase = ScenePhase.Absent;
+                    node.Instance = null;
                     EndUnload(node);
                     break;
             }
@@ -127,22 +169,6 @@ namespace USceneGraph
             Propagate(node, node.UnloadOwner);
             Finish(node.UnloadOwner);
             node.UnloadOwner = null;
-        }
-
-        private static IEnumerable<Request> DependentRequests(Node root)
-        {
-            var pending = new List<Request>();
-            var seen = new HashSet<Node>();
-            var stack = new Stack<Node>();
-            stack.Push(root);
-            while (stack.Count > 0)
-            {
-                var node = stack.Pop();
-                if (!seen.Add(node)) continue;
-                pending.AddRange(node.Pending);
-                foreach (var parent in node.Parents) stack.Push(parent);
-            }
-            return pending;
         }
     }
 }

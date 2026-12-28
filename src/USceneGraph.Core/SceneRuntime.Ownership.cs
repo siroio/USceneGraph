@@ -64,7 +64,13 @@ namespace USceneGraph
                 }
 
                 var node = _nodes[key];
+                if (FindBlocker(node) is Node blocker)
+                {
+                    request.Completion.TrySetException(new SceneUnavailableException(key, blocker.Id));
+                    return;
+                }
                 request.Id = ++_lastRequest;
+                Trace(SceneEventKind.Requested, node.Id, node.Phase, request: request);
                 owner.Waiting.Add(request);
                 node.Pending.Add(request);
                 if (token.CanBeCanceled)
@@ -91,6 +97,7 @@ namespace USceneGraph
             Detach(node, request);
             var lease = new SceneLease(request.Scope, node.Id, request.Id, ++_lastLease,
                 request.Mode == SceneMode.Run ? node.ActivationId : 0, request.Mode, request.Reason);
+            Trace(SceneEventKind.Granted, node.Id, node.Phase, lease: lease);
             node.Leases.Add(lease);
             request.Scope.Leases.Add(lease);
             _effects.Enqueue(() =>
@@ -105,6 +112,8 @@ namespace USceneGraph
             var node = _nodes[request.Key];
             if (!node.Pending.Contains(request)) return;
             Detach(node, request);
+            Trace(failure == null ? SceneEventKind.Cancelled : SceneEventKind.Rejected, node.Id, node.Phase,
+                request: request, error: failure);
             _effects.Enqueue(() =>
             {
                 request.Registration.Dispose();
@@ -123,7 +132,9 @@ namespace USceneGraph
             lease.Invalidate();
             var node = _nodes[lease.InstanceId.Key];
             node.Leases.Remove(lease);
-            _effects.Enqueue(() => CancelLifetime(lease.Source));
+            Trace(lease.Loss == null ? SceneEventKind.Released : SceneEventKind.Lost, lease.InstanceId,
+                node.Phase, lease: lease, error: lease.Loss);
+            _effects.Enqueue(() => CancelLifetime(lease.Source, lease.InstanceId, node.Phase));
             Drop(node, lease.Mode, lease.Owner, lease.Completion);
         }
 
@@ -155,10 +166,21 @@ namespace USceneGraph
             if (scope.Parent != null)
             {
                 scope.Parent.Children.Remove(scope);
-                if (scope.Parent.Closing) _closing.Enqueue(scope.Parent);
+                if (scope.Parent.Closing)
+                {
+                    scope.Parent.Failures.AddRange(scope.Failures);
+                    _closing.Enqueue(scope.Parent);
+                }
+            }
+            if (scope == Root)
+            {
+                foreach (var blocked in _blocked)
+                    if (blocked.Phase == ScenePhase.Quarantined && blocked.LastFailure != null &&
+                        !scope.Failures.Any(f => f.InstanceId == blocked.Id))
+                        scope.Failures.Add(blocked.LastFailure);
             }
             scope.Closed = true;
-            _effects.Enqueue(() => scope.Completion.TrySetResult(true));
+            _effects.Enqueue(() => CompleteCleanup(scope.Completion, scope.Failures));
         }
     }
 }

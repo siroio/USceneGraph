@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
@@ -11,6 +12,7 @@ namespace USceneGraph
         {
             internal readonly SceneScope Scope;
             internal readonly TaskCompletionSource<bool>? Completion;
+            internal readonly List<SceneOperationException> Failures = new();
             internal int Outstanding = 1;
 
             internal Cleanup(SceneScope scope, TaskCompletionSource<bool>? completion)
@@ -34,6 +36,13 @@ namespace USceneGraph
                 Parent = parent;
             }
 
+            internal void Fail(SceneInstanceId id, ScenePhase phase, Exception cause)
+            {
+                var path = new Stack<SceneKey>();
+                for (CleanupPath? step = this; step != null; step = step.Parent) path.Push(step.Key);
+                Batch.Failures.Add(new SceneOperationException(id, phase, path, cause));
+            }
+
             internal CleanupPath Retain()
             {
                 Batch.Outstanding++;
@@ -53,8 +62,19 @@ namespace USceneGraph
             if (cause == null || --cause.Batch.Outstanding > 0) return;
             var batch = cause.Batch;
             batch.Scope.Returning--;
-            if (batch.Completion != null) _effects.Enqueue(() => batch.Completion.TrySetResult(true));
-            if (batch.Scope.Closing) _closing.Enqueue(batch.Scope);
+            if (batch.Completion != null)
+                _effects.Enqueue(() => CompleteCleanup(batch.Completion, batch.Failures));
+            if (batch.Scope.Closing && !batch.Scope.Closed)
+            {
+                batch.Scope.Failures.AddRange(batch.Failures);
+                _closing.Enqueue(batch.Scope);
+            }
+        }
+
+        private static void CompleteCleanup(TaskCompletionSource<bool> completion, List<SceneOperationException> failures)
+        {
+            if (failures.Count == 0) completion.TrySetResult(true);
+            else completion.TrySetException(new SceneCleanupException(failures));
         }
 
         private void ChangeDemand(Node node, SceneMode from, SceneMode to, CleanupPath? cause)
@@ -99,6 +119,8 @@ namespace USceneGraph
 
         private static SceneMode RequiredBy(Node node) => node.Phase switch
         {
+            ScenePhase.Absent when node.Missing => SceneMode.None,
+            ScenePhase.Quarantined when node.RetryPhase == ScenePhase.Stopping => SceneMode.Run,
             ScenePhase.Starting or ScenePhase.Active or ScenePhase.Stopping => SceneMode.Run,
             ScenePhase.Unloading or ScenePhase.Quarantined => SceneMode.Hold,
             ScenePhase.Held or ScenePhase.Loading when node.Target == SceneMode.None => SceneMode.Hold,

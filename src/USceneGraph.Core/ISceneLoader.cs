@@ -72,6 +72,8 @@ namespace USceneGraph
     {
         public int MaxConcurrentLoads { get; set; } = 1;
         public int HistoryCapacity { get; set; } = 128;
+        public TimeSpan OperationTimeout { get; set; } = TimeSpan.FromMinutes(1);
+        public TimeSpan CancellationGracePeriod { get; set; } = TimeSpan.FromSeconds(5);
 
         /// <summary>Supply the host main thread context to marshal operations and notifications.</summary>
         public SynchronizationContext? SynchronizationContext { get; set; }

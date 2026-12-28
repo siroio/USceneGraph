@@ -43,6 +43,9 @@ namespace USceneGraph
         public SceneInstanceId InstanceId { get; }
         public long ActivationId { get; }
         public long? OperationId { get; }
+        public bool IsIsolated { get; internal set; }
+        public bool IsRecovering { get; internal set; }
+        public SceneOperationException? LastFailure { get; internal set; }
         public ScenePhase Phase { get; }
         public SceneMode Target { get; }
         public IReadOnlyList<SceneDemand> Owners { get; }

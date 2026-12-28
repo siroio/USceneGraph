@@ -27,6 +27,9 @@ namespace USceneGraph
             internal Operation? Work;
             internal CancellationTokenSource? Lifetime;
             internal CleanupPath? StopOwner, UnloadOwner;
+            internal bool Isolated, Missing;
+            internal ScenePhase RetryPhase;
+            internal SceneOperationException? LastFailure;
 
             internal Node(SceneDefinition definition, Guid runtime, Node[] dependencies)
             {
@@ -65,7 +68,11 @@ namespace USceneGraph
             _loader = loader ?? throw new ArgumentNullException(nameof(loader));
             options ??= new SceneRuntimeOptions();
             if (options.MaxConcurrentLoads < 1) throw new ArgumentOutOfRangeException(nameof(options.MaxConcurrentLoads));
+            if (options.HistoryCapacity < 0) throw new ArgumentOutOfRangeException(nameof(options.HistoryCapacity));
+            _capacity = options.HistoryCapacity;
             _maxLoads = options.MaxConcurrentLoads;
+            _timeout = CheckDuration(options.OperationTimeout, nameof(options.OperationTimeout), false);
+            _grace = CheckDuration(options.CancellationGracePeriod, nameof(options.CancellationGracePeriod), true);
             _context = options.SynchronizationContext;
             foreach (var key in catalog.LoadOrder)
             {
@@ -137,14 +144,19 @@ namespace USceneGraph
 
         private void Settle()
         {
-            while (_dirty.Count > 0 || _closing.Count > 0)
+            do
             {
-                while (_closing.Count > 0) ContinueClose(_closing.Dequeue());
-                if (_dirty.Count == 0) break;
-                var node = _dirty.Dequeue();
-                node.Dirty = false;
-                Advance(node);
+                while (_dirty.Count > 0 || _closing.Count > 0)
+                {
+                    while (_closing.Count > 0) ContinueClose(_closing.Dequeue());
+                    if (_dirty.Count == 0) break;
+                    var node = _dirty.Dequeue();
+                    node.Dirty = false;
+                    Advance(node);
+                }
+                if (_stalledLoads == _maxLoads) RejectStalledLoads();
             }
+            while (_dirty.Count > 0 || _closing.Count > 0);
 
             // Waiting for dependencies, activating, stopping and unloading use no native load slot.
             while (_loads < _maxLoads && _ready.First != null)
@@ -162,10 +174,16 @@ namespace USceneGraph
         {
             if (node.Work != null || node.Phase == ScenePhase.Quarantined) return;
             var target = node.Target;
+            if (node.Phase == ScenePhase.Absent && target == SceneMode.None && _blocked.Remove(node))
+            {
+                node.Missing = false;
+                node.Isolated = false;
+            }
             switch (node.Phase)
             {
                 case ScenePhase.Absent:
-                    bool ready = target != SceneMode.None && node.Dependencies.All(dep => dep.Ready(target));
+                    bool ready = target != SceneMode.None && !_blocked.Contains(node)
+                        && node.Dependencies.All(dep => dep.Ready(target));
                     if (ready && node.Queued == null) node.Queued = _ready.AddLast(node);
                     else if (!ready && node.Queued != null)
                     {
@@ -176,7 +194,8 @@ namespace USceneGraph
                 case ScenePhase.Held when target == SceneMode.None:
                     Begin(node, ScenePhase.Unloading);
                     return;
-                case ScenePhase.Held when target == SceneMode.Run && node.Dependencies.All(dep => dep.Ready(target)):
+                case ScenePhase.Held when target == SceneMode.Run && !_blocked.Contains(node)
+                    && node.Dependencies.All(dep => dep.Ready(target)):
                     Begin(node, ScenePhase.Starting);
                     return;
                 case ScenePhase.Active when target != SceneMode.Run:
@@ -208,7 +227,12 @@ namespace USceneGraph
                     (loaded || node.Ready(parent.Forwarded) ? owners : pending).Add(edge);
                 }
                 return new SceneSnapshot(node.Id, node.ActivationId, node.Work?.Id, node.Phase, node.Target,
-                    owners, pending);
+                    owners, pending)
+                {
+                    IsIsolated = node.Isolated,
+                    IsRecovering = _blocked.Contains(node),
+                    LastFailure = node.LastFailure
+                };
             }
         }
     }

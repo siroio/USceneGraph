@@ -32,6 +32,7 @@ namespace USceneGraph
         public SceneMode Mode { get; }
         public string Reason { get; }
         public CancellationToken Lifetime { get; }
+        public SceneOperationException? Loss { get; internal set; }
         public bool IsValid => Volatile.Read(ref _returned) == 0 && Owner.IsOpen;
 
         internal bool Invalidate() => Interlocked.Exchange(ref _returned, 1) == 0;

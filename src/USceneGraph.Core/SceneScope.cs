@@ -14,6 +14,7 @@ namespace USceneGraph
         internal readonly HashSet<SceneLease> Leases = new();
         internal readonly TaskCompletionSource<bool> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly HashSet<SceneRuntime.Request> Waiting = new();
+        internal readonly List<SceneOperationException> Failures = new();
         internal bool Closing;
         internal int Returning;
         internal bool Releasing;
