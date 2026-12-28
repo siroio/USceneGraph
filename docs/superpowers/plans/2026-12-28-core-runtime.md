@@ -76,10 +76,10 @@
 
 **Interfaces**　Task 1〜4 の公開機能だけで、港町と常駐音の例を再現する。
 
-- [ ] `TownSchedules` の `Assert.AreEqual(2880, count)` と各状態の照合を実装する。`ConcurrentCallers` で一回のロードへの合流、メインスレッドへの配送、終了後の取得拒否、基準値への復帰を検査する。
-- [ ] `dotnet test tests/USceneGraph.Core.Tests -c Release --filter "FullyQualifiedName~ScenarioTests|FullyQualifiedName~ConcurrencyTests"` を実行する。既存の挙動を横断する確認なので、失敗時は再現条件を固定してから原因を修正する。
-- [ ] 利用例、ローダーの実装責任、設定、診断と未対応領域を記述し、テストしたコードに対応づける。
-- [ ] 全件確認後に `test: exercise core interleavings and document the host contract` でコミットする。
+- [x] `TownSchedules` の `Assert.AreEqual(2880, count)` と各状態の照合を実装する。`ConcurrentCallers` で一回のロードへの合流、メインスレッドへの配送、終了後の取得拒否、基準値への復帰を検査する。
+- [x] `dotnet test tests/USceneGraph.Core.Tests -c Release --filter "FullyQualifiedName~ScenarioTests|FullyQualifiedName~ConcurrencyTests"` を実行する。既存の挙動を横断する確認なので、失敗時は再現条件を固定してから原因を修正する。
+- [x] 利用例、ローダーの実装責任、設定、診断と未対応領域を記述し、テストしたコードに対応づける。
+- [x] 全件確認後に `test: exercise core interleavings and document the host contract` でコミットする。
 
 ## Final checks
 

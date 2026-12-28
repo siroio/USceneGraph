@@ -1,10 +1,10 @@
 # USceneGraph 全体設計
 
-2026-12-28　｜　設計と検証モデル　｜　対象 [siroio/USceneGraph](https://github.com/siroio/USceneGraph)
+2026-12-28　｜　設計・Core 実装・検証モデル　｜　対象 [siroio/USceneGraph](https://github.com/siroio/USceneGraph)
 
 **合意した方針**　Additive シーンの共有・解放と参照管理を共通化する。UI スタックとワールドの読み込みは、それぞれ独立して動かす。
 
-**設計の基準**　同一キーの実体は一つ、利用権は取得ごとに発行し、要求の強さを Hold と Run に分ける。UI の変更窓口は実行環境ごとに一つとする。これらを前提にした検証であり、Unity の製品実装はこれから行う。
+**設計の基準**　同一キーの実体は一つ、利用権は取得ごとに発行し、要求の強さを Hold と Run に分ける。UI の変更窓口は実行環境ごとに一つとする。[Unity 非依存の Core](../../../src/USceneGraph.Core/README.md) で所有権、依存、公開参照、回収処理を実装した。Unity の物理ローダー、Navigation、Streaming、Editor は今後の実装範囲。
 
 - [Core の所有権と障害復旧](2026-12-28-core-ownership-design.md) に権利の発行時点、解放順、競合時の優先順と失敗時の処置を定める。
 - [画面遷移と依存検証](2026-12-28-navigation-validation-design.md) に遷移の確定点、先読み、生成物と原本、Roslyn と実行時検出の分担を定める。
@@ -380,7 +380,7 @@ Editor の通常再生、追加ロード、ドメインリロード無効時、�
 | E4 | 再生中にデバッグシーンを開閉し通常ビルドを作る | 共有中のシーンが残り、リリースにデバッグ専用経路が入らない | Editor / Build |
 | E5 | コンテンツが見える状態で区画を編集し、Hold → Run → 停止 | 初回 Run より前のコンテンツ初期化は 0 回。編集用の有効状態も変わらない | Editor / Play Mode / Build |
 
-検証モデルに乱数シードを固定して取得・解放・キャンセル・再取得の順序を変えるテストを用意した。製品実装でも同じ入力列を使う。各操作の終了時に「待機要求＋有効な権利」と登録状態を照合し、終了後に未完了の Ticket や取得要求が残らないことを検査する。
+検証モデルに乱数シードを固定して取得・解放・キャンセル・再取得の順序を変えるテストを用意した。Core の [シナリオ試験](../../../tests/USceneGraph.Core.Tests/ScenarioTests.cs) でも港町の 2,880 通りの順序を実行し、[競合試験](../../../tests/USceneGraph.Core.Tests/InterleavingTests.cs) で失敗と外部消失を注入する。各操作の終了時に「待機要求＋有効な権利」と登録状態を照合し、終了後に未完了の Ticket や取得要求が残らないことを検査する。
 
 ### 観測と性能
 

@@ -38,7 +38,7 @@ namespace USceneGraph
             // No acknowledgement. The original operation still owns its native slot,
             // so a manual retry is unsafe until its completion is observed.
             if (op.Phase == ScenePhase.Loading) ++_stalledLoads;
-            Quarantine(node, op.Phase, op.Timeout);
+            Quarantine(node, op, op.Timeout);
         }
 
         private void CompleteLate(Node node, Operation op, Exception? error)

@@ -1,18 +1,44 @@
 # USceneGraph
 
-複数の Unity シーンで、画面の履歴、共有オブジェクト、広いワールドの読み込みを扱うためのシーン管理基盤。現在は **設計と実行可能な検証モデル** を収録しています。Unity 用のランタイム、UPM パッケージ、Editor 拡張は未実装です。
+複数のシーンが同じ地形や音声を安全に共有するための管理基盤です。[USceneGraph.Core](src/USceneGraph.Core/README.md) は **Unity に依存しない .NET Standard 2.1 ライブラリ** です。ローダーを渡すと、所有者別の取得と返却、必須依存の検査、型付き参照の失効、障害時の回収を実行できます。
 
-1. [全体設計と 19 の受け入れ条件](docs/superpowers/specs/2026-12-28-uscenegraph-design.md) で UI・ワールド・Editor の役割を確認できます。
-2. [Core の所有権と障害復旧](docs/superpowers/specs/2026-12-28-core-ownership-design.md) に、複数の利用者がいるときの保持・停止・解放の例があります。
-3. [画面遷移と依存検証](docs/superpowers/specs/2026-12-28-navigation-validation-design.md) で先読みと並行演出、Roslyn の循環検出、実行中の待ち合わせを扱います。
-4. [検証モデルの実行方法と試験範囲](verification/README.md) から、Unity を開かずにルールを確認できます。
+Unity の Additive ローダー、UI スタック、ワールドの読込方針、Editor のグラフ、配布用 Roslyn Analyzer と UPM パッケージは今後の実装範囲です。
+
+## Unity なしで動かす
+
+リポジトリのルートで .NET 9 SDK とランタイムを使います。初回はテスト用パッケージの復元が必要です。
 
 ```sh
-dotnet restore verification/USceneGraph.Specs/USceneGraph.Specs.csproj --locked-mode
-dotnet test verification/USceneGraph.Specs/USceneGraph.Specs.csproj -c Release --no-restore
+dotnet restore USceneGraph.sln --locked-mode
+dotnet test USceneGraph.sln -c Release --no-restore
 ```
 
-[検査用のシーン一覧](verification/USceneGraph.Specs/Scenes.USceneGraph.additionalfile) の末尾に `requires Terrain Town` を加えてテストすると、Roslyn が `Terrain → Town → Terrain` の循環と該当する 2 行を報告します。試した後にその行を外すと、任意参照を残したまま検査が通ります。
+音声シーンをホームとバトルで共有する [SharedAudioTrace](tests/USceneGraph.Core.Tests/ScenarioTests.cs) だけを動かすと、誰が音を稼働・保持しているかを順に表示します。
+
+```sh
+dotnet test tests/USceneGraph.Core.Tests -c Release --no-restore --filter "FullyQualifiedName~SharedAudioTrace" --logger "console;verbosity=detailed"
+```
+
+```text
+observe      | Audio Absent |
+home         | Audio Active | Home Run
+both         | Audio Active | Battle Run, Home Run
+hide home    | Audio Active | Battle Run, Home Hold
+exit battle  | Audio Held   | Home Hold
+release home | Audio Absent |
+```
+
+ホームが画面用の `Run` と復帰用の `Hold` を持っていても、音声側ではホーム1件と数えます。バトルを終了すると音声は停止し、最後の `Hold` を返すと解放されます。監視だけの利用者は音声を保持しません。
+
+## 実装と設計資料
+
+1. [Core の使い方とローダー契約](src/USceneGraph.Core/README.md) と [実装に対するテスト](tests/USceneGraph.Core.Tests) を参照できます。
+2. [全体設計と 19 の受け入れ条件](docs/superpowers/specs/2026-12-28-uscenegraph-design.md) で UI・ワールド・Editor の役割を確認できます。
+3. [Core の所有権と障害復旧](docs/superpowers/specs/2026-12-28-core-ownership-design.md) に、複数の利用者がいるときの保持・停止・解放の例があります。
+4. [画面遷移と依存検証](docs/superpowers/specs/2026-12-28-navigation-validation-design.md) で先読みと並行演出、Roslyn の循環検出、実行中の待ち合わせを扱います。
+5. [独立した検証モデル](verification/README.md) では、設計上の規則や Roslyn の検査を試せます。
+
+検証モデルの [検査用のシーン一覧](verification/USceneGraph.Specs/Scenes.USceneGraph.additionalfile) の末尾に `requires Terrain Town` を加えてテストすると、試験用の Roslyn 解析器が `Terrain → Town → Terrain` の循環と該当する 2 行を報告します。試した後にその行を外すと、任意参照を残したまま検査が通ります。
 
 ## どこから確認するか
 

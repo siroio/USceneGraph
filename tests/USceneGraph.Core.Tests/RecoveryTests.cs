@@ -201,6 +201,40 @@ public sealed class RecoveryTests
     }
 
     [Test]
+    public async Task DependencyLossCancelsEveryAffectedActivationBeforeSlowParentCleanup()
+    {
+        using var gate = new Gate();
+        var lifetimes = new Dictionary<SceneKey, CancellationToken>();
+        var loader = new TestLoader
+        {
+            Starting = (ctx, token) =>
+            {
+                lifetimes.Add(ctx.InstanceId.Key, token);
+                return Task.CompletedTask;
+            },
+            Stopping = (id, _) => id.Key == "Game" ? gate.Wait() : Task.CompletedTask
+        };
+        var runtime = loader.Create();
+        await runtime.Root.AcquireAsync("Game", Run, "play");
+        await runtime.Root.AcquireAsync("Audio", Run, "unrelated");
+        await runtime.ReportUnloadedAsync(runtime.Explain("Terrain").InstanceId);
+        await gate.Entered;
+        try
+        {
+            foreach (var key in new[] { "A", "B", "Terrain", "Game" })
+                Assert.True(lifetimes[key].IsCancellationRequested, key);
+            Assert.False(lifetimes["Audio"].IsCancellationRequested);
+            Assert.AreEqual(0, loader.Count("A", Stopping));
+            Assert.AreEqual(0, loader.Count("B", Stopping));
+        }
+        finally
+        {
+            gate.Open();
+            await runtime.DisposeAsync();
+        }
+    }
+
+    [Test]
     public async Task AnActivationLosingItsDependencyReceivesImmediateCancellation()
     {
         using var gate = new Gate();

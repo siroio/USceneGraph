@@ -46,6 +46,9 @@ namespace USceneGraph
         public int ObserverCount { get; internal set; }
         public bool IsIsolated { get; internal set; }
         public bool IsRecovering { get; internal set; }
+        public ScenePhase? RetryPhase { get; internal set; }
+        /// <summary>Coordinator eligibility only. The host must also confirm a safe retry.</summary>
+        public bool CanRetryCleanup { get; internal set; }
         public SceneOperationException? LastFailure { get; internal set; }
         public ScenePhase Phase { get; }
         public SceneMode Target { get; }

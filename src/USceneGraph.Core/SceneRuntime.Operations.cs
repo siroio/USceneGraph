@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -23,6 +24,9 @@ namespace USceneGraph
         private sealed class Operation
         {
             internal readonly long Id;
+            private readonly long _start = Stopwatch.GetTimestamp();
+            internal TimeSpan Elapsed => TimeSpan.FromSeconds(
+                (Stopwatch.GetTimestamp() - _start) / (double)Stopwatch.Frequency);
             internal readonly SceneInstanceId InstanceId;
             internal readonly ScenePhase Phase;
             internal readonly CancellationTokenSource Source = new();
@@ -37,6 +41,8 @@ namespace USceneGraph
                 Phase = phase;
                 if (phase == ScenePhase.Starting)
                     node.Activation = Activation = new SceneActivation(runtime, node.Id, ++node.ActivationId);
+                else if (phase == ScenePhase.Stopping)
+                    Activation = node.Activation;
             }
         }
 
@@ -165,7 +171,7 @@ namespace USceneGraph
             {
                 if (op.Phase is ScenePhase.Stopping or ScenePhase.Unloading)
                 {
-                    Quarantine(node, op.Phase, failure);
+                    Quarantine(node, op, failure);
                     return;
                 }
                 FailRequests(node, op.Phase, failure);

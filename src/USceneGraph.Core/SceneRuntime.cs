@@ -41,6 +41,8 @@ namespace USceneGraph
             }
 
             internal SceneMode Target => Runs > 0 ? SceneMode.Run : Holds > 0 ? SceneMode.Hold : SceneMode.None;
+            internal bool CanRetryCleanup => Phase == ScenePhase.Quarantined && Work == null &&
+                Target == SceneMode.None && Instance != null;
             internal bool Ready(SceneMode mode) =>
                 Phase == ScenePhase.Active || (mode == SceneMode.Hold && Phase == ScenePhase.Held);
         }
@@ -235,6 +237,8 @@ namespace USceneGraph
                     ObserverCount = node.Observers.Count,
                     IsIsolated = node.Isolated,
                     IsRecovering = _blocked.Contains(node),
+                    RetryPhase = node.Phase == ScenePhase.Quarantined ? node.RetryPhase : null,
+                    CanRetryCleanup = node.CanRetryCleanup,
                     LastFailure = node.LastFailure
                 };
             }

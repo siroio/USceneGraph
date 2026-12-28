@@ -52,6 +52,63 @@ public sealed class CatalogTests
     }
 
     [Test]
+    public void AllFourSceneGraphsMatchTransitiveClosure()
+    {
+        SceneKey[] keys = ["A", "B", "C", "D"];
+        int acyclic = 0;
+        for (int mask = 0; mask < 1 << 12; mask++)
+        {
+            var defs = new List<SceneDefinition>();
+            var reachable = new bool[4, 4];
+            int bit = 0;
+            for (int from = 0; from < 4; ++from)
+            {
+                var requires = new List<SceneKey>();
+                for (int to = 0; to < 4; ++to)
+                {
+                    if (from == to || (mask & (1 << bit++)) == 0) continue;
+                    reachable[from, to] = true;
+                    requires.Add(keys[to]);
+                }
+                defs.Add(new SceneDefinition(keys[from], requires.ToArray()));
+            }
+
+            // Derive cyclic components by reachability, independently of the catalog's DFS.
+            for (int via = 0; via < 4; ++via)
+            for (int from = 0; from < 4; ++from)
+            for (int to = 0; to < 4; ++to)
+                reachable[from, to] |= reachable[from, via] && reachable[via, to];
+
+            var roots = Enumerable.Range(0, 4).Where(i => reachable[i, i] &&
+                !Enumerable.Range(0, i).Any(j => reachable[i, j] && reachable[j, i]))
+                .Select(i => keys[i]).ToArray();
+            string trace = $"graph={mask}";
+            if (roots.Length == 0)
+            {
+                acyclic++;
+                var order = new SceneCatalog(defs).LoadOrder.ToList();
+                Assert.That(order, Is.EquivalentTo(keys), trace);
+                foreach (var def in defs)
+                foreach (var child in def.Requires)
+                    Assert.Less(order.IndexOf(child), order.IndexOf(def.Key), trace);
+                continue;
+            }
+
+            var error = Assert.Throws<SceneCatalogException>(() => new SceneCatalog(defs), trace)!;
+            Assert.That(error.Issues.Select(x => x.Path[0]), Is.EqualTo(roots), trace);
+            foreach (var issue in error.Issues)
+            {
+                Assert.AreEqual("USG001", issue.Code, trace);
+                Assert.AreEqual(issue.Path[0], issue.Path[^1], trace);
+                Assert.GreaterOrEqual(issue.Path.Count, 3, trace);
+                for (int j = 1; j < issue.Path.Count; j++)
+                    Assert.Contains(issue.Path[j], defs[Array.IndexOf(keys, issue.Path[j - 1])].Requires.ToArray(), trace);
+            }
+        }
+        Assert.AreEqual(543, acyclic);
+    }
+
+    [Test]
     public void DeepChain()
     {
         var catalog = new SceneCatalog(Enumerable.Range(0, 10000).Select(i =>

@@ -14,7 +14,7 @@ namespace USceneGraph
     {
         internal SceneEvent(long sequence, SceneEventKind kind, SceneInstanceId instanceId,
             ScenePhase phase, long? operationId, SceneScope? owner, long? requestId, long? leaseId,
-            string? reason, string? errorType)
+            string? reason, string? errorType, SceneMode? mode, long? activationId, TimeSpan? elapsed)
         {
             Sequence = sequence;
             Timestamp = DateTimeOffset.UtcNow;
@@ -28,6 +28,9 @@ namespace USceneGraph
             LeaseId = leaseId;
             Reason = reason;
             ErrorType = errorType;
+            Mode = mode;
+            ActivationId = activationId;
+            Elapsed = elapsed;
         }
 
         public long Sequence { get; }
@@ -42,6 +45,10 @@ namespace USceneGraph
         public long? LeaseId { get; }
         public string? Reason { get; }
         public string? ErrorType { get; }
+        public SceneMode? Mode { get; }
+        public long? ActivationId { get; }
+        /// <summary>Time since the operation began on End, Deadline and Quarantined events.</summary>
+        public TimeSpan? Elapsed { get; }
     }
 
     public sealed partial class SceneRuntime
@@ -64,7 +71,9 @@ namespace USceneGraph
                 if (_history.Count == _capacity) _history.Dequeue();
                 _history.Enqueue(new SceneEvent(++_sequence, kind, id, phase, operation?.Id,
                     lease?.Owner ?? request?.Scope, lease?.RequestId ?? request?.Id, lease?.LeaseId,
-                    lease?.Reason ?? request?.Reason, error?.GetType().Name));
+                    lease?.Reason ?? request?.Reason, error?.GetType().Name, lease?.Mode ?? request?.Mode,
+                    lease?.Mode == SceneMode.Run ? lease.ActivationId : operation?.Activation?.ActivationId,
+                    kind == SceneEventKind.Begin ? null : operation?.Elapsed));
             }
         }
     }

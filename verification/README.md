@@ -2,6 +2,8 @@
 
 Unity を起動せずに、シーンの保持数、状態遷移、依存エラー、画面の切り替え条件を確認するための .NET 9 / NUnit プロジェクト。ローダーの完了順や失敗をテスト側で指定できる。Unity 用パッケージへの参照や Unity のプロジェクト設定変更は不要。
 
+ここでは設計上の規則を独立したモデルで試す。[USceneGraph.Core のライブラリ](../src/USceneGraph.Core/README.md) と [ライブラリに対するテスト](../tests/USceneGraph.Core.Tests) は別に用意している。両方の試験は [ルートの手順](../README.md) で実行できる。
+
 ## 実行方法
 
 .NET 9 SDK とランタイムを用意し、リポジトリのルートで実行する。初回は NuGet パッケージの取得が必要。バージョンは [ロックファイル](USceneGraph.Specs/packages.lock.json) で固定している。
@@ -67,8 +69,10 @@ USG001 必須依存が循環しています (Terrain -> Town -> Terrain)  Scenes
 
 [Catalog.cs](USceneGraph.Specs/Catalog.cs) の入力例は [依存検証の仕様](../docs/superpowers/specs/2026-12-28-navigation-validation-design.md) を参照。[ReviewAnalyzer.cs](USceneGraph.Specs/ReviewAnalyzer.cs) は追加ファイルと試験用の型定義を使う解析器。[Protocol.cs](USceneGraph.Specs/Protocol.cs) と [ModalGate.cs](USceneGraph.Specs/ModalGate.cs) は順序の検査に必要なイベントだけを実行する。
 
-## 製品実装で確認すること
+## 検証モデルの範囲と Core の検査
 
 [Core 仕様](../docs/superpowers/specs/2026-12-28-core-ownership-design.md) の要求から権利への移行を一つの Ticket、ローダーを同時読込枠 1 の手動イベントで表現する。外部消失は安定状態に注入し、初期化失敗は安全に巻き戻せたものとして扱う。履歴を全件保存し、各操作でグラフを再計算するため、性能比較や実装へのそのままの転用には適さない。
 
-依存先の解放失敗は隔離状態と再取得の可否を検査する。`DisposeAsync` の例外集約、終了待ちとタイムアウト、実際の Unity シーン、MonoBehaviour、スレッドや Task の実行順、画面の描画、Editor と asmdef への導入、アセットからの生成・差分検査、実機負荷は対象外。次に実装するローダーとホストにも同じ再現条件を適用し、Play Mode とビルドで照合する。
+依存先の解放失敗は隔離状態と再取得の可否を検査する。`DisposeAsync` の例外集約、終了待ちとタイムアウト、実際の Unity シーン、MonoBehaviour、スレッドや Task の実行順、画面の描画、Editor と asmdef への導入、アセットからの生成・差分検査、実機負荷は対象外。
+
+[Core の試験](../tests/USceneGraph.Core.Tests) では非同期ローダー、例外集約、期限超過、スレッド間の配送、処理途中の外部消失も検査する。Unity では同じ再現条件を実シーンに適用し、Play Mode とビルドで照合する。

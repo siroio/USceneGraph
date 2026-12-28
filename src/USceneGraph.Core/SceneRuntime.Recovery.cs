@@ -57,8 +57,7 @@ namespace USceneGraph
             Post(() =>
             {
                 if (id.RuntimeId != RuntimeId || !_nodes.TryGetValue(id.Key, out var node) ||
-                    node.Id != id || node.Phase != ScenePhase.Quarantined || node.Work != null ||
-                    node.Target != SceneMode.None || node.Instance == null)
+                    node.Id != id || !node.CanRetryCleanup)
                 {
                     done.TrySetException(new InvalidOperationException("No safe cleanup is available for " + id));
                     return;
@@ -115,6 +114,10 @@ namespace USceneGraph
                 Mark(node);
                 if (node.Work is { Phase: ScenePhase.Starting } op)
                     _effects.Enqueue(() => SignalCancellation(op.Source, op.InstanceId, op.Phase));
+                // A slow parent still owns the right to finish cleanup first. Gameplay on
+                // an invalid dependency must stop immediately, even while that right is held.
+                else if (node.Phase == ScenePhase.Active && !node.Missing && node.Lifetime is { } lifetime)
+                    _effects.Enqueue(() => SignalCancellation(lifetime, node.Id, ScenePhase.Active));
                 if (node != root && node.Pending.Count == 0 && node.Leases.Count == 0) continue;
                 var error = FailureFor(node, root, phase, cause);
                 node.LastFailure = error;
@@ -144,9 +147,10 @@ namespace USceneGraph
             Mark(node);
         }
 
-        private void Quarantine(Node node, ScenePhase phase, Exception cause)
+        private void Quarantine(Node node, Operation operation, Exception cause)
         {
-            Trace(SceneEventKind.Quarantined, node.Id, phase, error: cause);
+            var phase = operation.Phase;
+            Trace(SceneEventKind.Quarantined, node.Id, phase, operation, error: cause);
             node.Phase = ScenePhase.Quarantined;
             node.RetryPhase = phase is ScenePhase.Starting or ScenePhase.Stopping
                 ? ScenePhase.Stopping : ScenePhase.Unloading;

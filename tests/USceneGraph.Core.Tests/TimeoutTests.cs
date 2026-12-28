@@ -53,6 +53,8 @@ public sealed class TimeoutTests
         Assert.True(received.IsCancellationRequested);
         Assert.AreEqual(Quarantined, runtime.Explain("A").Phase);
         Assert.AreEqual(Active, runtime.Explain("Terrain").Phase);
+        Assert.False(runtime.Explain("A").CanRetryCleanup);
+        Assert.AreEqual(Stopping, runtime.Explain("A").RetryPhase);
         Fault<InvalidOperationException>(runtime.RetryCleanupAsync(id));
         Assert.AreEqual(0, loader.Count("A", Unloading));
         gate.Open();
@@ -102,7 +104,18 @@ public sealed class TimeoutTests
         Assert.AreEqual(Quarantined, runtime.Explain("Audio").Phase);
         gate.Open();
         await runtime.WhenIdleAsync();
-        if (phase == Stopping) await runtime.RetryCleanupAsync(lease.InstanceId);
+        if (phase == Stopping)
+        {
+            var snapshot = runtime.Explain("Audio");
+            Assert.AreEqual(Unloading, snapshot.RetryPhase);
+            Assert.True(snapshot.CanRetryCleanup);
+            await runtime.RetryCleanupAsync(lease.InstanceId);
+        }
+        Assert.IsNull(runtime.Explain("Audio").RetryPhase);
+        Assert.False(runtime.Explain("Audio").CanRetryCleanup);
+        var quarantine = runtime.History().Single(e => e.Kind == SceneEventKind.Quarantined);
+        var deadline = runtime.History().Single(e => e.Kind == SceneEventKind.Deadline);
+        Assert.AreEqual(deadline.OperationId, quarantine.OperationId);
         Assert.AreEqual(Absent, runtime.Explain("Audio").Phase);
         Assert.AreEqual(1, loader.Count("Audio", Stopping));
         Assert.AreEqual(1, loader.Count("Audio", Unloading));
