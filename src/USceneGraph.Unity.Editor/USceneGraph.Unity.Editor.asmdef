@@ -1,0 +1,10 @@
+{
+  "name": "USceneGraph.Unity.Editor",
+  "rootNamespace": "USceneGraph.Unity.Editor",
+  "references": [
+    "USceneGraph.Unity"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ]
+}

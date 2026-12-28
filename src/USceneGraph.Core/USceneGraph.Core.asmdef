@@ -1,0 +1,5 @@
+{
+  "name": "USceneGraph.Core",
+  "rootNamespace": "USceneGraph",
+  "noEngineReferences": true
+}

@@ -1,0 +1,7 @@
+{
+  "name": "USceneGraph.Unity",
+  "rootNamespace": "USceneGraph.Unity",
+  "references": [
+    "USceneGraph.Core"
+  ]
+}

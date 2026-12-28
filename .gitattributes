@@ -1,0 +1,4 @@
+# Unity serializes empty YAML scalars with a space after the field name.
+src/**/*.meta text eol=lf whitespace=-blank-at-eol
+tests/Unity/Assets/**/*.meta text eol=lf whitespace=-blank-at-eol
+tests/Unity/Assets/**/*.unity text eol=lf whitespace=-blank-at-eol

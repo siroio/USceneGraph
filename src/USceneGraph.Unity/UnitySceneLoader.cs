@@ -1,0 +1,152 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace USceneGraph.Unity
+{
+    // Unity's scene events are global. These two indices only route native callbacks.
+    // The Core runtime remains the sole authority for demands and lifecycle decisions.
+    internal sealed class UnitySceneLoader : ISceneLoader
+    {
+        private static readonly Dictionary<string, UnitySceneInstance> Loading = new(StringComparer.Ordinal);
+        private static readonly Dictionary<Scene, UnitySceneInstance> Loaded = new();
+        private static readonly List<WeakReference<SceneRuntime>> Runtimes = new();
+        private static int _mainThread;
+        private static int _session;
+        private readonly int _createdIn = _session;
+        private readonly UnitySceneHost _host;
+        private readonly Dictionary<SceneInstanceId, Scene> _instances = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void BeginSession()
+        {
+            EndSession();
+            _mainThread = Thread.CurrentThread.ManagedThreadId;
+            ++_session;
+            SceneManager.sceneLoaded += SceneLoaded;
+            SceneManager.sceneUnloaded += SceneUnloaded;
+            Application.quitting += EndSession;
+        }
+
+        private static void EndSession()
+        {
+            SceneManager.sceneLoaded -= SceneLoaded;
+            SceneManager.sceneUnloaded -= SceneUnloaded;
+            Application.quitting -= EndSession;
+            Loading.Clear();
+            Loaded.Clear();
+            _mainThread = 0;
+
+            // Enter Play Mode may keep the managed domain alive. Retire old scopes even if
+            // gameplay didn't shut down explicitly. Unity itself owns physical teardown now.
+            foreach (var weak in Runtimes)
+                if (weak.TryGetTarget(out var runtime) && runtime.Root.IsOpen)
+                    Retire(runtime);
+            Runtimes.Clear();
+        }
+
+        internal static void Track(SceneRuntime runtime)
+        {
+            Runtimes.RemoveAll(weak => !weak.TryGetTarget(out var target) || !target.Root.IsOpen);
+            Runtimes.Add(new WeakReference<SceneRuntime>(runtime));
+        }
+
+        private static async void Retire(SceneRuntime runtime)
+        {
+            try { await runtime.DisposeAsync(); }
+            catch (Exception error) { Debug.LogException(error); }
+        }
+
+        internal bool SessionEnded => _mainThread == 0 || _createdIn != _session;
+
+        internal UnitySceneLoader(UnitySceneHost host) => _host = host;
+
+        internal static void CheckThread()
+        {
+            if (_mainThread != Thread.CurrentThread.ManagedThreadId || !Application.isPlaying)
+                throw new InvalidOperationException("Use the Unity main thread in Play Mode.");
+        }
+
+        internal bool TryGetScene(SceneInstanceId id, out Scene scene)
+        {
+            CheckThread();
+            if (_createdIn == _session && _instances.TryGetValue(id, out scene) && scene.isLoaded) return true;
+            scene = default;
+            return false;
+        }
+
+        public async Task<ISceneInstance> LoadAsync(SceneLoadRequest request, CancellationToken token)
+        {
+            CheckThread();
+            if (_createdIn != _session) throw new InvalidOperationException("The play session ended.");
+            token.ThrowIfCancellationRequested();
+
+            var path = request.Definition.AssetId;
+            int index = SceneUtility.GetBuildIndexByScenePath(path);
+            if (index < 0 || SceneUtility.GetScenePathByBuildIndex(index) != path)
+                throw new ArgumentException("Expected an enabled full scene path in the build list: " + path);
+            if (Loading.ContainsKey(path) || SceneManager.GetSceneByPath(path).IsValid())
+                throw new InvalidOperationException("The scene is already loaded or loading outside this request: " + path);
+
+            var instance = new UnitySceneInstance(this, request.InstanceId);
+            Loading.Add(path, instance);
+            try
+            {
+                // A submitted native operation cannot be abandoned when the last waiter cancels.
+                // Core observes the result and decides whether to reuse it or immediately unload.
+                var operation = SceneManager.LoadSceneAsync(index, LoadSceneMode.Additive);
+                await WaitAsync(operation);
+                if (!instance.IsLoaded)
+                    throw new InvalidOperationException("No matching additive scene arrived for " + path);
+                return instance;
+            }
+            finally
+            {
+                if (Loading.TryGetValue(path, out var current) && current == instance)
+                    Loading.Remove(path);
+            }
+        }
+
+        private static void SceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (mode != LoadSceneMode.Additive || !Loading.TryGetValue(scene.path, out var instance) ||
+                instance.WasBound) return;
+            instance.Bind(scene);
+            Loaded.Add(scene, instance);
+            instance.Loader._instances.Add(instance.Id, scene);
+        }
+
+        private static void SceneUnloaded(Scene scene)
+        {
+            if (!Loaded.TryGetValue(scene, out var instance)) return;
+            Forget(instance);
+            if (!instance.Releasing)
+                _ = instance.Loader._host.Runtime.ReportUnloadedAsync(instance.Id);
+        }
+
+        internal static void Forget(UnitySceneInstance instance)
+        {
+            if (Loaded.TryGetValue(instance.Scene, out var owner) && owner == instance)
+                Loaded.Remove(instance.Scene);
+            instance.Loader._instances.Remove(instance.Id);
+        }
+
+        internal void ReportFault(SceneInstanceId id, Exception cause) =>
+            _ = _host.Runtime.ReportFaultAsync(id, cause);
+
+        internal static bool Owns(UnitySceneInstance instance) =>
+            Loaded.TryGetValue(instance.Scene, out var current) && current == instance;
+
+        internal static Task WaitAsync(AsyncOperation operation)
+        {
+            if (operation == null) throw new InvalidOperationException("Unity rejected the scene operation.");
+            if (operation.isDone) return Task.CompletedTask;
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            operation.completed += _ => completion.TrySetResult(true);
+            return completion.Task;
+        }
+    }
+}
