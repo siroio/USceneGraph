@@ -13,7 +13,8 @@ namespace USceneGraph.Unity.Editor
     public sealed class SceneGraphAuthoring
     {
         private readonly SceneCatalogAsset _asset;
-        private Entry[] Entries => _asset.scenes ?? Array.Empty<Entry>();
+        internal Entry[] Entries => _asset.scenes ?? Array.Empty<Entry>();
+        internal SceneAsset TestStartScene => _asset.testStartScene;
 
         public SceneGraphAuthoring(SceneCatalogAsset asset) =>
             _asset = asset ? asset : throw new ArgumentNullException(nameof(asset));
@@ -52,6 +53,13 @@ namespace USceneGraph.Unity.Editor
             return AssetDatabase.GetAssetPath(scene);
         }
 
+        private string ManagedScenePath(SceneAsset scene)
+        {
+            string path = PathOf(scene);
+            if (scene == TestStartScene) throw new ArgumentException("テスト起点は管理対象に追加できません。");
+            return path;
+        }
+
         public string AddScene(SceneAsset scene, Vector2 position, string key = null) =>
             Add(new[] { scene }, position, key)[0];
 
@@ -60,13 +68,33 @@ namespace USceneGraph.Unity.Editor
 
         private string[] Add(IEnumerable<SceneAsset> scenes, Vector2 position, string key)
         {
+            var added = PrepareScenes(scenes, position, key);
+            if (added.Count != 0) Change("Add", () => _asset.scenes = Entries.Concat(added).ToArray());
+            return added.Select(e => e.key).ToArray();
+        }
+
+        internal void AddAndConnect(string source, SceneAsset scene, Vector2 position, SceneLink kind)
+        {
+            var origin = Find(source);
+            var added = PrepareScenes(new[] { scene }, position, null).Single();
+            var links = NewLinks(origin, added.key, kind);
+            // One Undo record. A stale picker or an invalid connection must leave neither edit behind.
+            Change("Add and connect", () =>
+            {
+                _asset.scenes = Entries.Append(added).ToArray();
+                AssignLinks(origin, kind, links);
+            });
+        }
+
+        private List<Entry> PrepareScenes(IEnumerable<SceneAsset> scenes, Vector2 position, string key)
+        {
             var entries = Entries.Where(e => e != null).ToList();
             var paths = new HashSet<string>(entries.Select(e => e.assetPath));
             var names = entries.Select(e => e.key).ToList();
             var added = new List<Entry>();
             foreach (var scene in scenes)
             {
-                var path = PathOf(scene);
+                var path = ManagedScenePath(scene);
                 if (!paths.Add(path)) throw new ArgumentException("登録済みです  " + path);
                 string id = key ?? ObjectNames.GetUniqueName(names.ToArray(), scene.name);
                 if (string.IsNullOrWhiteSpace(id) || names.Contains(id))
@@ -77,14 +105,13 @@ namespace USceneGraph.Unity.Editor
                 added.Add(entry);
                 names.Add(id);
             }
-            if (added.Count != 0) Change("Add", () => _asset.scenes = Entries.Concat(added).ToArray());
-            return added.Select(e => e.key).ToArray();
+            return added;
         }
 
         public void SetScene(string key, SceneAsset scene)
         {
             var entry = Find(key);
-            string path = PathOf(scene);
+            string path = ManagedScenePath(scene);
             if (entry.assetPath == path) return;
             if (Entries.Any(e => e?.assetPath == path)) throw new ArgumentException("登録済みです  " + path);
             Change("Scene", () => entry.assetPath = path);
@@ -138,11 +165,14 @@ namespace USceneGraph.Unity.Editor
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         }) ?? Array.Empty<string>();
 
-        private void SetLinks(Entry entry, SceneLink kind, string[] links) => Change(kind.ToString(), () =>
+        private static void AssignLinks(Entry entry, SceneLink kind, string[] links)
         {
             if (kind == SceneLink.Required) entry.requires = links;
             else entry.preloadTargets = links;
-        });
+        }
+
+        private void SetLinks(Entry entry, SceneLink kind, string[] links) =>
+            Change(kind.ToString(), () => AssignLinks(entry, kind, links));
 
         // One traversal per port drag. A new required edge cannot point to an ancestor.
         internal HashSet<string> Incompatible(string key, SceneLink kind, bool output)
@@ -176,9 +206,14 @@ namespace USceneGraph.Unity.Editor
         {
             var entry = Find(source);
             Find(target);
-            if (Incompatible(source, kind, true).Contains(target))
-                throw new ArgumentException($"重複、自己参照、または必須依存の循環です  {source} → {target}");
-            SetLinks(entry, kind, Links(entry, kind).Append(target).ToArray());
+            SetLinks(entry, kind, NewLinks(entry, target, kind));
+        }
+
+        private string[] NewLinks(Entry entry, string target, SceneLink kind)
+        {
+            if (Incompatible(entry.key, kind, true).Contains(target))
+                throw new ArgumentException($"重複、自己参照、または必須依存の循環です  {entry.key} → {target}");
+            return Links(entry, kind).Append(target).ToArray();
         }
 
         public void Disconnect(string source, string target, SceneLink kind)

@@ -12,6 +12,8 @@ namespace USceneGraph.Unity.Editor
     {
         [SerializeField] private SceneCatalogAsset catalog;
         [SerializeField] private string testOnPlay;
+        [SerializeField] private bool editRequested;
+        [SerializeField] private string editSelection;
         private bool _enteredPlay;
         private readonly Dictionary<string, IndexedScene> _index = new(StringComparer.Ordinal);
         private readonly Queue<string> _paths = new();
@@ -50,6 +52,11 @@ namespace USceneGraph.Unity.Editor
                 window.position = new Rect(main.center - size / 2, size);
             }
             if (asset) window.UseCatalog(asset);
+            if (first || asset)
+            {
+                window.editRequested = true;
+                if (!EditorApplication.isPlayingOrWillChangePlaymode) window._panel?.Edit(true);
+            }
             window.Show();
         }
 
@@ -57,6 +64,8 @@ namespace USceneGraph.Unity.Editor
         {
             if (asset == catalog) return;
             catalog = asset;
+            editSelection = null;
+            editRequested = asset;
             if (!_play)
             {
                 _panel?.Mode(false, asset);
@@ -111,8 +120,16 @@ namespace USceneGraph.Unity.Editor
             Undo.undoRedoPerformed += Invalidate;
         }
 
+        private void RememberEditSelection()
+        {
+            if (_play || _panel?.Document == null) return;
+            editRequested = _panel.Editing;
+            editSelection = _panel.SelectionId;
+        }
+
         private void OnDisable()
         {
+            RememberEditSelection();
             EditorApplication.update -= Sample;
             EditorApplication.playModeStateChanged -= ChangeMode;
             EditorApplication.projectChanged -= Invalidate;
@@ -142,6 +159,7 @@ namespace USceneGraph.Unity.Editor
 
         private void ChangeMode(PlayModeStateChange state)
         {
+            if (state == PlayModeStateChange.ExitingEditMode) RememberEditSelection();
             if (state == PlayModeStateChange.ExitingPlayMode) _panel?.EndTest();
             if (state != PlayModeStateChange.EnteredPlayMode && state != PlayModeStateChange.EnteredEditMode) return;
             _enteredPlay = state == PlayModeStateChange.EnteredPlayMode;
@@ -247,6 +265,7 @@ namespace USceneGraph.Unity.Editor
                 }
                 _catalogRevision = catalog ? EditorUtility.GetDirtyCount(catalog) : -1;
                 _panel.Mode(false, catalog);
+                if (_reset && catalog && editRequested && !_panel.Editing) _panel.Edit(true);
                 _paths.Clear();
                 // A layout, port or estimate edit must not reopen every scene in a large world.
                 if (rescan) _index.Clear();
@@ -274,7 +293,7 @@ namespace USceneGraph.Unity.Editor
 
         private void FinishIndex()
         {
-            _panel.Display(catalog ? GraphDocument.Authoring(catalog, _index) : null, _reset);
+            _panel.Display(catalog ? GraphDocument.Authoring(catalog, _index) : null, _reset, editSelection);
             _panel.Progress("");
             _force = _reset = false;
         }

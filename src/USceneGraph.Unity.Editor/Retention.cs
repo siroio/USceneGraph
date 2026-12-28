@@ -66,12 +66,19 @@ namespace USceneGraph.Unity.Editor
             {
                 var cause = state.LastFailure?.InnerException;
                 var retry = state.CanRetryCleanup ? "回収の再試行が可能" : "回収待ち";
-                return $"隔離中  {state.RetryPhase}  ·  {retry}\n{cause?.GetType().Name}  {cause?.Message}";
+                var step = state.RetryPhase switch
+                {
+                    ScenePhase.Stopping => "停止処理",
+                    ScenePhase.Unloading => "解放処理",
+                    ScenePhase phase => GraphElements.Phase(phase),
+                    _ => "回収処理"
+                };
+                return $"隔離中  {step}で中断  ·  {retry}\n{cause?.GetType().Name}  {cause?.Message}";
             }
             if (state.Phase == ScenePhase.Stopping) return $"停止処理 #{state.OperationId} の完了待ち";
-            if (state.Phase == ScenePhase.Unloading) return $"物理解放 #{state.OperationId} の完了待ち";
+            if (state.Phase == ScenePhase.Unloading) return $"シーンの解放 #{state.OperationId} の完了待ち";
             if (state.Target == SceneMode.None && state.OperationId.HasValue)
-                return $"要求は返却済み。{state.Phase} #{state.OperationId} の完了後に回収";
+                return $"要求は返却済み。{GraphElements.Phase(state.Phase)}の処理 #{state.OperationId} の完了後に回収";
             if (state.IsRecovering) return "依存先の消失に伴う回収待ち";
             return null;
         }

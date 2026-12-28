@@ -1,30 +1,58 @@
 .usg { flex-grow: 1; background-color: var(--unity-colors-default-background); }
-.usg #catalog, .usg #hosts { width: 210px; min-width: 100px; }
-.usg #area { width: 114px; margin-left: 0; }
-.usg #search { width: 190px; min-width: 100px; }
+.usg #commands, .usg #preview, .usg #view-options, .usg #navigation, .usg #authoring {
+    min-height: 26px;
+    align-items: center;
+    padding-left: 3px;
+    padding-right: 3px;
+}
+.usg #commands .unity-toolbar-button, .usg #navigation .unity-toolbar-button,
+.usg #commands .unity-toolbar-toggle, .usg #commands .unity-toolbar-menu {
+    padding-left: 6px; padding-right: 6px; min-height: 22px;
+}
+.usg #catalog, .usg #hosts { width: 212px; min-width: 100px; }
+.usg #area { width: 110px; margin-left: 0; }
+.usg #search { width: 196px; min-width: 105px; }
 .usg .spacer { flex-grow: 1; }
-.usg .counter { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.usg .main { min-width: 450px; }
-.usg #current { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
-.usg #authoring { height: auto; align-items: center; }
+.usg .counter { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.usg .main { min-width: 420px; }
+.usg #current { max-width: 236px; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
 .usg #authoring .unity-base-field__label { min-width: 0; width: auto; }
-.usg #authoring #add-scene { width: 164px; }
-.usg #authoring #start-scene { width: 210px; min-width: 115px; }
-.usg #authoring .unity-integer-field .unity-base-field__input { width: 54px; }
-.usg .fields { padding: 3px; }
-.usg .fields .unity-base-field__label { min-width: 66px; width: 66px; }
-.usg .fields .unity-base-field__input { min-width: 0; }
+.usg #authoring #start-scene { width: 250px; min-width: 125px; }
+.usg #authoring .unity-integer-field .unity-base-field__input { width: 56px; }
+.usg #authoring .unity-integer-field { margin-left: 8px; }
+.usg .filter { margin-right: 5px; margin-left: 5px; padding-bottom: 2px; padding-top: 2px; border-bottom-width: 2px; }
 .usg .viewport { flex-grow: 1; min-height: 0; }
 .usg .empty {
     position: absolute; top: 0; bottom: 0; left: 0; right: 0;
     -unity-text-align: middle-center;
     white-space: normal;
 }
-.usg .heading { -unity-font-style: bold; }
-.usg .inspector { min-width: 270px; padding: 5px; }
+.usg .scene-title { font-size: 14px; -unity-font-style: bold; }
+.usg .port-name { font-size: 12px; }
+.usg .node-info { font-size: 12px; margin: 3px 8px; white-space: normal; }
+.usg .inspector { min-width: 300px; }
+.usg .inspector .inspector-header {
+    padding: 8px; border-bottom-width: 1px;
+    border-bottom-color: var(--unity-colors-default-border);
+    flex-shrink: 0;
+}
+.usg .inspector .unity-scroll-view__content-container { padding: 8px; }
 .usg .inspector .unity-label { white-space: normal; }
-.usg .inspector .unity-foldout { margin-top: 6px; }
 .usg .inspector .row { flex-direction: row; align-items: center; flex-wrap: wrap; }
+.usg .inspector .unity-button { min-height: 22px; padding-left: 6px; padding-right: 6px; }
 .usg .inspector .row .unity-button { max-width: 100%; white-space: normal; }
+.usg .inspector .heading { flex-grow: 1; font-size: 16px; -unity-font-style: bold; }
+.usg .inspector .asset-path { margin-bottom: 7px; margin-top: 2px; }
+.usg .inspector #test-play, .usg .inspector .status { -unity-font-style: bold; }
+.usg .inspector .fields .unity-base-field { margin-bottom: 4px; min-height: 21px; }
+.usg .inspector .fields .unity-base-field__label { min-width: 104px; width: 104px; }
+.usg .inspector .fields .unity-base-field__input { min-width: 0; }
+.usg .inspector .link-list { margin-top: 7px; }
+.usg .inspector .link-target { flex-grow: 1; -unity-text-align: middle-left; }
+.usg .inspector .section-name { flex-grow: 1; -unity-font-style: bold; }
+.usg .inspector .unity-foldout { margin-top: 9px; }
+.usg .inspector .reason-path { -unity-font-style: bold; }
 .usg .inspector .reason-path, .usg .inspector .preload-route { flex-grow: 1; }
-.usg .inspector .detail { margin-bottom: 5px; }
+.usg .inspector .detail { margin-bottom: 7px; }
+.usg .inspector .instance { flex-grow: 1; }
+.usg .inspector #related { min-height: 22px; margin-left: 3px; }

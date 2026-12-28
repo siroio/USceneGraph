@@ -1,5 +1,5 @@
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using UnityEngine.UIElements;
 
 namespace USceneGraph.Unity.Editor
@@ -46,17 +46,42 @@ namespace USceneGraph.Unity.Editor
             _ => info.State.ToString()
         };
 
-        internal static string Summary(GraphNode node)
+        internal static string Phase(ScenePhase phase) => phase switch
         {
-            if (node.IsScope) return node.Path;
-            if (node.Missing) return "カタログに未登録";
-            var state = node.State;
-            if (state != null)
-                return $"保持 {state.Owners.Count}   予約 {state.Pending.Count}   監視 {state.ObserverCount}";
-            return $"必須 {node.Outgoing.Count(e => e.Kind == Relation.Dependency)}   " +
-                $"参照 {node.Outgoing.Count(e => e.IsReference)}   公開 {node.Index?.Exports.Count ?? 0}" +
-                (node.Outgoing.Any(e => e.Kind == Relation.Preload)
-                    ? $"   先読み {node.Outgoing.Count(e => e.Kind == Relation.Preload)}" : "");
+            ScenePhase.Absent => "未ロード",
+            ScenePhase.Loading => "読み込み中",
+            ScenePhase.Held => "保持中",
+            ScenePhase.Starting => "起動中",
+            ScenePhase.Active => "稼働中",
+            ScenePhase.Stopping => "停止中",
+            ScenePhase.Unloading => "解放中",
+            ScenePhase.Quarantined => "隔離中",
+            _ => phase.ToString()
+        };
+
+        internal static string Status(SceneSnapshot state)
+        {
+            string phase = Phase(state.Phase);
+            if (state.Phase == ScenePhase.Absent && state.Pending.Count > 0) return "ロード待ち";
+            if (state.Target == SceneMode.None) return phase;
+            return $"{phase}   {state.Target}";
+        }
+
+        internal static string SceneName(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "シーン未設定";
+            int slash = path.LastIndexOf('/');
+            int parent = slash > 0 ? path.LastIndexOf('/', slash - 1) : -1;
+            return path.Substring(parent + 1);
+        }
+
+        internal static string Summary(SceneSnapshot state)
+        {
+            var parts = new List<string> { Status(state) };
+            if (state.Owners.Count > 0) parts.Add($"保持 {state.Owners.Count}");
+            if (state.Pending.Count > 0) parts.Add($"予約 {state.Pending.Count}");
+            if (state.ObserverCount > 0) parts.Add($"監視 {state.ObserverCount}");
+            return string.Join("   ", parts);
         }
     }
 }

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.Experimental.GraphView;
-using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -14,10 +13,14 @@ namespace USceneGraph.Unity.Editor
         private readonly List<Group> _groups = new();
         private SceneGraphAuthoring _edit;
         internal Action<string> OnError;
+        internal Action<string> FocusAfterEdit;
+        internal Action<string, SceneLink, Vector2> OpenSearch;
 
         internal void SetAuthoring(SceneGraphAuthoring edit)
         {
             _edit = edit;
+            nodeCreationRequest = edit == null ? null : context =>
+                OpenSearch?.Invoke(null, default, context.screenMousePosition);
             _placements.Clear();
         }
 
@@ -29,22 +32,25 @@ namespace USceneGraph.Unity.Editor
             groupTitleChanged += RenameGroup;
             RegisterCallback<DragUpdatedEvent>(e =>
             {
-                if (!CanDrop(e.target)) return;
+                if (!CanDrop()) return;
                 DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
                 e.StopPropagation();
             });
             RegisterCallback<DragPerformEvent>(e =>
             {
-                if (!CanDrop(e.target)) return;
+                if (!CanDrop()) return;
                 var scenes = DragAndDrop.objectReferences.OfType<SceneAsset>().ToArray();
                 var point = contentViewContainer.WorldToLocal(e.mousePosition);
-                if (TryEdit(edit => edit.AddScenes(scenes, point))) DragAndDrop.AcceptDrag();
+                if (TryEdit(edit =>
+                {
+                    var keys = edit.AddScenes(scenes, point);
+                    if (keys.Count > 0) FocusAfterEdit?.Invoke(keys[0]);
+                })) DragAndDrop.AcceptDrag();
                 e.StopPropagation();
             });
         }
 
-        private bool CanDrop(IEventHandler target) => _edit != null &&
-            !(target is VisualElement element && (element is ObjectField || element.GetFirstAncestorOfType<ObjectField>() != null)) &&
+        private bool CanDrop() => _edit != null &&
             DragAndDrop.objectReferences.Length > 0 && DragAndDrop.objectReferences.All(item => item is SceneAsset);
 
         internal bool TryEdit(Action<SceneGraphAuthoring> action)
@@ -201,50 +207,34 @@ namespace USceneGraph.Unity.Editor
         public override void BuildContextualMenu(ContextualMenuPopulateEvent evt)
         {
             base.BuildContextualMenu(evt);
-            if (_edit == null || SelectedNodes().Length == 0) return;
+            if (_edit == null) return;
+            var selected = SelectedNodes();
+            if (selected.Length == 0) return;
+            if (selected.Length == 1)
+            {
+                string key = Model(selected[0]).Key;
+                var screen = GUIUtility.GUIToScreenPoint(evt.mousePosition);
+                evt.menu.AppendSeparator();
+                evt.menu.AppendAction("必須依存を追加…", _ => OpenSearch?.Invoke(key, SceneLink.Required, screen));
+                evt.menu.AppendAction("先読みを追加…", _ => OpenSearch?.Invoke(key, SceneLink.Preload, screen));
+            }
             evt.menu.AppendSeparator();
             evt.menu.AppendAction("グループにまとめる", _ => GroupSelection());
             evt.menu.AppendAction("グループから外す", _ => UngroupSelection());
         }
 
-        private void AddFields(Node node, GraphNode model, GraphQuery query)
+        internal Vector2 InsertionPoint(string source, Vector2? screen)
         {
-            if (query.Dependencies) GraphWire.AddConnectors(node, SceneLink.Required);
-            if (query.Preloads) GraphWire.AddConnectors(node, SceneLink.Preload);
-            var body = node.extensionContainer.Part("fields");
-            var key = body.Append(new TextField("キー")
-            {
-                name = "key", value = model.Key, isDelayed = true,
-                tooltip = "カタログ内の接続も更新します。シーン内とコード内のキーは別途更新してください。"
-            });
-            key.RegisterValueChangedCallback(e =>
-            {
-                if (!TryEdit(edit => edit.Rename(model.Key, e.newValue))) key.SetValueWithoutNotify(model.Key);
-            });
-            var scene = body.Append(new ObjectField("シーン")
-            {
-                name = "asset", objectType = typeof(SceneAsset), allowSceneObjects = false,
-                value = AssetDatabase.LoadAssetAtPath<SceneAsset>(model.Path)
-            });
-            scene.RegisterValueChangedCallback(e =>
-            {
-                if (!TryEdit(edit => edit.SetScene(model.Key, (SceneAsset)e.newValue))) scene.SetValueWithoutNotify(e.previousValue);
-            });
-            var estimate = body.Append(new IntegerField("見積 MiB")
-            {
-                name = "estimate", value = model.EstimatedMiB, isDelayed = true,
-                tooltip = "このシーン単体の追加メモリ。0 は未設定です。"
-            });
-            var priority = body.Append(new IntegerField("優先度")
-            {
-                name = "priority", value = model.Priority, isDelayed = true, tooltip = "同じ距離では大きい値から先読みします。"
-            });
-            estimate.RegisterValueChangedCallback(e =>
-            {
-                if (!TryEdit(edit => edit.SetEstimate(model.Key, e.newValue, priority.value)))
-                    estimate.SetValueWithoutNotify(e.previousValue);
-            });
-            priority.RegisterValueChangedCallback(e => TryEdit(edit => edit.SetEstimate(model.Key, estimate.value, e.newValue)));
+            if (screen.HasValue)
+                return contentViewContainer.WorldToLocal(GUIUtility.ScreenToGUIPoint(screen.Value));
+            var scene = source != null && _nodes.TryGetValue("scene/" + source, out var node) ? node :
+                selection.OfType<Node>().FirstOrDefault();
+            if (scene == null) return Vector2.zero;
+            var box = scene.GetPosition();
+            var slot = new Rect(box.x + 350, box.y, 260, 180);
+            var visible = _nodes.Values.Select(n => n.GetPosition()).ToList();
+            while (visible.Any(slot.Overlaps)) slot.y += 220;
+            return slot.position;
         }
     }
 }

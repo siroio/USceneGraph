@@ -1,62 +1,103 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 using static USceneGraph.Unity.Editor.SceneNavigation;
 
 namespace USceneGraph.Unity.Editor
 {
-    internal sealed class GraphInspector : ScrollView
+    internal sealed class GraphInspector : VisualElement
     {
         internal Action<VisualElement, GraphNode> PreviewControls;
+        internal Action<VisualElement, VisualElement, GraphNode> EditControls;
+        internal Action ToggleTrace;
+        internal bool Tracing;
         private readonly Action<string> _select;
-        private readonly HashSet<string> _collapsed = new();
+        private readonly HashSet<string> _collapsed = new()
+            { "直近の履歴", "利用元", "利用先", "保存参照", "公開中", "公開定義", "公開定義 / 現在は非公開", "グラフ全体の問題" };
+        private readonly VisualElement _header;
+        private readonly ScrollView _scroll;
+        private readonly VisualElement _warnings, _fields, _body;
         private string _selection;
         private Label _clock;
         private SceneSnapshot _state;
+        private Action _afterCapture;
 
-        internal GraphInspector(Action<string> select) : base(ScrollViewMode.Vertical)
+        internal GraphInspector(Action<string> select)
         {
             _select = select;
             AddToClassList("inspector");
-            horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            _header = this.Part("inspector-header");
+            _scroll = this.Append(new ScrollView(ScrollViewMode.Vertical)
+                { horizontalScrollerVisibility = ScrollerVisibility.Hidden });
+            _warnings = _scroll.Part("warnings");
+            _fields = _scroll.Part("fields");
+            _body = _scroll.Part("description");
+            RegisterCallback<PointerCaptureOutEvent>(_ =>
+            {
+                if (_afterCapture != null) schedule.Execute(() => _afterCapture?.Invoke());
+            }, TrickleDown.TrickleDown);
         }
 
         internal void Show(GraphDocument doc, GraphNode node)
         {
-            if (node?.Id != _selection) scrollOffset = Vector2.zero;
+            // A rescan or live sample may arrive between pointer down and up. Detaching
+            // the captured control would discard the click. Only the last update matters.
+            if (node != null && node.Id == _selection &&
+                panel?.GetCapturingElement(PointerId.mousePointerId) is VisualElement control && Contains(control))
+            {
+                _afterCapture = () => Show(doc, node);
+                return;
+            }
+            _afterCapture = null;
+            bool editing = EditControls != null && doc?.Sample == null && node != null && !node.IsScope && !node.Missing;
+            if (node?.Id != _selection || !editing) _fields.Clear();
+            if (node?.Id != _selection) _scroll.scrollOffset = Vector2.zero;
+            _fields.style.display = editing ? DisplayStyle.Flex : DisplayStyle.None;
+            _warnings.Clear();
             _selection = node?.Id;
             _clock = null;
             _state = node?.State;
-            Clear();
+            _header.Clear();
+            _body.Clear();
             if (node == null)
             {
-                this.Line("ノードを選択してください。");
+                _header.Line(doc?.Scenes.Count == 0 && EditControls != null ? "シーンを追加してください。" :
+                    "シーンを選択してください。");
                 Issues(doc);
                 return;
             }
 
-            this.Line(node.Key, "heading").name = "selection";
-            this.Line(node.IsScope ? $"Scope #{node.ScopeId}   {node.Path}" : node.Path);
+            var heading = _header.Part("row");
+            heading.Line(node.Key, "heading").name = "selection";
+            if (_state != null)
+                heading.Line(GraphElements.Status(_state), "status").name = "phase";
+            _header.Line(node.IsScope ? $"Scope #{node.ScopeId}   {node.Path}" : node.Path, "asset-path");
+            if (node.Index?.Unsaved == true) _header.Line("編集中のシーンに未保存の変更があります。");
             foreach (var issue in node.Problems.Take(5))
-                Add(new HelpBox(issue, HelpBoxMessageType.Warning));
+                _warnings.Add(new HelpBox(issue, HelpBoxMessageType.Warning));
 
             if (!node.IsScope && !node.Missing)
             {
-                this.Line(node.Index == null ? "参照元は未検査" : node.Index.Instance ? "参照元は実行中のシーン" :
-                    node.Index.Unsaved ? "参照元は編集中のシーン (未保存)" : "参照元は保存済みのシーン");
-                var actions = this.Part("row");
+                var actions = _header.Part("row");
                 PreviewControls?.Invoke(actions, node);
-                actions.Action("アセットを選択", () => Ping(node.Path));
                 if (doc.Sample == null)
                 {
                     actions.Action("追加で開く", () => Open(node.Path), "現在のシーンを残して開きます");
-                    if (!string.IsNullOrWhiteSpace(node.Layout.group))
-                        actions.Action("グループを開く", () => OpenGroup(doc, node.Layout.group),
-                            node.Layout.group + " とその必須依存を追加で開きます");
+                    var more = actions.Append(new ToolbarMenu { name = "related", text = "関連操作" });
                     if (node.Outgoing.Any(e => e.Kind == Relation.Dependency))
-                        actions.Action("必須依存も開く", () => OpenRequired(node), "選択シーンとその必須依存を追加で開きます");
+                        more.menu.AppendAction("必須依存も開く", _ => OpenRequired(node));
+                    if (!string.IsNullOrWhiteSpace(node.Layout.group))
+                        more.menu.AppendAction($"グループを開く ({node.Layout.group})", _ => OpenGroup(doc, node.Layout.group));
+                    more.menu.AppendAction("Project で選択", _ => Ping(node.Path));
+                    EditControls?.Invoke(_fields, _body, node);
+                }
+                else
+                {
+                    actions.Action(Tracing ? "絞り込み解除" : "保持経路を表示", () => ToggleTrace?.Invoke(),
+                        "このシーンを実際に保持する経路だけに絞り込みます。").name = "show-holders";
                 }
             }
 
@@ -73,8 +114,8 @@ namespace USceneGraph.Unity.Editor
             {
                 int leases = node.Outgoing.Count(e => e.Demand != null && !e.Pending);
                 int requests = node.Outgoing.Count(e => e.Pending);
-                this.Line($"保持 {leases}   予約 {requests}   監視 {node.Outgoing.Count(e => e.IsReference)}");
-                if (leases == 0 && requests == 0) this.Line("監視のみ。解放を妨げません。");
+                _body.Line($"保持 {leases}   予約 {requests}   監視 {node.Outgoing.Count(e => e.IsReference)}");
+                if (leases == 0 && requests == 0) _body.Line("監視のみ。解放を妨げません。");
             }
 
             Relations(node, true);
@@ -86,7 +127,7 @@ namespace USceneGraph.Unity.Editor
 
         private Foldout Section(string title, int count)
         {
-            var foldout = this.Append(new Foldout { text = $"{title} ({count})", value = !_collapsed.Contains(title) });
+            var foldout = _body.Append(new Foldout { text = $"{title} ({count})", value = !_collapsed.Contains(title) });
             foldout.RegisterValueChangedCallback(e =>
             {
                 if (e.target != foldout) return;
@@ -116,7 +157,7 @@ namespace USceneGraph.Unity.Editor
 
         private void Preload(ScenePreload info)
         {
-            var row = this.Part("row");
+            var row = _body.Part("row");
             row.Line($"先読み元  {info.Distance} 段");
             row.Action(info.Source.Value, () => _select("scene/" + info.Source.Value));
             row.Line(GraphElements.PreloadState(info));
@@ -158,7 +199,7 @@ namespace USceneGraph.Unity.Editor
             var limits = catalog.PreloadLimits;
             if (limits.Depth == 0)
             {
-                this.Line("先読みは無効です。編集で深さを 1 以上にしてください。");
+                _body.Line("自動先読みは無効です。「設定」で深さを 1 以上にしてください。");
                 return;
             }
             var plan = catalog.PlanPreloads(new SceneKey[] { node.Key });
@@ -177,12 +218,22 @@ namespace USceneGraph.Unity.Editor
 
         private void Ownership(GraphNode node)
         {
-            this.Line($"状態  {_state.Phase}    目標  {_state.Target}");
-            this.Line($"世代 {_state.InstanceId.Generation}    起動 #{_state.ActivationId}");
-            this.Line($"直接の保持 {_state.Owners.Count}    予約 {_state.Pending.Count}    監視 {_state.ObserverCount}");
+            var direct = node.Incoming.Where(e => e.Demand != null && !e.Pending)
+                .Select(e => e.From).Distinct().ToList();
+            if (direct.Count > 0)
+            {
+                var owners = _body.Part("row");
+                owners.Line($"直接の保持元 ({direct.Count})");
+                foreach (var owner in direct.Take(6))
+                    owners.Action(owner.Key, () => _select(owner.Id), owner.Path);
+                if (direct.Count > 6) owners.Line($"ほか {direct.Count - 6}");
+            }
+            if (_state.Pending.Count > 0 || _state.ObserverCount > 0)
+                _body.Line($"予約 {_state.Pending.Count}    監視 {_state.ObserverCount}");
+
             if (_state.OperationId.HasValue)
             {
-                _clock = this.Line("");
+                _clock = _body.Line("");
                 Tick(0);
             }
             var reasons = Retention.Explain(node);
@@ -198,20 +249,25 @@ namespace USceneGraph.Unity.Editor
                 section.Line(reason.Text, "detail");
             });
             if (_state.ObserverCount > 0) section.Line("監視は保持数に含まれません。");
+            var details = _body.Part("row");
+            details.Line($"世代 {_state.InstanceId.Generation}    起動 #{_state.ActivationId}", "instance");
+            details.Action("Project で選択", () => Ping(node.Path));
         }
 
         internal void Tick(double secondsSinceSample)
         {
             if (_clock == null) return;
             var elapsed = (_state.OperationElapsed?.TotalSeconds ?? 0) + Math.Max(0, secondsSinceSample);
-            _clock.text = $"{_state.Phase}  #{_state.OperationId}    {elapsed:F1} 秒";
+            _clock.text = $"{GraphElements.Phase(_state.Phase)}  #{_state.OperationId}    {elapsed:F1} 秒";
         }
 
         private void Relations(GraphNode node, bool incoming)
         {
-            var list = incoming ? node.Incoming : node.Outgoing;
+            bool editing = !incoming && EditControls != null && !node.Missing;
+            var list = editing ? node.Outgoing.Where(e => e.IsReference).ToList() :
+                incoming ? node.Incoming : node.Outgoing;
             if (list.Count == 0) return;
-            var section = Section(incoming ? "利用元" : "利用先", list.Count);
+            var section = Section(editing ? "保存参照" : incoming ? "利用元" : "利用先", list.Count);
             Rows(section, list, edge =>
             {
                 var other = incoming ? edge.From : edge.To;
@@ -257,6 +313,7 @@ namespace USceneGraph.Unity.Editor
                 node.IsScope ? item.ScopeId == node.ScopeId : item.InstanceId.Key.Value == node.Key).Take(16).ToList();
             if (records.Count == 0) return;
             var section = Section("直近の履歴", records.Count);
+            section.name = "history";
             foreach (var item in records)
             {
                 string actor = item.OwnerPath ?? item.Phase.ToString();

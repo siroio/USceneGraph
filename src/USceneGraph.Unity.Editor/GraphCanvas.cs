@@ -18,6 +18,10 @@ namespace USceneGraph.Unity.Editor
         private bool _autoFrame = true;
         private bool _framing;
         private bool _framePending;
+        private bool _overview;
+        private bool? _mapPreference;
+        private MiniMap _map;
+        internal Action<bool> MapVisibilityChanged;
 
         internal GraphCanvas(Action<string> select, Action<float> zoomChanged)
         {
@@ -68,7 +72,11 @@ namespace USceneGraph.Unity.Editor
                     RemoveElement(_nodes[id]);
                     _nodes.Remove(id);
                 }
-                if (plan == null) return;
+                if (plan == null || plan.Boxes.Count == 0)
+                {
+                    ShowMap(false);
+                    return;
+                }
                 foreach (var pair in plan.Boxes)
                 {
                     var model = pair.Key;
@@ -76,6 +84,7 @@ namespace USceneGraph.Unity.Editor
                     {
                         node = new Node { name = model.Id };
                         node.RegisterCallback<GeometryChangedEvent>(OnResize);
+                        node.titleContainer.Q<Label>()?.AddToClassList("scene-title");
                         AddElement(node);
                         _nodes.Add(model.Id, node);
                     }
@@ -90,17 +99,27 @@ namespace USceneGraph.Unity.Editor
                     node.tooltip = model.Path + (model.IsProblem ? "\n" + string.Join("\n", model.Problems) : "");
                     var title = model.IsScope ? $"{model.Key}  (Scope #{model.ScopeId})" : model.Key;
                     node.title = (model.IsProblem ? "!  " : "") + title;
-                    if (editable) AddFields(node, model, query);
-                    else if (!model.IsScope)
+                    if (editable)
                     {
-                        var state = model.State;
-                        node.extensionContainer.Line(state == null
-                            ? System.IO.Path.GetFileName(model.Path) + (model.Index?.Unsaved == true ? "  (未保存)" : "")
-                            : $"{state.Phase}    目標 {state.Target}");
+                        if (query.Dependencies) GraphWire.AddConnectors(node, SceneLink.Required);
+                        if (query.Preloads) GraphWire.AddConnectors(node, SceneLink.Preload);
                     }
-                    if (model.State?.Preload is ScenePreload preload)
-                        node.extensionContainer.Line($"{GraphElements.PreloadState(preload)}    {preload.Source} から {preload.Distance} 段");
-                    if (!editable) node.extensionContainer.Line(GraphElements.Summary(model));
+                    var body = node.extensionContainer;
+                    if (model.Missing) body.Line("カタログに未登録", "node-info");
+                    else if (model.IsScope) body.Line(model.Path, "node-info");
+                    else if (model.State == null)
+                    {
+                        string name = GraphElements.SceneName(model.Path);
+                        body.Line(name + (model.Index?.Unsaved == true ? "  (未保存)" : ""), "node-info").tooltip = model.Path;
+                        if (editable && model.EstimatedMiB > 0)
+                            body.Line($"{model.EstimatedMiB} MiB    優先度 {model.Priority}", "node-info");
+                    }
+                    else
+                    {
+                        body.Line(GraphElements.Summary(model.State), "node-info");
+                        if (model.State.Preload is ScenePreload preload)
+                            body.Line($"{GraphElements.PreloadState(preload)}    {preload.Source} から {preload.Distance} 段", "node-info");
+                    }
                     var box = pair.Value;
                     if (model.Layout.positioned) box.position = model.Layout.position;
                     if (!editable && _placements.TryGetValue(model.Id, out var saved)) box.position = saved;
@@ -120,6 +139,7 @@ namespace USceneGraph.Unity.Editor
                 if (previousSelection?.Count > 1 && previousSelection.Any(n => n.name == selected?.Id))
                     foreach (var node in previousSelection)
                         if (_nodes.ContainsKey(node.name) && !selection.Contains(node)) AddToSelection(node);
+                if (fit || reset || initial) _overview = false;
                 if (fit || reset || initial || (_autoFrame && topologyChanged)) ScheduleFrame();
             }
             finally { _synchronizing = false; }
@@ -147,6 +167,41 @@ namespace USceneGraph.Unity.Editor
             ScheduleFrame();
         }
 
+        internal void Overview()
+        {
+            _overview = true;
+            ScheduleFrame();
+        }
+
+        internal void ToggleMap(bool show)
+        {
+            _mapPreference = show;
+            ShowMap(show && _nodes.Count > 0);
+        }
+
+        private void ShowMap(bool show)
+        {
+            if (show && _map == null)
+            {
+                _map = new MiniMap { anchored = true, name = "overview-map" };
+                _map.SetPosition(new Rect(8, 8, 134, 88));
+                Add(_map);
+            }
+            if (_map != null) _map.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            MapVisibilityChanged?.Invoke(show);
+        }
+
+        internal void ActualSize()
+        {
+            if (!(scale > 0)) return;
+            _overview = false;
+            var center = contentRect.center;
+            var anchor = selection.OfType<Node>().FirstOrDefault();
+            var position = anchor != null ? anchor.GetPosition().center :
+                contentViewContainer.WorldToLocal(this.LocalToWorld(center));
+            UpdateViewTransform(center - position, Vector3.one);
+        }
+
         internal void Reveal(string id)
         {
             schedule.Execute(() =>
@@ -161,7 +216,9 @@ namespace USceneGraph.Unity.Editor
         // Fit after the measured size changes, unless the user has taken over the viewport.
         private void OnResize(GeometryChangedEvent evt)
         {
-            if (_autoFrame && evt.oldRect.size != evt.newRect.size) ScheduleFrame();
+            // Group bounds can move after their children settle without changing size.
+            if (_autoFrame && (evt.oldRect.size != evt.newRect.size ||
+                (evt.target is Group && evt.oldRect.position != evt.newRect.position))) ScheduleFrame();
         }
 
         internal void ScheduleFrame()
@@ -178,13 +235,22 @@ namespace USceneGraph.Unity.Editor
             if (!_autoFrame || _nodes.Count == 0) return;
             // GraphView's built-in framing needs measured ports and a non-zero viewport.
             if (!(contentRect.width > 0 && contentRect.height > 0) ||
-                _nodes.Values.Any(n => !(n.layout.width > 0 && n.layout.height > 0)))
+                _nodes.Values.Any(n => !(n.layout.width > 0 && n.layout.height > 0)) ||
+                _groups.Any(g => !(g.layout.width > 0 && g.layout.height > 0)))
             {
                 ScheduleFrame();
                 return;
             }
             _framing = true;
-            try { FrameAll(); }
+            try
+            {
+                FrameAll();
+                // A whole-world frame in a docked tab can shrink labels to a few pixels.
+                // Keep the selected scene readable and offer a deliberate full overview.
+                bool focus = !_overview && scale < .74f && selection.Count == 1 && selection[0] is Node;
+                if (focus) FrameSelection();
+                ShowMap(_mapPreference ?? focus);
+            }
             finally { _framing = false; }
         }
     }

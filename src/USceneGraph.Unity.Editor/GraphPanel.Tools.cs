@@ -11,7 +11,9 @@ namespace USceneGraph.Unity.Editor
     internal sealed partial class GraphPanel
     {
         private ToolbarToggle _edit, _track, _details;
-        private ToolbarButton _save, _follow;
+        private ToolbarButton _save, _follow, _addScene;
+        private ToolbarToggle _settings;
+        private ToolbarMenu _groups;
         private Toolbar _authoring;
         private IntegerField _depth, _limit, _budget;
         private ObjectField _testStart;
@@ -29,8 +31,19 @@ namespace USceneGraph.Unity.Editor
             _edit = bar.Append(new ToolbarToggle { name = "edit", text = "編集",
                 tooltip = "カタログのシーン、必須依存、先読みと配置を編集します。" });
             _edit.RegisterValueChangedCallback(e => Edit(e.newValue));
-            _save = bar.Append(new ToolbarButton(() => _canvas.TryEdit(edit => edit.Save()))
+            _save = bar.Append(new ToolbarButton(() =>
+            {
+                if (_canvas.TryEdit(edit => edit.Save())) ShowTools();
+            })
                 { name = "save", text = "保存", tooltip = "選択中のカタログだけを保存します。" });
+            _addScene = bar.Append(new ToolbarButton(() => Choose(null, default, Below(_addScene)))
+                { name = "add-scene", text = "＋ シーン", tooltip = "シーンを検索して追加。Project からのドロップにも対応します。" });
+            _groups = bar.Append(new ToolbarMenu { name = "groups", text = "グループ" });
+            _groups.menu.AppendAction("選択をまとめる", _ => _canvas.GroupSelection());
+            _groups.menu.AppendAction("グループから外す", _ => _canvas.UngroupSelection());
+            _settings = bar.Append(new ToolbarToggle { text = "設定", name = "settings",
+                tooltip = "このカタログのテスト起点と自動先読みの上限を変更します。" });
+            _settings.RegisterValueChangedCallback(_ => ShowTools());
             _track = bar.Append(new ToolbarToggle { name = "tracking", text = "追跡", value = true,
                 tooltip = "最後に直接 Run を取得した有効なシーンに追従します。別のノードを選ぶと解除します。" });
             _track.RegisterValueChangedCallback(e =>
@@ -50,23 +63,6 @@ namespace USceneGraph.Unity.Editor
             _previewBar.Append(new ToolbarButton(EndTest) { text = "テスト用ホストを閉じる",
                 tooltip = "このウィンドウから取得したシーンを返却します。Play Mode は維持します。" });
             _authoring = this.Append(new Toolbar { name = "authoring" });
-            var add = _authoring.Append(new ObjectField("追加")
-            {
-                name = "add-scene", objectType = typeof(SceneAsset), allowSceneObjects = false,
-                tooltip = "シーンを指定するか、Project からグラフにドロップします。"
-            });
-            add.RegisterValueChangedCallback(e =>
-            {
-                if (e.newValue is not SceneAsset scene) return;
-                var nodes = _canvas.nodes.ToList();
-                float x = nodes.Count == 0 ? 0 : nodes.Max(n => n.GetPosition().xMax) + 100;
-                _canvas.TryEdit(edit => edit.AddScene(scene, new Vector2(x, 0)));
-                add.SetValueWithoutNotify(null);
-            });
-            _authoring.Append(new ToolbarButton(() => _canvas.GroupSelection()) { text = "グループ化",
-                tooltip = "選択したノードをまとめます。タイトルをダブルクリックで変更できます。" });
-            _authoring.Append(new ToolbarButton(() => _canvas.UngroupSelection()) { text = "解除",
-                tooltip = "選択したノードをグループから外します。" });
             _testStart = _authoring.Append(new ObjectField("テスト起点")
             {
                 name = "start-scene", objectType = typeof(SceneAsset), allowSceneObjects = false,
@@ -101,12 +97,18 @@ namespace USceneGraph.Unity.Editor
         {
             if (!_play)
             {
-                actions.Action("テスト再生", () => StartTest?.Invoke(node.Key),
-                    "テスト起点を指定すると、その起動シーンから今回だけ再生します。選択シーンを Run で取得します。")
-                    .SetEnabled(Document?.Catalog != null && StartTest != null);
+                var start = actions.Action("テスト再生", () => StartTest?.Invoke(node.Key),
+                    "今回だけ選択シーンを Run で取得します。起動シーンは上部の「設定」で指定します。");
+                start.name = "test-play";
+                start.SetEnabled(Document?.Catalog != null && StartTest != null);
                 return;
             }
             if (!OwnsPreview) return;
+            if (Frozen)
+            {
+                actions.Line("表示を固定中。解除すると操作できます。");
+                return;
+            }
             actions.Action("ここへ移動", () =>
             {
                 Tracking(true);
@@ -153,10 +155,22 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        private void ShowTools()
+        {
+            var display = _query.Authoring ? DisplayStyle.Flex : DisplayStyle.None;
+            _addScene.style.display = _groups.style.display = _settings.style.display = _save.style.display = display;
+            _authoring.style.display = _settings.value ? display : DisplayStyle.None;
+            _save.text = _asset && EditorUtility.IsDirty(_asset) ? "保存 *" : "保存";
+            _inspector.EditControls = _query.Authoring ? EditControls : null;
+        }
+
         private void ModeTools(bool play, SceneCatalogAsset asset)
         {
             if (play || asset != _asset || !asset)
             {
+                _pendingSelection = null;
+                ClearSearch();
+                _settings.SetValueWithoutNotify(false);
                 _query.Authoring = false;
                 _edit.SetValueWithoutNotify(false);
                 _edit.text = "編集";
@@ -164,16 +178,19 @@ namespace USceneGraph.Unity.Editor
                 _asset = asset;
             }
             _edit.style.display = play ? DisplayStyle.None : DisplayStyle.Flex;
-            _edit.SetEnabled(asset && !play);
-            _authoring.style.display = _save.style.display = _query.Authoring ? DisplayStyle.Flex : DisplayStyle.None;
+            bool writable = asset && (!EditorUtility.IsPersistent(asset) || AssetDatabase.IsOpenForEdit(asset));
+            _edit.SetEnabled(writable && !play);
+            _edit.tooltip = asset && !writable ? "カタログは読み取り専用です。" : "シーン、必須依存、先読みと配置を編集します。";
+            if (!writable && _query.Authoring) Edit(false);
+            ShowTools();
             _track.style.display = _follow.style.display = play ? DisplayStyle.Flex : DisplayStyle.None;
             if (play) Tracking(true);
             if (asset && !play)
             {
-                _testStart.SetValueWithoutNotify(asset.testStartScene);
-                _depth.SetValueWithoutNotify(asset.preloadDepth);
-                _limit.SetValueWithoutNotify(asset.maxPreloads);
-                _budget.SetValueWithoutNotify(asset.preloadBudgetMiB);
+                Sync(_testStart, (UnityEngine.Object)asset.testStartScene);
+                Sync(_depth, asset.preloadDepth);
+                Sync(_limit, asset.maxPreloads);
+                Sync(_budget, asset.preloadBudgetMiB);
             }
         }
 
@@ -185,11 +202,12 @@ namespace USceneGraph.Unity.Editor
 
         internal void Edit(bool enable)
         {
-            _query.Authoring = enable && !_play && _asset;
+            _query.Authoring = enable && !_play && _asset && _edit.enabledSelf;
             _edit.SetValueWithoutNotify(_query.Authoring);
             _edit.text = _query.Authoring ? "編集中" : "編集";
             _canvas.SetAuthoring(_query.Authoring ? new SceneGraphAuthoring(_asset) : null);
-            _authoring.style.display = _save.style.display = _query.Authoring ? DisplayStyle.Flex : DisplayStyle.None;
+            ShowTools();
+            if (_query.Authoring && !_details.value) _details.value = true;
             Redraw(false, true);
         }
 

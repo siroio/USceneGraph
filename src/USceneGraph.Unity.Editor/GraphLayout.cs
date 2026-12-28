@@ -23,12 +23,12 @@ namespace USceneGraph.Unity.Editor
 
         internal IEnumerable<GraphNode> Filter(GraphDocument doc, GraphNode selected)
         {
-            var visible = doc.Nodes.Where(n => !n.IsScope || n.Outgoing.Any(Shows));
+            var visible = doc.Nodes.Where(n => !n.IsScope || n == selected || n.Outgoing.Any(Shows));
             // Keep direct context in search results. Never use the capped canvas as the search index.
             if (!string.IsNullOrWhiteSpace(Text))
             {
                 var term = Text.Trim();
-                var hits = visible.Where(n => n.Matches(term))
+                var hits = doc.Nodes.Where(n => n.Matches(term))
                     .OrderByDescending(n => string.Equals(n.Key, term, StringComparison.OrdinalIgnoreCase))
                     .ToArray();
                 return hits.Concat(hits.SelectMany(Neighbors));
@@ -121,9 +121,9 @@ namespace USceneGraph.Unity.Editor
                     var sorted = column.Select(item => item.Key)
                         .OrderByDescending(n => n.Outgoing.Count(e => e.Kind == Relation.Dependency))
                         .ThenBy(n => n.Key, StringComparer.Ordinal);
-                    if (query.Authoring) Place(sorted, x, 286, 196, 68);
-                    else Place(sorted, x, 238, 84, 54);
-                    x += query.Authoring ? 386 : 340;
+                    if (query.Authoring) Place(sorted, x, 250, 142, 48);
+                    else Place(sorted, x, 250, 84, 54);
+                    x += 350;
                 }
             }
 
