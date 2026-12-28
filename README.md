@@ -1,12 +1,22 @@
 # USceneGraph
 
-複数の Unity シーンで、画面の履歴、共有オブジェクト、広いワールドの読み込みを扱うためのシーン管理基盤。現在は**設計レビュー中**です。
+複数の Unity シーンで、画面の履歴、共有オブジェクト、広いワールドの読み込みを扱うためのシーン管理基盤。現在は **設計と実行可能な検証モデル** を収録しています。Unity 用のランタイム、UPM パッケージ、Editor 拡張は未実装です。
 
-[設計案を読む](docs/superpowers/specs/2026-12-28-uscenegraph-design.md)
+1. [全体設計と 19 の受け入れ条件](docs/superpowers/specs/2026-12-28-uscenegraph-design.md) で UI・ワールド・Editor の役割を確認できます。
+2. [Core の所有権と障害復旧](docs/superpowers/specs/2026-12-28-core-ownership-design.md) に、複数の利用者がいるときの保持・停止・解放の例があります。
+3. [画面遷移と依存検証](docs/superpowers/specs/2026-12-28-navigation-validation-design.md) で先読みと並行演出、Roslyn の循環検出、実行中の待ち合わせを扱います。
+4. [検証モデルの実行方法と試験範囲](verification/README.md) から、Unity を開かずにルールを確認できます。
+
+```sh
+dotnet restore verification/USceneGraph.Specs/USceneGraph.Specs.csproj --locked-mode
+dotnet test verification/USceneGraph.Specs/USceneGraph.Specs.csproj -c Release --no-restore
+```
+
+[検査用のシーン一覧](verification/USceneGraph.Specs/Scenes.USceneGraph.additionalfile) の末尾に `requires Terrain Town` を加えてテストすると、Roslyn が `Terrain → Town → Terrain` の循環と該当する 2 行を報告します。試した後にその行を外すと、任意参照を残したまま検査が通ります。
 
 ## どこから確認するか
 
-| 困っていること | 設計上の方針 | 設計書 |
+| 困っていること | 設計上の方針 | 全体設計 |
 |---|---|---|
 | シーンをまたいでダイアログを出すと、閉じる操作が実行できない | 全シーンで UI の変更窓口を共有し、表示完了と回答完了を分ける | 第 5 節 |
 | 他シーンの扉や音声マネージャを安全に使いたい | 利用中は保持する参照と、存在する間だけ監視する参照を使い分ける | 第 3・4 節 |

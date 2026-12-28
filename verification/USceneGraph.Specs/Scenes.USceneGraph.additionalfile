@@ -1,0 +1,5 @@
+version 1
+scene Town
+scene Terrain
+requires Town Terrain
+observe Terrain Town
