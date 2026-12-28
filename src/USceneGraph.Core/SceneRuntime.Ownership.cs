@@ -18,6 +18,7 @@ namespace USceneGraph
             internal readonly CancellationToken Token;
             internal CancellationTokenRegistration Registration;
             internal long Id;
+            internal ScenePreload? JoinedPreload;
 
             internal Request(SceneScope scope, SceneKey key, SceneMode mode, string reason, CancellationToken token)
             {
@@ -77,6 +78,13 @@ namespace USceneGraph
 
         private void Accept(Node node, Request request)
         {
+            // A caller may join an issued load before the origin closes. Keep that
+            // provenance with this request even if the speculative claim expires first.
+            if (request.Mode == SceneMode.Run && node.Phase is ScenePhase.Loading or ScenePhase.Held or ScenePhase.Starting)
+            {
+                var item = _preloads?.Describe(request.Key);
+                if (item?.State is ScenePreloadState.Loading or ScenePreloadState.Held) request.JoinedPreload = item;
+            }
             request.Id = ++_lastRequest;
             Trace(SceneEventKind.Requested, node.Id, node.Phase, request: request);
             request.Scope.Waiting.Add(request);
@@ -108,7 +116,7 @@ namespace USceneGraph
             request.Scope.Leases.Add(lease);
             if (_preloads != null)
             {
-                if (lease.Mode == SceneMode.Run) _preloads.Enter(node.Id.Key);
+                if (lease.Mode == SceneMode.Run) _preloads.Enter(node.Id.Key, request.JoinedPreload);
                 if (request.Scope == _preloads.Owner)
                 {
                     _preloads.SetState(request.Key, ScenePreloadState.Held);

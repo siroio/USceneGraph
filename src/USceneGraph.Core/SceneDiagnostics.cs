@@ -6,7 +6,7 @@ namespace USceneGraph
     public sealed class SceneDemand
     {
         internal SceneDemand(SceneMode mode, string reason, SceneScope? scope = null, long? request = null,
-            long? lease = null, SceneInstanceId? parent = null)
+            long? lease = null, SceneInstanceId? parent = null, ScenePreload? preload = null)
         {
             Mode = mode;
             Reason = reason;
@@ -15,6 +15,7 @@ namespace USceneGraph
             RequestId = request;
             LeaseId = lease;
             Parent = parent;
+            Preload = preload;
         }
 
         public SceneMode Mode { get; }
@@ -24,6 +25,8 @@ namespace USceneGraph
         public long? RequestId { get; }
         public long? LeaseId { get; }
         public SceneInstanceId? Parent { get; }
+        /// <summary>Present only for this runtime's automatic Hold, never inferred from a scope name.</summary>
+        public ScenePreload? Preload { get; }
     }
 
     public sealed class SceneSnapshot

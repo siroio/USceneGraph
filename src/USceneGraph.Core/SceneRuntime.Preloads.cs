@@ -22,11 +22,12 @@ namespace USceneGraph
 
             internal PreloadSession(SceneScope owner) => Owner = owner;
 
-            internal void Enter(SceneKey key)
+            internal void Enter(SceneKey key, ScenePreload? joined)
             {
                 if (!Roots.Add(key)) return;
                 Dirty = true;
-                if (Decisions.TryGetValue(key, out var entry) &&
+                if (joined != null) _consumed[key] = joined.WithState(ScenePreloadState.Consumed);
+                else if (Decisions.TryGetValue(key, out var entry) &&
                     entry.State is ScenePreloadState.Held or ScenePreloadState.Loading)
                     _consumed[key] = entry.WithState(ScenePreloadState.Consumed);
             }

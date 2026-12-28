@@ -236,10 +236,13 @@ namespace USceneGraph
                 var node = _nodes[key];
                 var owners = new List<SceneDemand>();
                 var pending = new List<SceneDemand>();
+                ScenePreload? Automatic(SceneScope owner) => owner == _preloads?.Owner ? _preloads.Describe(key) : null;
                 foreach (var request in node.Pending)
-                    pending.Add(new SceneDemand(request.Mode, request.Reason, request.Scope, request.Id));
+                    pending.Add(new SceneDemand(request.Mode, request.Reason, request.Scope, request.Id,
+                        preload: Automatic(request.Scope)));
                 foreach (var lease in node.Leases)
-                    owners.Add(new SceneDemand(lease.Mode, lease.Reason, lease.Owner, lease.RequestId, lease.LeaseId));
+                    owners.Add(new SceneDemand(lease.Mode, lease.Reason, lease.Owner, lease.RequestId, lease.LeaseId,
+                        preload: Automatic(lease.Owner)));
                 foreach (var parent in node.Parents)
                 {
                     bool loaded = parent.Phase != ScenePhase.Absent;

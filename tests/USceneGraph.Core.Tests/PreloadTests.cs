@@ -26,6 +26,21 @@ public sealed class PreloadTests
     }
 
     [Test]
+    public void ALongCyclicWorldIsTraversedOnceAndStillRespectsTheSceneLimit()
+    {
+        const int count = 10000;
+        var ring = Enumerable.Range(0, count).Select(i => Area($"Cell{i}", 1, $"Cell{(i + 1) % count}"));
+        var catalog = new SceneCatalog(ring, new ScenePreloadLimits(int.MaxValue, 3, 3));
+        var plan = catalog.PlanPreloads(["Cell0", "Cell5000"]);
+        Assert.That(plan.Count, Is.EqualTo(count - 2));
+        Assert.That(plan.Select(x => x.Key).Distinct().Count(), Is.EqualTo(plan.Count));
+        Assert.That(plan.Max(x => x.Distance), Is.EqualTo(count / 2 - 1));
+        Assert.That(plan.Where(x => x.State == ScenePreloadState.Selected).Select(x => x.Key.Value),
+            Is.EqualTo(new[] { "Cell1", "Cell5001", "Cell2" }));
+        Assert.That(plan.Skip(3).All(x => x.State == ScenePreloadState.Limit), Is.True);
+    }
+
+    [Test]
     public void MultipleRootsUseShortestDistanceThenPriorityThenStableIdAndCostOfTheUnion()
     {
         var catalog = new SceneCatalog([
@@ -85,6 +100,7 @@ public sealed class PreloadTests
         var b = runtime.Explain("B");
         Assert.AreEqual(new SceneKey("D"), b.Preload!.Source);
         Assert.AreEqual(loaded.Owners.Single().LeaseId, b.Owners.Single().LeaseId);
+        Assert.AreEqual(new SceneKey("D"), b.Owners.Single().Preload!.Source);
         Assert.AreEqual(ScenePhase.Absent, runtime.Explain("C").Phase);
         var manual = await runtime.Root.AcquireAsync("B", SceneMode.Hold, "quest");
         await d.DisposeAsync();
@@ -132,6 +148,8 @@ public sealed class PreloadTests
         await home.DisposeAsync();
         gate.Open();
         var next = await opening;
+        Assert.AreEqual(ScenePreloadState.Consumed, runtime.Explain("B").Preload!.State);
+        Assert.IsNull(runtime.Explain("B").Owners.Single().Preload);
         Assert.AreEqual(1, loader.Count("B"));
         Assert.Zero(loader.Count("B", ScenePhase.Unloading));
         await next.DisposeAsync();
