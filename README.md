@@ -13,6 +13,12 @@
 
 ほかのプロジェクト向けにローカル配布用のアーカイブを作る場合は、リポジトリのルートで `npm pack ./src --offline --ignore-scripts` を実行し、生成された `.tgz` を Package Manager の **Install package from tarball** で指定します。
 
+## 一覧から目的のシーンを探す
+
+1. **Window → USceneGraph → Scene Graph** で [World.asset](tests/Unity/Assets/Scenes/World.asset) を選び、**一覧** を押します。`Area.unity` で検索すると、同名の東区画 `A` と西区画 `B` がパス付きで並びます。
+2. `B` をダブルクリックするか、選択して **グラフで表示** を押すと、そのシーンと周辺のつながりを確認できます。もう一度 **一覧** を押すと、元の検索と選択に戻ります。
+3. `A` と `B` を複数選択して **作業セットに追加** を押すと、必須の `Terrain` を含む構成を確認できます。シーンを開く操作は別に行います。
+
 ## 東西の区画をまとめて編集する
 
 1. [検証プロジェクト](tests/Unity) で [Bootstrap.unity](tests/Unity/Assets/Scenes/Bootstrap.unity) を開き、[WorldEditing.asset](tests/Unity/Assets/Scenes/WorldEditing.asset) をダブルクリックします。Scene Graph の「作業セット」に追加予定のシーンと編集先が表示されます。この時点では Hierarchy の構成は変わりません。
@@ -31,7 +37,7 @@
 ## グラフで解放されない理由を調べる
 
 1. [検証プロジェクト](tests/Unity) で `Assets/Scenes/Bootstrap.unity` を単独で開き、[Town.asset](tests/Unity/Assets/Scenes/Town.asset) をダブルクリックします。 `A` と `B` は `Terrain` を必須とし、`A` の `DoorLink.destination` は `B` の扉を参照します。
-2. Play に入り、**Tools → USceneGraph Demo → 1 Start** を選びます。`Terrain` を選択すると、直接の保持元 2 件に対して、`World`、`Quest`、`Map` から来た 3 件の理由が表示されます。**保持経路を表示** を押すと、`Terrain` に関係する経路だけが残ります。保持理由の「起点」から `Quest` へ移動し、パンくずの `Terrain` で元の絞り込みに戻れます。
+2. Play に入り、**Tools → USceneGraph Demo → 1 Start** を選びます。`Terrain` を選択すると、直接の保持元 2 件に対して、`World`、`Quest`、`Map` から来た 3 件の理由が表示されます。**保持経路を表示** で全経路を確認し、`App/Quest` の行の **経路** を押すと、その要求だけを追えます。`Quest` 自身の要求は `Hold` ですが、`World` も `A` を使っている間は `A → Terrain` の要求が `Run` です。**全経路を表示** でほかの保持理由も確認できます。
 3. **2 Release World** と **3 Release Map** を順に選ぶと、`App/Quest → A → Terrain` の `Hold` だけが残ります。**4 Release Quest** で監視中の `HUD` を残して地形が解放されます。**5 Stop** で音声を含むデモを終了します。
 
 デモメニューは検証プロジェクト専用です。導入先のゲームでは実際の `UnitySceneHost` を自動検出します。[カタログと参照の設定](src/README.md) と [検証の手順](tests/Unity/README.md) を参照してください。

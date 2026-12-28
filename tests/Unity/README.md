@@ -44,6 +44,12 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 
 [グラフ編集](Assets/Tests/Editor/GraphInteractionTests.cs)、[標準の検索・ドラッグと Undo](Assets/Tests/Editor/GraphGestureTests.cs)、[テスト用ホスト](Assets/Tests/Editor/PreviewTests.cs)、[実シーンでの先読み](Assets/Tests/PlayMode/PreloadTests.cs) を個別に実行できる。Windows Player でも `A → B → Audio` の二段先読み、`B` の初回起動、先読み停止後の保持、起動シーンだけに戻ることを検査する。
 
+## 一覧と保持経路を確認する
+
+[World.asset](Assets/Scenes/World.asset) で「一覧」を開き、`Area.unity` を検索する。キー列を降順に並べ替え、西側の `B` を選んで「グラフで表示」を押す。再度「一覧」を押したときも同じ行が選ばれる。`A` と `B` を選んで「作業セットに追加」を押すと、`Terrain` が一度だけ加わり、現在開いているシーンは変わらない。
+
+再生時のデモでは、`Terrain` の「保持の理由」で `App/Quest` の **経路** を押す。`Quest → A → Terrain` の 3 ノードになり、`Quest` の `Hold` と `A` 全体の `Run` を別々に確認できる。[取得と返却の試験](Assets/Tests/Editor/LiveGraphTests.cs) では、同じスコープから 2 件取得し、一方を返却した後に同じ経路の別の要求へ切り替わらないことも確認する。
+
 ## Scene Graph を操作する
 
 1. **Window → USceneGraph → Scene Graph** で [Town.asset](Assets/Scenes/Town.asset) を選ぶ。`A` の出力「必須」が `Terrain` に、「参照 Door」が `B` に接続されていることを確認する。右側の「保存参照」を開くと `Entry/Content/Door` の [DoorLink.destination](Assets/Fixtures/DoorLink.cs) をたどれる。
@@ -58,7 +64,7 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 | 4 Release Quest | Absent | HUD の監視を残して A と地形が解放される。Audio は Active |
 | 5 Stop | ホスト終了 | Audio も解放される |
 
-`-CaptureGraphs` はグラフィックスデバイスが必要。[グラフ試験](Assets/Tests/Editor/GraphWindowTests.cs) は Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。Windows の専用デスクトップではポートのドラッグ、インスペクターからの接続、再検査中の解除、`MiniMap` の切り替えも試す。 [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,owners,origin,held,released,blocked,authoring,docked,docked-live,workset,workset-compact,preload,sources,tracking}.png` に出力する。`owners` は `Terrain` の保持経路、`origin` は保持の起点、`workset` は作業セットの切り替え前の差分。`docked`、`docked-live`、`workset-compact` は幅 840 px の表示。画像保存用のパネルでは Editor 専用のミニマップを無効にしている。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
+`-CaptureGraphs` はグラフィックスデバイスが必要。[グラフ試験](Assets/Tests/Editor/GraphWindowTests.cs) は Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。Windows の専用デスクトップではポートのドラッグ、インスペクターからの接続、再検査中の解除、`MiniMap` の切り替え、一覧の並べ替え、検索欄から一覧への移動と選択決定も試す。キーとポインターのイベントは試験用パネル内だけに送る。 [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,owners,origin,held,released,blocked,authoring,docked,docked-live,workset,workset-compact,list,list-compact,list-live,route,route-compact,preload,sources,tracking}.png` に出力する。`owners` は `Terrain` の保持経路、`origin` は保持の起点、`workset` は作業セットの切り替え前の差分。`list` は編集時の一覧、`list-live` は保持元と保持先、`route` は一つの要求に絞ったグラフ。`docked`、`docked-live`、`workset-compact`、`list-compact`、`route-compact` は幅 840 px の表示。画像保存用のパネルでは Editor 専用のミニマップを無効にしている。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
 
 ## 実際に読み込むシーン
 
