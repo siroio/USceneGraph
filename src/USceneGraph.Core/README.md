@@ -97,6 +97,7 @@ public static class AudioExample
 
 - **取得失敗**　`SceneOperationException` の `Path`、`Phase`、`InstanceId`、`InnerException` を確認する。失敗の通知後にも巻き戻しは続き得る。開始に失敗しても、巻き戻しが成功した場合は他者の `Hold` が残る。旧世代が `Hold` だけを伝えている間は、次世代の予約に別の利用者の開始失敗を伝えない。
 - **外部アンロード**　ホストが保存した世代で `await runtime.ReportUnloadedAsync(instanceId)` を呼ぶ。古い世代、別環境、通常の解放中の通知は `false`。受理した場合は消えた実体を再解放せず、影響を受けた利用権の `Loss` に経路を残す。依存元の稼働もキャンセルし、無関係なシーンを維持する。
+- **実体の破損**　シーンがまだ存在し、入口や必須の管理機能を失ったときは `await runtime.ReportFaultAsync(instanceId, cause)` を呼ぶ。依存元の権利を失効させ、依存元から順に停止し、壊れた実体にも `UnloadAsync` を実行する。通知の受理と回収完了は別なので、回収後を確認するには `WhenIdleAsync()` と `Explain` を使う。
 - **回収失敗**　`DisposeAsync` で `SceneCleanupException.Failures` を検査する。停止に失敗した場合は依存を `Run`、解放に失敗した場合は `Hold` で維持する。隔離中と再試行中の新規取得は `SceneUnavailableException.Blocker` で原因をたどれる。
 - **再試行**　`runtime.Explain(key)` で `RetryPhase` と `CanRetryCleanup` を調べる。ホストでも同じ実体に対する再実行が安全だと確認した上で `await runtime.RetryCleanupAsync(snapshot.InstanceId)` を呼ぶ。旧操作が返るまで再実行できない。既に失効した利用権は再発行しない。
 - **応答がない場合**　未完了のロードは隔離後も枠を保持する。全枠が応答不能なら未開始のロードは失敗する。`WhenIdleAsync` はイベントと進行中の実処理がすべて終わるまで待つため、隔離後も未応答の操作があると完了しない。障害監視側で待つ時間を制限する。

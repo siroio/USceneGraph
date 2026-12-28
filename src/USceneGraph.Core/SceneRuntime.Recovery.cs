@@ -28,23 +28,35 @@ namespace USceneGraph
         }
 
         /// <summary>Report an unexpected loss of this exact native instance. False means stale or expected.</summary>
-        public Task<bool> ReportUnloadedAsync(SceneInstanceId id)
+        public Task<bool> ReportUnloadedAsync(SceneInstanceId id) =>
+            ReportLossAsync(id, new InvalidOperationException("Physical instance was lost."), missing: true);
+
+        /// <summary>
+        /// Report a fatal host-side fault in a still-loaded instance. Revoke dependents and
+        /// run normal cleanup, including physical unload. Stale or repeated faults return false.
+        /// </summary>
+        public Task<bool> ReportFaultAsync(SceneInstanceId id, Exception cause) =>
+            ReportLossAsync(id, cause ?? throw new ArgumentNullException(nameof(cause)), missing: false);
+
+        private Task<bool> ReportLossAsync(SceneInstanceId id, Exception cause, bool missing)
         {
             var accepted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Post(() =>
             {
                 if (id.RuntimeId != RuntimeId || !_nodes.TryGetValue(id.Key, out var node) ||
-                    node.Id != id || node.Missing || node.Phase is ScenePhase.Absent or ScenePhase.Unloading)
+                    node.Id != id || node.Missing || node.Phase is ScenePhase.Absent or ScenePhase.Unloading ||
+                    (!missing && (node.Instance == null || _blocked.Contains(node))))
                 {
                     Trace(SceneEventKind.Ignored, id, ScenePhase.Absent);
                     accepted.TrySetResult(false);
                     return;
                 }
 
-                Trace(SceneEventKind.ExternalLoss, id, node.Phase);
-                node.Missing = true;
-                Invalidate(node, node.Phase, new InvalidOperationException("Physical instance was lost."));
-                if (node.Work == null) ForgetMissing(node);
+                Trace(missing ? SceneEventKind.ExternalLoss : SceneEventKind.InstanceFault,
+                    id, node.Phase, error: missing ? null : cause);
+                node.Missing = missing;
+                Invalidate(node, node.Phase, cause);
+                if (missing && node.Work == null) ForgetMissing(node);
                 _effects.Enqueue(() => accepted.TrySetResult(true));
             });
             return accepted.Task;

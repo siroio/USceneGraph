@@ -6,7 +6,7 @@ namespace USceneGraph
     public enum SceneEventKind
     {
         Requested, Granted, Cancelled, Rejected, Released, Lost,
-        Begin, End, Deadline, Quarantined, Retry, ExternalLoss, Ignored, CallbackFailed
+        Begin, End, Deadline, Quarantined, Retry, ExternalLoss, Ignored, CallbackFailed, InstanceFault
     }
 
     /// <summary>A bounded diagnostic entry. Reason strings are supplied by the host.</summary>

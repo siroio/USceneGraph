@@ -90,6 +90,49 @@ public sealed class RecoveryTests
         Assert.AreEqual(0, loader.Count("Audio", Starting));
     }
 
+    [TestCase(Hold)]
+    [TestCase(Run)]
+    public async Task FaultInStillLoadedInstanceRetiresItAfterItsConsumers(SceneMode mode)
+    {
+        var loader = new TestLoader();
+        await using var runtime = loader.Create();
+        var a = await runtime.Root.AcquireAsync("A", mode, "area");
+        var id = runtime.Explain("Terrain").InstanceId;
+        var cause = new InvalidOperationException("Lost entry");
+        Assert.IsTrue(await runtime.ReportFaultAsync(id, cause));
+        await runtime.WhenIdleAsync();
+        Assert.IsFalse(a.IsValid);
+        Assert.That(a.Loss!.Path, Is.EqualTo(new SceneKey[] { "A", "Terrain" }));
+        Assert.That(a.Loss.InnerException, Is.SameAs(cause));
+        Assert.That(loader.Calls.Where(c => c.Phase == Unloading).Select(c => c.Id.Key),
+            Is.EqualTo(new SceneKey[] { "A", "Terrain" }));
+        Assert.AreEqual(mode == Run ? 1 : 0, loader.Count("Terrain", Stopping));
+
+        var replacement = await runtime.Root.AcquireAsync("Terrain", mode, "replacement");
+        Assert.IsFalse(await runtime.ReportFaultAsync(id, cause));
+        Assert.IsTrue(replacement.IsValid);
+    }
+
+    [Test]
+    public async Task FaultDuringStartupRejectsWaitersAndUnloadsExactlyOnce()
+    {
+        using var gate = new Gate();
+        var loader = new TestLoader { Starting = (_, _) => gate.Wait() };
+        await using var runtime = loader.Create();
+        var starting = runtime.Root.AcquireAsync("Audio", Run, "start");
+        await gate.Entered;
+        var id = runtime.Explain("Audio").InstanceId;
+        var fault = new InvalidOperationException("Lost controller");
+        Assert.IsTrue(await runtime.ReportFaultAsync(id, fault));
+        Assert.IsFalse(await runtime.ReportFaultAsync(id, fault));
+        Assert.That(Fault<SceneOperationException>(starting).InnerException, Is.SameAs(fault));
+        gate.Open();
+        await runtime.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(1, loader.Count("Audio", Stopping));
+        Assert.AreEqual(1, loader.Count("Audio", Unloading));
+        Assert.AreEqual(Absent, runtime.Explain("Audio").Phase);
+    }
+
     [Test]
     public async Task FailedPromotionNamesOnlyTheBranchThatRequestedRun()
     {
