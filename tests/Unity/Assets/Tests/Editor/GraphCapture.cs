@@ -29,8 +29,10 @@ namespace USceneGraph.Tests
                 var entries = asset.scenes.ToDictionary(e => e.assetPath, e => reader.Cached(e.assetPath)
                     ?? graph.Scenes[e.key].Index);
                 yield return Save(GraphDocument.Authoring(asset, entries), "scene/A", "edit");
+                yield return Save(graph, id, "docked-live");
             }
-            const int width = 1440, height = 820;
+            bool compact = name is "docked" or "docked-live";
+            int width = compact ? 840 : 1440, height = compact ? 540 : 820;
             var target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
             var settings = ScriptableObject.CreateInstance<PanelSettings>();
             settings.targetTexture = target;
@@ -60,16 +62,22 @@ namespace USceneGraph.Tests
                     AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.GraphCatalog));
                 if (graph.Sample != null) panel.Hosts(new[] { graph.Sample.RuntimeId }, graph.Sample.RuntimeId);
                 panel.Display(graph, true);
-                if (name == "authoring") panel.Edit(true);
+                if (name is "authoring" or "docked") panel.Edit(true);
+                if (name == "docked") panel.Q<UnityEditor.UIElements.ToolbarToggle>("settings").value = true;
                 panel.Select(id);
-                var canvas = panel.Q<GraphView>();
+                if (name == "owners") panel.SetView(GraphArea.Owners);
+                var canvas = panel.Q<GraphCanvas>();
+                // GraphView.MiniMap uses Handles, which require an Editor panel. The
+                // docked EditorWindow test covers the actual map and both zoom modes.
+                canvas.ToggleMap(false);
                 double timeout = EditorApplication.timeSinceStartup + 2;
                 bool AllVisible() => canvas.worldBound.width > 0 && canvas.graphElements.ToList()
+                    .Where(e => !compact || e.name == id)
                     .Where(e => e is Node or Group)
                     .All(n => canvas.worldBound.Contains(n.worldBound.min) && canvas.worldBound.Contains(n.worldBound.max));
                 while (!AllVisible() && EditorApplication.timeSinceStartup < timeout) yield return null;
                 for (int i = 0; i < 5; ++i) yield return null;
-                Assert.That(AllVisible(), Is.True, "GraphView must frame every node and group on first layout");
+                Assert.That(AllVisible(), Is.True, "the initial frame should contain the selection or all nodes when they fit");
                 Debug.Log($"USG-RENDER {name} {root.layout} {panel.layout} {panel.Q(id).worldBound}");
                 var restore = RenderTexture.active;
                 try
@@ -84,6 +92,22 @@ namespace USceneGraph.Tests
                 File.WriteAllBytes(Path.Combine(folder, "graph-" + name + ".png"), screen.EncodeToPNG());
                 Assert.That(screen.GetPixels32().Distinct().Take(129).Count(), Is.GreaterThan(128));
                 if (name == "live") yield return PointerInteraction(panel);
+                if (compact)
+                {
+                    Assert.That(canvas.scale, Is.GreaterThanOrEqualTo(.75f));
+                    foreach (var toolbar in new[] { "commands", "view-options", "navigation", "authoring" })
+                    {
+                        var bar = panel.Q(toolbar);
+                        if (bar.resolvedStyle.display == DisplayStyle.None) continue;
+                        foreach (var item in bar.Children().Where(e => e.resolvedStyle.display == DisplayStyle.Flex))
+                        {
+                            Assert.That(item.worldBound.xMax, Is.LessThanOrEqualTo(bar.worldBound.xMax + 1),
+                                $"control {item.name} outside {toolbar}");
+                            Assert.That(item.worldBound.yMax, Is.LessThanOrEqualTo(bar.worldBound.yMax + 1),
+                                $"control {item.name} below {toolbar}");
+                        }
+                    }
+                }
             }
             finally
             {

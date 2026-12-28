@@ -33,6 +33,8 @@ namespace USceneGraph.Tests
                 var root = window.rootVisualElement;
                 GraphPanel Panel() => root.Q<GraphPanel>();
                 yield return Until(() => Panel()?.Document?.Catalog?.PreloadLimits.Depth == 2, "selected catalog");
+                Panel().Edit(true);
+                Panel().Select("scene/B");
                 window.QueueTest("A");
                 yield return new EnterPlayMode(false);
                 yield return Until(() => Panel()?.Preview.Current == "A" &&
@@ -43,6 +45,8 @@ namespace USceneGraph.Tests
                 yield return new ExitPlayMode();
                 yield return Until(() => Panel()?.Document?.Sample == null && Panel()?.Document?.Scenes.Count == 4,
                     "editing resumed");
+                Assert.That(root.Q<ToolbarToggle>("edit").value, Is.True);
+                Assert.That(root.Q<GraphInspector>().Q<TextField>("key").value, Is.EqualTo("B"));
                 yield return new EnterPlayMode(false);
                 for (int i = 0; i < 5; i++) yield return null;
                 Assert.That(Panel().Preview.Runtime, Is.Null);
@@ -204,11 +208,17 @@ namespace USceneGraph.Tests
                 var root = window.rootVisualElement;
                 var canvas = root.Q<GraphCanvas>();
                 yield return Until(() => canvas.Query<Group>().ToList().Count == 2, "grouped layout");
+                var panel = root.Q<GraphPanel>();
+                Assert.That(panel.Editing, Is.True, "explicit catalog opens in edit mode");
+                panel.Edit(false);
                 for (int i = 0; i < 6; i++) yield return null;
-                root.Q<GraphPanel>().Edit(true);
+                panel.Edit(true);
                 Assert.That(canvas.Q<Port>("out-preload"), Is.Not.Null);
                 if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || root.panel == null) yield break;
-                for (int i = 0; i < 8; i++) yield return null;
+                yield return Until(() => canvas.graphElements.ToList().Where(e => e is Node or Group)
+                    .All(e => canvas.worldBound.Contains(e.worldBound.min) && canvas.worldBound.Contains(e.worldBound.max)),
+                    "layout includes all updated group bounds");
+                for (int i = 0; i < 8; ++i) yield return null;
                 foreach (var item in canvas.graphElements.ToList().Where(e => e is Node or Group))
                 {
                     Assert.That(canvas.worldBound.Contains(item.worldBound.min), Is.True, $"{item} upper {item.worldBound}");
@@ -225,7 +235,102 @@ namespace USceneGraph.Tests
             finally { CloseGraph(window); }
         }
 
-        private static IEnumerator Drag(VisualElement target, Vector2 start, Vector2 end)
+        [UnityTest]
+        public IEnumerator DockedEditorDefaultsToReadableSelectionAndAllowsExplicitOverview()
+        {
+            var window = ShowGraph();
+            try
+            {
+                if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
+                    window.position = new Rect(20, 20, 840, 540);
+                window.UseCatalog(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog));
+                var panel = window.rootVisualElement.Q<GraphPanel>();
+                yield return Until(() => panel?.Document?.Scenes.Count == 4, "World loaded");
+                panel.Edit(true);
+                panel.Select("scene/A");
+                var canvas = panel.Q<GraphCanvas>();
+                Assert.That(panel.Q<GraphInspector>().Q<TextField>("key").value, Is.EqualTo("A"));
+                if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || panel.panel == null) yield break;
+                for (int i = 0; i < 8; ++i) yield return null;
+                var map = canvas.Q<MiniMap>();
+                Assert.That(map?.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(canvas.scale, Is.GreaterThanOrEqualTo(.75f));
+                var node = canvas.Q<Node>("scene/A");
+                Assert.That(canvas.worldBound.Contains(node.worldBound.center), Is.True);
+                Assert.That(map.worldBound.Overlaps(node.titleContainer.worldBound), Is.False);
+                Assert.That(panel.Q<ToolbarToggle>("map").value, Is.True);
+                canvas.Overview();
+                yield return Until(() => canvas.scale < .75f && map.resolvedStyle.display == DisplayStyle.None,
+                    "overview fit the entire graph after UI Toolkit layout");
+                Assert.That(canvas.scale, Is.LessThan(.75f));
+                Assert.That(map.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                Assert.That(canvas.nodes.ToList().All(n => canvas.worldBound.Contains(n.worldBound.min) &&
+                    canvas.worldBound.Contains(n.worldBound.max)), Is.True);
+                canvas.ActualSize();
+                yield return null;
+                Assert.That(canvas.scale, Is.EqualTo(1f).Within(.01f));
+                panel.Search("MatchesNoRealScene");
+                yield return Until(() => map.resolvedStyle.display == DisplayStyle.None, "empty search hides map");
+                Assert.That(panel.Q<ToolbarToggle>("map").value, Is.False);
+                panel.Search("");
+                yield return Until(() => map.resolvedStyle.display == DisplayStyle.Flex, "return to readable zoom");
+            }
+            finally { CloseGraph(window); }
+        }
+
+        [UnityTest]
+        public IEnumerator PickerOpensFromTheInspectorAndRevealsAHiddenPreload()
+        {
+            var asset = Object.Instantiate(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.GraphCatalog));
+            var window = ShowGraph();
+            SearchWindow search = null;
+            try
+            {
+                window.UseCatalog(asset);
+                var root = window.rootVisualElement;
+                var panel = root.Q<GraphPanel>();
+                yield return Until(() => panel?.Document?.Scenes.Count == 4, "catalog opened");
+                Assert.That(panel.Editing, Is.True);
+                Assert.That(root.Q<Button>("test-play").enabledSelf, Is.True);
+                panel.Select("scene/A");
+                if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || root.panel == null) yield break;
+                var filter = panel.Q<Toggle>("filter-Preload");
+                filter.value = false;
+                Assert.That(root.Q<Port>("out-preload"), Is.Null);
+                var add = panel.Q<Button>("add-preload");
+                yield return Until(() => add.worldBound.width > 0, "inspector button");
+                var before = Resources.FindObjectsOfTypeAll<SearchWindow>();
+                var center = add.worldBound.center;
+                yield return Drag(add, center, center);
+                search = Resources.FindObjectsOfTypeAll<SearchWindow>().Except(before).SingleOrDefault();
+                Assert.That(search, Is.Not.Null, "clicking the add button opens Unity SearchWindow");
+                var picker = Resources.FindObjectsOfTypeAll<SceneGraphSearch>().Single();
+                var context = new SearchWindowContext(Vector2.zero);
+                var west = picker.CreateSearchTree(context).Single(e => e.content.tooltip == Paths.West);
+                Assert.That(picker.OnSelectEntry(west, context), Is.True);
+                search.Close();
+                yield return Until(() => panel.Q<Button>("remove-preload-B") != null, "new connection appears");
+                Assert.That(filter.value, Is.True);
+                Assert.That(panel.Q<GraphCanvas>().edges.ToList().Any(e => e.output.name == "out-preload"));
+                var remove = panel.Q<Button>("remove-preload-B");
+                yield return Until(() => remove.worldBound.width > 0, "inspector remove");
+                var at = remove.worldBound.center;
+                Assert.That(root.panel.Pick(at), Is.SameAs(remove));
+                yield return Drag(remove, at, at, () => panel.Display(panel.Document, false));
+                yield return Until(() => panel.Q<Button>("remove-preload-B") == null, "removed from inspector");
+                Assert.That(asset.Build()["A"].PreloadTargets, Is.Empty);
+                Debug.Log("USG-TEST inspector opened GraphView SearchWindow, connected A to B and removed the link");
+            }
+            finally
+            {
+                if (search) search.Close();
+                CloseGraph(window);
+                Undo.ClearUndo(asset);
+                Object.DestroyImmediate(asset);
+            }
+        }
+
+        private static IEnumerator Drag(VisualElement target, Vector2 start, Vector2 end, System.Action whilePressed = null)
         {
             var pointer = new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = start };
             using (var down = PointerDownEvent.GetPooled(pointer))
@@ -233,6 +338,7 @@ namespace USceneGraph.Tests
                 down.target = target;
                 target.SendEvent(down);
             }
+            whilePressed?.Invoke();
             yield return null;
             for (int i = 1; i <= 4; i++)
             {

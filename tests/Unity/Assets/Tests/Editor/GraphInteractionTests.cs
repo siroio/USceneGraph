@@ -75,8 +75,11 @@ namespace USceneGraph.Tests
         public void GroupAndPositionSurviveRefreshAndAuthoringCanBeSwitchedOff()
         {
             _panel.Edit(true);
-            Assert.That(Node("A").Q<ObjectField>("asset").value, Is.EqualTo(AssetDatabase.LoadAssetAtPath<SceneAsset>(Paths.East)));
-            Assert.That(Node("B").Q<IntegerField>("estimate"), Is.Not.Null);
+            _panel.Select("scene/A");
+            var detail = _panel.Q<GraphInspector>();
+            Assert.That(detail.Q<ObjectField>("asset")?.value, Is.EqualTo(AssetDatabase.LoadAssetAtPath<SceneAsset>(Paths.East)));
+            Assert.That(detail.Q<IntegerField>("estimate"), Is.Not.Null);
+            Assert.That(_canvas.Q<IntegerField>("estimate"), Is.Null, "edit fields must stay legible at any zoom");
             Assert.That(_panel.Q<IntegerField>("depth"), Is.Not.Null);
             _canvas.ClearSelection();
             _canvas.AddToSelection(Node("A"));
@@ -93,10 +96,136 @@ namespace USceneGraph.Tests
             Assert.That(_panel.Document.Scenes["A"].Layout.position, Is.EqualTo(at));
             Assert.That(_canvas.Query<Group>().ToList().Single().containedElements.Count(), Is.EqualTo(2));
             _panel.Edit(false);
-            Assert.That(Node("B").Q<IntegerField>("estimate"), Is.Null);
+            Assert.That(detail.Q<IntegerField>("estimate"), Is.Null);
             Assert.That(_canvas.graphElements.ToList().All(e => (e.capabilities & Capabilities.Deletable) == 0), Is.True);
             Assert.That(_canvas.Query<Group>().ToList().Count, Is.EqualTo(1));
             Assert.That(_panel.Q<ToolbarButton>("save"), Is.Not.Null);
+        }
+
+        [Test]
+        public void SceneCreationAndConnectionsAreAccessibleWithoutDraggingAcrossTheGraph()
+        {
+            _panel.Edit(true);
+            _panel.Select("scene/A");
+            Assert.That(_panel.Q<ToolbarButton>("add-scene"), Is.Not.Null);
+            Assert.That(_canvas.nodeCreationRequest, Is.Not.Null, "native Create Node search");
+            var detail = _panel.Q<GraphInspector>();
+            Assert.That(detail.Q<Button>("add-required"), Is.Not.Null);
+            Assert.That(detail.Q<Button>("add-preload"), Is.Not.Null);
+            Assert.That(detail.Q<Button>("remove-required-Terrain"), Is.Not.Null);
+            var required = Node("A").Q<Port>("out-required");
+            var preload = Node("A").Q<Port>("out-preload");
+            Assert.That(required.portColor, Is.Not.EqualTo(preload.portColor));
+            _panel.Select("scene/B");
+            Assert.That(detail.Q<TextField>("key").value, Is.EqualTo("B"));
+            _panel.Edit(false);
+            Assert.That(_canvas.nodeCreationRequest, Is.Null);
+            Assert.That(detail.Q<Button>("add-preload"), Is.Null);
+        }
+
+        [Test]
+        public void RefreshKeepsTheSameEditControlsAcrossUndoAndAdjacentEdits()
+        {
+            _panel.Edit(true);
+            _panel.Select("scene/A");
+            var detail = _panel.Q<GraphInspector>();
+            var estimate = detail.Q<IntegerField>("estimate");
+            var priority = detail.Q<IntegerField>("priority");
+            var editor = new SceneGraphAuthoring(_asset);
+            editor.SetEstimate("A", 8, 3);
+            Undo.FlushUndoRecordObjects();
+            Refresh();
+            Assert.That(detail.Q<IntegerField>("priority"), Is.SameAs(priority), "tabbing should not destroy the next field");
+            Assert.That(estimate.value, Is.EqualTo(8));
+            Assert.That(priority.value, Is.EqualTo(3));
+            Undo.PerformUndo();
+            Refresh();
+            Assert.That(detail.Q<IntegerField>("estimate"), Is.SameAs(estimate));
+            Assert.That(estimate.value, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void NativeSearchSeparatesSameNamedScenesAndExcludesRegisteredOrCyclicTargets()
+        {
+            var picker = ScriptableObject.CreateInstance<SceneGraphSearch>();
+            var edit = new SceneGraphAuthoring(_asset);
+            var context = new SearchWindowContext(Vector2.zero);
+            try
+            {
+                SceneGraphSearch.Choice picked = null;
+                picker.Populate(edit, "Terrain", SceneLink.Required, choice => picked = choice);
+                var tree = picker.CreateSearchTree(context);
+                Assert.That(tree.Any(e => e.content.tooltip == Paths.East || e.content.tooltip == Paths.West), Is.False);
+                Assert.That(tree.Any(e => e.content.tooltip == Paths.Audio));
+                var plain = tree.Single(e => e.content.tooltip == Paths.Plain);
+                Assert.That(picker.OnSelectEntry(plain, context), Is.True);
+                Assert.That(picked.Path, Is.EqualTo(Paths.Plain));
+                Assert.That(picker.OnSelectEntry(plain, context), Is.False, "consume the user's choice once");
+                edit.RemoveScenes(new[] { "A", "B" });
+                edit.SetTestStartScene(AssetDatabase.LoadAssetAtPath<SceneAsset>(Paths.Bootstrap));
+                picker.Populate(edit, null, SceneLink.Required, choice => picked = choice);
+                var scenes = picker.CreateSearchTree(context);
+                Assert.That(scenes.Any(e => e.content.tooltip == Paths.Audio || e.content.tooltip == Paths.Bootstrap), Is.False);
+                Assert.That(scenes.Single(e => e.content.tooltip == Paths.East).name, Does.Contain("East"));
+                Assert.That(scenes.Single(e => e.content.tooltip == Paths.West).name, Does.Contain("West"));
+            }
+            finally { Object.DestroyImmediate(picker); }
+        }
+
+        [Test]
+        public void SearchCanAddAndConnectInOneUndoAndLeaveTheSourceVisible()
+        {
+            _panel.Edit(true);
+            _panel.Search("A");
+            var picker = ScriptableObject.CreateInstance<SceneGraphSearch>();
+            var context = new SearchWindowContext(Vector2.zero);
+            void Pick(string path)
+            {
+                _panel.PopulateSearch(picker, "A", SceneLink.Preload, new Vector2(780, 300));
+                var option = picker.CreateSearchTree(context).Single(e => e.content.tooltip == path);
+                Assert.That(picker.OnSelectEntry(option, context), Is.True);
+                Undo.FlushUndoRecordObjects();
+                Refresh();
+            }
+            try
+            {
+                Pick(Paths.West);
+                Assert.That(_panel.Q<ToolbarSearchField>("search").value, Is.Empty);
+                Assert.That(_panel.Q<Label>("selection").text, Is.EqualTo("A"));
+                Assert.That(_panel.Q<Button>("remove-preload-B"), Is.Not.Null);
+                Undo.IncrementCurrentGroup();
+                Pick(Paths.Plain);
+                var added = _asset.scenes.Single(e => e.assetPath == Paths.Plain);
+                Assert.That(added.layout.position, Is.EqualTo(new Vector2(780, 300)));
+                Assert.That(_asset.scenes.Single(e => e.key == "A").preloadTargets,
+                    Is.EquivalentTo(new[] { "B", added.key }));
+                Assert.That(Node(added.key), Is.Not.Null);
+                Undo.PerformUndo();
+                Refresh();
+                Assert.That(_asset.scenes.Any(e => e.assetPath == Paths.Plain), Is.False);
+                Assert.That(_asset.Build()["A"].PreloadTargets.Single().Value, Is.EqualTo("B"));
+            }
+            finally { Object.DestroyImmediate(picker); }
+        }
+
+        [Test]
+        public void StalePickerCannotLeaveAnOrphanScene()
+        {
+            _panel.Edit(true);
+            string error = null;
+            _canvas.OnError = message => error = message;
+            var picker = ScriptableObject.CreateInstance<SceneGraphSearch>();
+            var context = new SearchWindowContext(Vector2.zero);
+            try
+            {
+                _panel.PopulateSearch(picker, "A", SceneLink.Required, Vector2.zero);
+                var option = picker.CreateSearchTree(context).Single(e => e.content.tooltip == Paths.Plain);
+                _asset.scenes = _asset.scenes.Append(_asset.scenes.Single(e => e.key == "A")).ToArray();
+                picker.OnSelectEntry(option, context);
+                Assert.That(error, Is.Not.Empty);
+                Assert.That(_asset.scenes.Any(e => e.assetPath == Paths.Plain), Is.False);
+            }
+            finally { Object.DestroyImmediate(picker); }
         }
 
         [Test]

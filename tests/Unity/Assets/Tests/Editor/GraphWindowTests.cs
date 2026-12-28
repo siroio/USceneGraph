@@ -236,6 +236,7 @@ namespace USceneGraph.Tests
                 var entries = asset.scenes.ToDictionary(e => e.assetPath,
                     e => index.Cached(e.assetPath) ?? panel.Document.Scenes[e.key].Index);
                 yield return GraphCapture.Save(GraphDocument.Authoring(asset, entries), "scene/A", "authoring", asset);
+                yield return GraphCapture.Save(GraphDocument.Authoring(asset, entries), "scene/A", "docked", asset);
                 yield return GraphCapture.Save(panel.Document, "scene/B", "preload", asset);
                 var west = world.AcquireAsync("B", SceneMode.Run, "visit west");
                 yield return Until(() => west.IsCompleted && root.Q<Label>("selection")?.text == "B",
@@ -317,7 +318,27 @@ namespace USceneGraph.Tests
                 var routes = root.Query<Label>(className: "reason-path").ToList();
                 Assert.That(routes.Select(l => l.text), Is.EquivalentTo(new[]
                     { "App/Quest → A → Terrain", "App/Map → B → Terrain", "App/World → A → Terrain" }));
+                var view = root.Q<GraphCanvas>();
+                Assert.That(view.edges.ToList().Count, Is.EqualTo(6), "only the four direct and two forwarded claims");
+                Assert.That(root.Q<Button>("show-holders"), Is.Not.Null);
+                Assert.That(root.Q<Label>("phase")?.text, Does.Contain("稼働中"));
+                Assert.That(root.Q<Foldout>("history")?.value, Is.False, "keep events out of the way");
                 yield return GraphCapture.Save(panel.Document, "scene/Terrain", "live");
+                var trace = root.Q<Button>("show-holders");
+                if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || root.panel == null)
+                    panel.SetView(GraphArea.Owners);
+                else
+                {
+                    yield return Until(() => trace.worldBound.width > 0, "trace button");
+                    var center = trace.worldBound.center;
+                    yield return Drag(trace, center, center);
+                }
+                Assert.That(view.nodes.ToList().Select(n => n.title), Has.No.Member("Audio"));
+                Assert.That(view.edges.ToList().Count, Is.EqualTo(5));
+                Assert.That(root.Q<Button>("show-holders")?.text, Does.Contain("解除"));
+                yield return GraphCapture.Save(panel.Document, "scene/Terrain", "owners");
+                panel.SetView(GraphArea.All);
+                Assert.That(view.nodes.ToList().Select(n => n.title), Has.Member("Audio"));
                 var freeze = root.Q<ToolbarToggle>("freeze");
                 freeze.value = true;
                 var snapshot = panel.Document;
@@ -342,6 +363,12 @@ namespace USceneGraph.Tests
                     "all owners have gone away");
                 Assert.That(root.Q<Label>(className: "reason-path"), Is.Null);
                 Assert.That(panel.Document.Scenes["A"].State.ObserverCount, Is.EqualTo(1));
+                panel.Search("HUD");
+                Assert.That(root.Q<Label>("selection")?.text, Is.EqualTo("HUD"),
+                    "search can find an observer even with reference lines turned off");
+                Assert.That(root.Query<Label>().ToList().Any(l => l.text.Contains("解放を妨げません")));
+                panel.Search("");
+                panel.Select("scene/Terrain");
                 yield return GraphCapture.Save(panel.Document, "scene/A", "released");
                 var failing = app.AcquireAsync("A", SceneMode.Run, "停止障害の確認");
                 yield return Until(() => failing.IsCompleted, "acquire for cleanup test");
@@ -353,7 +380,8 @@ namespace USceneGraph.Tests
                 Assert.Throws<SceneCleanupException>(() => stop.GetAwaiter().GetResult());
                 yield return Until(() => panel.Document.Scenes["A"].State.CanRetryCleanup, "quarantined scene");
                 Assert.That(root.Q<Label>(className: "reason-path").text, Is.EqualTo("A → Terrain"));
-                Assert.That(root.Query<Label>().ToList().Any(l => l.text?.Contains("Injected: deactivate") == true));
+                Assert.That(root.Query<Label>().ToList().Any(l => l.text?.Contains("停止処理で中断") == true &&
+                    l.text.Contains("回収の再試行が可能") && l.text.Contains("Injected: deactivate")));
                 yield return GraphCapture.Save(panel.Document, "scene/Terrain", "blocked");
                 var retry = host.Runtime.RetryCleanupAsync(lease.InstanceId);
                 yield return Until(() => retry.IsCompleted, "retry cleanup");
