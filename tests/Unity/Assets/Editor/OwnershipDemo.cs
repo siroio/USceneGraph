@@ -8,7 +8,7 @@ using USceneGraph.Unity.Editor;
 
 namespace USceneGraph.Tests
 {
-    // Only in the integration project. The graph itself is always a read-only observer.
+    // Only in the integration project. Normal graph inspection never acquires leases.
     [InitializeOnLoad]
     internal static class OwnershipDemo
     {

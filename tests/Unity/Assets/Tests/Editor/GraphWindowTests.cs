@@ -17,7 +17,7 @@ using UnityEngine.Rendering;
 
 namespace USceneGraph.Tests
 {
-    public sealed class GraphWindowTests
+    public sealed partial class GraphWindowTests
     {
         // Batch verification has no native window in -nographics. Exercise the same visual tree
         // and EditorApplication callbacks in both configurations.
@@ -201,6 +201,90 @@ namespace USceneGraph.Tests
                 EditorSettings.enterPlayModeOptionsEnabled = wasEnabled;
                 if (window) CloseGraph(window);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator WorldTracksOnlyGrantedRunsAndReportsAutomaticHoldAndConsumption()
+        {
+            var reader = new SceneIndex();
+            foreach (var e in AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog).scenes)
+                reader.Read(e.assetPath);
+            yield return new EnterPlayMode();
+            var asset = AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog);
+            var window = ShowGraph();
+            var host = new UnitySceneHost(asset.Build());
+            try
+            {
+                var root = window.rootVisualElement;
+                var panel = root.Q<GraphPanel>();
+                var world = host.Runtime.Root.CreateChild("World");
+                var east = world.AcquireAsync("A", SceneMode.Run, "visit east");
+                yield return Until(() => east.IsCompleted && panel.Document?.Scenes["Audio"].State.Preload?.State ==
+                    ScenePreloadState.Held, "automatic Hold in the second ring");
+                Assert.That(panel.Document.Scenes["B"].State.Phase, Is.EqualTo(ScenePhase.Held));
+                Assert.That(panel.Document.Scenes["B"].State.Owners.Single().OwnerPath, Is.EqualTo("App/AutoPreload"));
+                var inherited = Retention.Explain(panel.Document.Scenes["Terrain"])
+                    .Single(reason => reason.Path == "App/AutoPreload → B → Terrain");
+                Assert.That(inherited.Text, Does.Contain("A から 1 段"));
+                Assert.That(root.Q<Label>("selection").text, Is.EqualTo("A"));
+                Assert.That(root.Q<ToolbarButton>("current").text, Does.Contain("App/World"));
+                Assert.That(root.Q<ToolbarToggle>("tracking").value, Is.True);
+                Assert.That(root.Query<Group>().ToList().Count, Is.EqualTo(2));
+                Assert.That(root.Q<IntegerField>("estimate"), Is.Null);
+                Assert.That(root.Q<GraphView>().edges.ToList().All(e => (e.capabilities & Capabilities.Deletable) == 0));
+                var index = new SceneIndex();
+                var entries = asset.scenes.ToDictionary(e => e.assetPath,
+                    e => index.Cached(e.assetPath) ?? panel.Document.Scenes[e.key].Index);
+                yield return GraphCapture.Save(GraphDocument.Authoring(asset, entries), "scene/A", "authoring", asset);
+                yield return GraphCapture.Save(panel.Document, "scene/B", "preload", asset);
+                var west = world.AcquireAsync("B", SceneMode.Run, "visit west");
+                yield return Until(() => west.IsCompleted && root.Q<Label>("selection")?.text == "B",
+                    "tracking followed a new direct Run");
+                var detail = new GraphInspector(_ => { });
+                string[] Sources()
+                {
+                    detail.Show(panel.Document, panel.Document.Scenes["Audio"]);
+                    return detail.Query<Label>(className: "preload-route").ToList().Select(l => l.text).ToArray();
+                }
+                var hold = panel.Document.Scenes["Audio"].State.Owners.Single().LeaseId;
+                Assert.That(Sources(), Is.EquivalentTo(new[]
+                    { "App/World → A → B → Audio", "App/World → B → Audio" }));
+                var doc = panel.Document;
+                var layout = new GraphLayout(doc, new GraphQuery(), doc.Scenes["Audio"]);
+                var owner = doc.Scopes.Values.Single(s => s.Path == "App/World");
+                var worldY = layout.Boxes[owner].center.y;
+                var first = doc.Scenes["A"];
+                Assert.That(worldY, Is.InRange(first.Layout.position.y + layout.Boxes[first].height,
+                    doc.Scenes["B"].Layout.position.y), "the shared owner fits between both targets");
+                yield return GraphCapture.Save(panel.Document, "scene/Audio", "sources", asset);
+                var lower = host.Runtime.SetPreloadLimitsAsync(new ScenePreloadLimits(1, 2, 16));
+                yield return Until(() => lower.IsCompleted && panel.Document.Sample.PreloadLimits.Depth == 1,
+                    "the live host changed its search radius");
+                lower.GetAwaiter().GetResult();
+                Assert.That(Sources(), Is.EqualTo(new[] { "App/World → B → Audio" }));
+                Assert.That(panel.Document.Scenes["Audio"].State.Owners.Single().LeaseId, Is.EqualTo(hold));
+                var release = east.GetAwaiter().GetResult().DisposeAsync().AsTask();
+                yield return Until(() => release.IsCompleted && panel.Document.Scenes["A"].State.Phase == ScenePhase.Absent,
+                    "previous area returned");
+                release.GetAwaiter().GetResult();
+                Assert.That(panel.Document.Scenes["B"].State.Preload.State, Is.EqualTo(ScenePreloadState.Consumed));
+                yield return GraphCapture.Save(panel.Document, "scene/B", "tracking", asset);
+                panel.Select("scene/Terrain");
+                Assert.That(root.Q<ToolbarToggle>("tracking").value, Is.False);
+                var sound = world.AcquireAsync("Audio", SceneMode.Run, "play audio");
+                yield return Until(() => sound.IsCompleted && panel.Document.Scenes["Audio"].State.Phase == ScenePhase.Active,
+                    "audio promoted");
+                Assert.That(root.Q<Label>("selection").text, Is.EqualTo("Terrain"), "manual selection remains stable");
+                var end = host.DisposeAsync().AsTask();
+                yield return Until(() => end.IsCompleted && panel.Document == null, "preload demo released");
+                end.GetAwaiter().GetResult();
+            }
+            finally
+            {
+                CloseGraph(window);
+                _ = host.DisposeAsync();
+            }
+            yield return new ExitPlayMode();
         }
 
         [UnityTest]

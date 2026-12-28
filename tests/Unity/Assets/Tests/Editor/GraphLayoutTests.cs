@@ -43,6 +43,30 @@ namespace USceneGraph.Tests
             finally { Object.DestroyImmediate(asset); }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ArrangeKeepsWorldAndSharedScenesInDistinctGroups(bool edit)
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog);
+            var doc = GraphDocument.Authoring(asset, new Dictionary<string, IndexedScene>());
+            var plan = new GraphLayout(doc, new GraphQuery { Authoring = edit }, doc.Scenes["A"]);
+            Rect Box(string key) => plan.Boxes[doc.Scenes[key]];
+            var worldRight = Mathf.Max(Box("A").xMax, Box("B").xMax);
+            var commonLeft = Mathf.Min(Box("Terrain").xMin, Box("Audio").xMin);
+            Assert.That(worldRight + 60, Is.LessThan(commonLeft), "allow room for the native group borders");
+        }
+
+        [Test]
+        public void PortOrderFollowsSavedPositionsEvenWhenTheAutomaticLayoutDiffers()
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog);
+            var doc = GraphDocument.Authoring(asset, new Dictionary<string, IndexedScene>());
+            doc.Scenes["Audio"].Layout.position.y = -500;
+            var plan = new GraphLayout(doc, new GraphQuery(), doc.Scenes["B"]);
+            var outputs = plan.Edges.Where(w => w.Edge.From.Key == "B").Select(w => w.Edge.To.Key);
+            Assert.That(outputs, Is.EqualTo(new[] { "Audio", "Terrain" }));
+        }
+
         [Test]
         public void ThousandsOfLinksShareOneWireAndPreserveEverySource()
         {

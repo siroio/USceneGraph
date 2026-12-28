@@ -18,7 +18,7 @@ namespace USceneGraph.Tests
     // Optional visual regression record. Only draw this graph into the render target.
     internal static class GraphCapture
     {
-        internal static IEnumerator Save(GraphDocument graph, string id, string name)
+        internal static IEnumerator Save(GraphDocument graph, string id, string name, SceneCatalogAsset catalog = null)
         {
             if (!Environment.GetCommandLineArgs().Contains("-usgCaptureGraphs")) yield break;
             Assert.That(SystemInfo.graphicsDeviceType, Is.Not.EqualTo(GraphicsDeviceType.Null));
@@ -56,18 +56,20 @@ namespace USceneGraph.Tests
                 root.style.fontSize = 13;
                 var panel = new GraphPanel(_ => { }, _ => { }, () => { });
                 root.Add(panel);
-                panel.Mode(graph.Sample != null,
+                panel.Mode(graph.Sample != null, catalog ? catalog :
                     AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.GraphCatalog));
                 if (graph.Sample != null) panel.Hosts(new[] { graph.Sample.RuntimeId }, graph.Sample.RuntimeId);
                 panel.Display(graph, true);
+                if (name == "authoring") panel.Edit(true);
                 panel.Select(id);
                 var canvas = panel.Q<GraphView>();
                 double timeout = EditorApplication.timeSinceStartup + 2;
-                bool AllVisible() => canvas.worldBound.width > 0 && canvas.nodes.ToList().All(n =>
-                    canvas.worldBound.Contains(n.worldBound.min) && canvas.worldBound.Contains(n.worldBound.max));
+                bool AllVisible() => canvas.worldBound.width > 0 && canvas.graphElements.ToList()
+                    .Where(e => e is Node or Group)
+                    .All(n => canvas.worldBound.Contains(n.worldBound.min) && canvas.worldBound.Contains(n.worldBound.max));
                 while (!AllVisible() && EditorApplication.timeSinceStartup < timeout) yield return null;
                 for (int i = 0; i < 5; ++i) yield return null;
-                Assert.That(AllVisible(), Is.True, "GraphView must frame every node on first layout");
+                Assert.That(AllVisible(), Is.True, "GraphView must frame every node and group on first layout");
                 Debug.Log($"USG-RENDER {name} {root.layout} {panel.layout} {panel.Q(id).worldBound}");
                 var restore = RenderTexture.active;
                 try

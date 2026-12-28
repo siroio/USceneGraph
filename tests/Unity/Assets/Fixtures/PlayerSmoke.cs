@@ -80,7 +80,41 @@ namespace USceneGraph.Fixtures
             await host.DisposeAsync();
             Check(SceneManager.GetActiveScene() == bootstrap && SceneManager.sceneCount == 1, "No scene leaks");
             Debug.Log($"USG-TEST Released scenes={SceneManager.sceneCount} active={bootstrap.path}");
+            await PreloadAsync();
             await LastSceneAsync(bootstrap);
+        }
+
+        private static async Task PreloadAsync()
+        {
+            var catalog = new SceneCatalog(new[]
+            {
+                SceneDefinition.ForAsset("A", Paths.East, "Terrain").WithPreload(10, 0, "B"),
+                SceneDefinition.ForAsset("B", Paths.West, "Terrain").WithPreload(8, 1, "Audio"),
+                SceneDefinition.ForAsset("Terrain", Paths.Terrain).WithPreload(40),
+                SceneDefinition.ForAsset("Audio", Paths.Audio).WithPreload(5)
+            }, new ScenePreloadLimits(2, 2, 13));
+            await using var host = new UnitySceneHost(catalog);
+            var runtime = host.Runtime;
+            var a = await runtime.Root.AcquireAsync("A", SceneMode.Run, "enter");
+            await runtime.WhenIdleAsync();
+            var next = runtime.Explain("B");
+            Check(next.Preload?.State == ScenePreloadState.Held &&
+                runtime.Explain("Audio").Preload?.Distance == 2, "Automatic preload");
+            Check(host.TryGetScene(next.InstanceId, out var scene) && SceneManager.sceneCount == 5, "Additive preload");
+            var entry = scene.GetRootGameObjects().Single().GetComponent<SceneEntry>();
+            var probe = entry.ContentRoot.GetComponent<ContentProbe>();
+            Check(probe.Awakes == 0, "Preload must not activate content");
+            var b = await runtime.Root.AcquireAsync("B", SceneMode.Run, "travel");
+            await a.DisposeAsync();
+            await runtime.SetPreloadLimitsAsync(ScenePreloadLimits.Disabled);
+            await runtime.WhenIdleAsync();
+            Check(next.InstanceId == b.InstanceId && probe.Awakes == 1 && b.IsValid &&
+                runtime.Explain("B").Preload?.State == ScenePreloadState.Consumed, "Preload promotion");
+            Check(SceneManager.sceneCount == 3 && runtime.Explain("Audio").Phase == ScenePhase.Absent, "Eviction");
+            await b.DisposeAsync();
+            await host.DisposeAsync();
+            Check(SceneManager.sceneCount == 1, "Preload teardown");
+            Debug.Log("USG-TEST AutoPreload 2 hops, shared physical B, 0 -> 1 Awake, returned to Bootstrap");
         }
 
         private static async Task LastSceneAsync(Scene bootstrap)

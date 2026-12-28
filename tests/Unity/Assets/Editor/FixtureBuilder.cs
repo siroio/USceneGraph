@@ -5,6 +5,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using USceneGraph.Fixtures;
 using USceneGraph.Unity;
+using USceneGraph.Unity.Editor;
 
 namespace USceneGraph.Tests
 {
@@ -62,6 +63,33 @@ namespace USceneGraph.Tests
                 if (!EditorSceneManager.SaveScene(scene)) throw new IOException(Paths.East);
             }
             EditorSceneManager.OpenScene(Paths.Bootstrap);
+        }
+
+        public static void CreatePreloadCatalog()
+        {
+            if (!Application.isBatchMode) throw new System.InvalidOperationException("Use a clean batch Editor.");
+            if (File.Exists(Paths.PreloadCatalog)) return;
+            var asset = ScriptableObject.CreateInstance<SceneCatalogAsset>();
+            AssetDatabase.CreateAsset(asset, Paths.PreloadCatalog);
+            var edit = new SceneGraphAuthoring(asset);
+            SceneAsset Scene(string path) => AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
+            edit.AddScene(Scene(Paths.East), Vector2.zero, "A");
+            edit.AddScene(Scene(Paths.West), new Vector2(370, 220), "B");
+            edit.AddScene(Scene(Paths.Terrain), new Vector2(800, 0));
+            edit.AddScene(Scene(Paths.Audio), new Vector2(800, 480));
+            edit.SetGroup(new[] { "A", "B" }, "World");
+            edit.SetGroup(new[] { "Terrain", "Audio" }, "Common");
+            edit.Connect("A", "Terrain", SceneLink.Required);
+            edit.Connect("B", "Terrain", SceneLink.Required);
+            edit.Connect("A", "B", SceneLink.Preload);
+            edit.Connect("B", "Audio", SceneLink.Preload);
+            edit.SetEstimate("A", 8, 5);
+            edit.SetEstimate("B", 8, 5);
+            edit.SetEstimate("Terrain", 32, 0);
+            edit.SetEstimate("Audio", 3, 0);
+            edit.SetLimits(2, 2, 16);
+            edit.SetTestStartScene(Scene(Paths.Bootstrap));
+            edit.Save();
         }
 
         private static void CreateEntry(string path)

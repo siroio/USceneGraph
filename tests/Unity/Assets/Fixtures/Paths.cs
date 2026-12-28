@@ -3,6 +3,7 @@ namespace USceneGraph.Fixtures
     public static class Paths
     {
         public const string GraphCatalog = "Assets/Scenes/Town.asset";
+        public const string PreloadCatalog = "Assets/Scenes/World.asset";
         public const string Bootstrap = "Assets/Scenes/Bootstrap.unity";
         public const string Terrain = "Assets/Scenes/Terrain.unity";
         public const string East = "Assets/Scenes/East/Area.unity";
