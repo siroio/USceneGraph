@@ -52,6 +52,39 @@ public static class AudioExample
 - 取得トークンは待機中だけ有効。取得成功後の利用期限は `lease.Lifetime` で監視する。全員が取り消した後も、開始済みの物理ロードを追跡し、再利用か回収を行う。
 - `Stopping` 中に `Run` が来た場合は停止後に再稼働する。`Unloading` 開始後の要求は次のロード世代を待つ。
 
+## 自動先読みを使う
+
+`WithPreload` の引数はシーン単体の見積もり MiB、優先度、先読み対象の順。`Requires` の依存順には影響しない。先読みの往復は許可し、自己参照・重複・存在しないキーはカタログ生成時に拒否する。
+
+```csharp
+var catalog = new SceneCatalog(new[]
+{
+    new SceneDefinition("A", "Terrain").WithPreload(8, 0, "B"),
+    new SceneDefinition("B", "Terrain").WithPreload(8, 5, "Audio"),
+    new SceneDefinition("Terrain").WithPreload(32),
+    new SceneDefinition("Audio").WithPreload(3)
+}, new ScenePreloadLimits(depth: 2, maxScenes: 2, budgetMiB: 16));
+
+var preview = catalog.PlanPreloads(new SceneKey[] { "A" });
+await using var runtime = new SceneRuntime(catalog, loader);
+var east = await runtime.Root.AcquireAsync("A", SceneMode.Run, "arrival");
+await runtime.WhenIdleAsync(); // 試験で先読みの完了まで待つ
+var before = runtime.Explain("B");
+var west = await runtime.Root.AcquireAsync("B", SceneMode.Run, "travel");
+await east.DisposeAsync();
+Console.WriteLine(before.InstanceId == west.InstanceId); // True
+await runtime.SetPreloadLimitsAsync(ScenePreloadLimits.Disabled);
+await runtime.WhenIdleAsync();
+Console.WriteLine(runtime.Explain("B").Phase); // Active
+await west.DisposeAsync();
+```
+
+- 深さの既定値は 0。起点は直接 `Run` を発行済みの全シーン。共有依存による稼働、`Hold`、購読、未成立の予約は起点にならない。起点集合と上限が変わったときに [計画](ScenePreload.cs) を再計算する。カタログ内の必須依存に循環があれば従来どおり起動できない。
+- 距離、優先度の降順、キーの昇順で候補を選ぶ。距離は短い方を優先する。既に起点の必須依存に含まれる分と選択済みの依存先は追加費用に含めない。件数は選ぶ候補の数で、ロードされる依存先の総数とは異なる。追加分の見積もり未設定、上限超過は `ScenePreload.State` に残す。
+- [実行](SceneRuntime.Preloads.cs) では既存のロード枠を共有し、未発行の自動要求より `Run` を先に処理する。開始済みの物理ロードは中断しない。先読み用の取得や解放はライフサイクルフックから呼び出さない。通常のゲーム進行では `WhenIdleAsync` を待たずに次の要求を出せる。
+- `SceneSnapshot.Preload` は先読みの判断と、代表起点・距離を返す。`SceneDemand.Preload` は自動取得にだけ付く。手動で同名のスコープを作っても区別できる。候補が重なる場合も自動要求はキーごとに一つに保つ。消費された `Hold` は `Run` 成立後に返す。
+- 上限はホストごとに変更可能。対象外の自動取得だけを返す。実メモリやロード・解放が重なる瞬間のピークは別途測定する。障害、キャンセル、同時取得の動作は [先読み試験](../../tests/USceneGraph.Core.Tests/PreloadTests.cs) で確認できる。
+
 ## 他シーンのサービスとオブジェクト
 
 提供側は `ISceneInstance.ActivateAsync` 内で `activation.Publish<IMixer>("Mixer", mixer, required: true)` を呼ぶ。全候補の検査と稼働開始の成功後にまとめて公開する。ID はシーン内で一意。契約型は完全一致で照合するので、インターフェースで取り出すなら登録時にも型を明示する。

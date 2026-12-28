@@ -2,7 +2,7 @@
 
 複数のシーンが同じ地形や音声を安全に共有するための管理基盤です。[USceneGraph.Core](src/USceneGraph.Core/README.md) は **Unity に依存しない .NET Standard 2.1 ライブラリ** です。ローダーを渡すと、所有者別の取得と返却、必須依存の検査、型付き参照の失効、障害時の回収を実行できます。
 
-[Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。Unity Editor の [Scene Graph](src/README.md) で、シーン間の参照、必須依存、再生中の保持理由を確認できます。UI スタック、ワールドの読込方針、配布用 Roslyn Analyzer は今後の実装範囲です。
+[Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。Unity Editor の [Scene Graph](src/README.md) から必須依存と自動先読みを編集し、再生中の参照や保持理由を追跡できます。UI スタック、座標ベースのワールドストリーミング、配布用 Roslyn Analyzer は今後の実装範囲です。
 
 ## Unity で動かす
 
@@ -12,6 +12,15 @@
 東西の区画が共通の地形を利用し、常駐の音声も読み込む試験では、起動シーンを含めて 5 シーンが同時に存在します。西区画、東区画、地形を返却しても音声は使用できます。セッション終了後は起動シーンだけが残ります。
 
 ほかのプロジェクト向けにローカル配布用のアーカイブを作る場合は、リポジトリのルートで `npm pack ./src --offline --ignore-scripts` を実行し、生成された `.tgz` を Package Manager の **Install package from tarball** で指定します。
+
+## グラフで先読みを試す
+
+1. [検証プロジェクト](tests/Unity) で [Bootstrap.unity](tests/Unity/Assets/Scenes/Bootstrap.unity) を単独で開き、[World.asset](tests/Unity/Assets/Scenes/World.asset) をダブルクリックします。
+2. `A` を選びます。右側で `B` と `Audio` の追加見積もりが合計 11 MiB であることを確認できます。「編集」を押すと、ノードの設定、グループ、必須と先読みの接続を変更できます。
+3. `A` の「テスト再生」を押します。`A` と共通地形は稼働し、`B` と `Audio` は自動で `Hold` されます。`B` を選び「ここへ移動」を押すと、先ほど読み込んだ実体がそのまま稼働します。
+4. 元の `A` を残したいときは、移動前に `A` で「Hold を追加」を押します。移動後に `A` の保持理由を確認し、「Hold を返却」で解放できます。Unity の再生を停止すると編集に戻ります。
+
+[参考記事の自動 Preload](https://tech.sumzap.co.jp/entry/unity-navigation-framework-design-and-implementation#%E8%87%AA%E5%8B%95-Preload) をシーンの共有に適用しています。複数の `Run` の起点から最短距離を計算し、共通の候補は一つの自動 `Hold` で保持します。自動先読みは既定で無効です。
 
 ## グラフで解放されない理由を調べる
 

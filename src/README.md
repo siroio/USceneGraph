@@ -25,12 +25,12 @@ Entry                  有効な唯一のルート。SceneEntry と必要に応�
 
 ## Unity Editor の Scene Graph
 
-**Window → USceneGraph → Scene Graph** を開く。編集時はプロジェクトの宣言を表示し、再生中は実際の `UnitySceneHost` ごとに状態を表示する。グラフは権利の取得・返却を行わない。
+**Window → USceneGraph → Scene Graph** を開く。編集時はプロジェクトの宣言を表示し、再生中は実際の `UnitySceneHost` ごとに状態を表示する。通常の表示と追跡は取得・返却を行わない。明示的な「テスト再生」だけが専用ホストを作る。
 
 ### 編集時の準備
 
 1. **Assets → Create → USceneGraph → Scene Catalog** で [SceneCatalogAsset](USceneGraph.Unity/SceneCatalogAsset.cs) を作る。グラフの「新規」からも作成できる。
-2. Inspector の `Scenes` に一意な `Key` とシーンアセットを指定する。`Requires` には直接必要なシーンのキーを入れる。たとえば `A` と `B` の両方に `Terrain` を指定する。シーンを移動した場合はアセットを再指定し、Build Scene List と照合する。
+2. カタログをダブルクリックし、「編集」を有効にする。Project からシーンをドロップするか「追加」で選ぶ。キーは一意にする。シーンを移動した場合はアセットを再指定し、Build Scene List と照合する。
 3. グラフ上部でカタログを選ぶ。シーンが開かれていなくても [プレビューシーン](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/SceneManagement.EditorSceneManager.OpenPreviewScene.html) を使って順に検査する。編集中のシーンでは未保存の内容を使う。検査はシーンを保存しない。`ExecuteAlways` などの独自処理はプレビュー環境でも副作用が出ないようにする。
 4. ゲーム側から `new UnitySceneHost(catalog.Build())` に同じアセットを渡す。コードで `SceneCatalog` を作る構成でも、再生中のグラフは利用できる。実行中のホストには作成時の定義が使われる。
 
@@ -49,23 +49,78 @@ public IDisposable Watch(SceneScope owner)
 
 `System`、`UnityEngine`、`USceneGraph`、`USceneGraph.Unity` をインポートする。購読は返り値の `Dispose()` または所有スコープの終了で解除する。保存したフィールドや購読だけでは `B` はロードされない。
 
+### グラフから編集する
+
+- **接続**　ノード右の「必須」から相手の左の「必須」へドラッグする。「先読み」も同じ種類のポート同士で接続する。必須依存には循環を作れない。先読みの往復は可能。線を選んで削除すると該当する宣言だけを外す。保存参照や観測した利用関係は読み取り専用。
+- **ノード**　キー、シーン、見積もり、優先度を変更する。キー変更は同じカタログ内の必須依存と先読みの参照先に反映する。シーンに保存した `SerializedSceneRef` やコード中のキーは個別に更新する。ノード削除はカタログの登録と接続だけを外し、シーンファイルは残す。
+- **グループ**　複数選択して「グループ化」し、タイトルをダブルクリックして名前を変える。グループは編集上の分類で、ロードや保持を発生させない。「グループを開く」で全メンバーと必須依存を Additive で開く。「解除」は選択したノードをグループから外す。
+- **保存**　編集はカタログに即時反映する。Unity の Undo / Redo に対応し、「保存」は選択したカタログだけを書き出す。位置とグループは Editor 専用の共有設定。閲覧・再生中の移動は保存しない。「詳細」で右側を開閉できる。
+
+### 自動先読み
+
+[参考記事の自動 Preload](https://tech.sumzap.co.jp/entry/unity-navigation-framework-design-and-implementation#%E8%87%AA%E5%8B%95-Preload) を、同時に複数の稼働シーンがある場合にも使えるようにした。
+
+1. `A → B → Audio` の「先読み」をつなぎ、`A` と `B` の「必須」を `Terrain` につなぐ。
+2. ツールバーで深さを `2`、件数を `2`、予算を `16` MiB にする。既定の深さは `0` で無効。`B` は `8` MiB、`Audio` は `3` MiB と入力する。数値は説明用で、実機で計測した値を使う。
+3. `A` を選ぶと、右側に追加分 `11 / 16 MiB` が表示される。共通の `Terrain` は `A` の稼働に必要なため二重に計上しない。新たに必要な依存先を含め、見積もりが `0` の場合は候補から外し、理由を表示する。
+4. ゲーム側は通常どおり `Run` を取得する。直接の `Run` が成立した各シーンから、宣言した先読みだけを幅優先でたどり、距離の短い順、優先度の高い順、キーの昇順で選ぶ。複数の起点から同じ候補に到達しても `App/AutoPreload` の `Hold` は一つ。ノードには最短の代表起点を表示する。再生中に候補を選ぶと「先読み範囲内の Run」に、範囲内の各 `Run` からの最短経路を一つずつ表示する。経路数と実際の保持数は区別する。
+5. 先読み済みの `B` を `Run` で取得すると同じ実体を使う。移動前の `Run` は移動先の取得成功後に返す。範囲外になった候補の自動 `Hold` だけを返し、手動の `Run` や `Hold` は維持する。失敗した候補は計画から一度外れるまで自動再試行しない。通常の取得は別途試せる。
+
+予算は自動先読みの追加見積もりに対する上限。実メモリや解放中の一時的な重複は制限しない。処理の詳細と稼働中の上限変更は [Core の先読み](USceneGraph.Core/README.md) を参照。
+
+### 選んだシーンでテスト再生する
+
+「編集」で「テスト起点」に管理対象外の `Bootstrap` を設定し、ノードを選んで「テスト再生」を押す。Unity の [playModeStartScene](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/SceneManagement.EditorSceneManager-playModeStartScene.html) を今回だけ使用し、元の指定を復元する。複数のシーンを開いている状態から試せる。起点を未指定にすると通常の再生設定を使う。既に開いている管理対象のシーンはローダーが二重取得を拒否する。テスト用の Additive ロードには保存済みのシーン内容が使われる。
+
+- 既存のゲーム用ホストがある場合、テスト起動を中止して通常の観察に切り替える。
+- 専用ホストで「ここへ移動」を押すと、対象を `Run` で取得後に元の `Run` を返す。失敗時は元のシーンを維持する。「Hold を追加」「Hold を返却」で手動の固定も試せる。
+- 「テスト用ホストを閉じる」でテストの取得を終了する。Unity の再生停止で元の編集状態に戻る。
+
+### Editor スクリプトから設定する
+
+Editor 専用アセンブリから `USceneGraph.Unity.Editor` を参照する。次は `A` と `Terrain` を登録済みのカタログに西区画を追加する例。
+
+```csharp
+using UnityEditor;
+using UnityEngine;
+using USceneGraph.Unity;
+using USceneGraph.Unity.Editor;
+
+static class WorldAuthoring
+{
+    public static void AddWest(SceneCatalogAsset asset, SceneAsset west)
+    {
+        var graph = new SceneGraphAuthoring(asset);
+        graph.AddScene(west, new Vector2(370, 220), "B");
+        graph.SetGroup(new[] { "A", "B" }, "World");
+        graph.Connect("B", "Terrain", SceneLink.Required);
+        graph.Connect("A", "B", SceneLink.Preload);
+        graph.SetEstimate("B", 8, 5);
+        graph.SetLimits(1, 2, 16);
+        graph.Save();
+    }
+}
+```
+
 ### ポートの読み方
 
-[Unity の GraphView](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Experimental.GraphView.GraphView.html) を使う。右側の出力ポートは要求や参照の種別、左側の入力ポートは利用元の名前を示す。ノードの移動と選択、ズーム、接続の描画、全体表示は Unity が担当する。`UnityEditor.Experimental.GraphView` への依存は Editor 専用の [GraphCanvas](USceneGraph.Unity.Editor/GraphCanvas.cs) と [GraphWire](USceneGraph.Unity.Editor/GraphWire.cs) に限定している。
+[Unity の GraphView](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Experimental.GraphView.GraphView.html) を使う。閲覧時は右側の出力ポートが要求や参照の種別、左側の入力ポートが利用元の名前を示す。ノードの移動と選択、ズーム、接続の描画、全体表示は Unity が担当する。`UnityEditor.Experimental.GraphView` への依存は Editor 専用の [GraphCanvas](USceneGraph.Unity.Editor/GraphCanvas.cs)、[編集操作](USceneGraph.Unity.Editor/GraphCanvas.Authoring.cs) と [GraphWire](USceneGraph.Unity.Editor/GraphWire.cs) に限定している。
 
 | グラフの表示 | 意味 |
 |---|---|
 | 必須 | 利用側から必須依存先への宣言。循環は USG001 と実経路で表示する |
 | `Run` / `Hold` | 発行済みの取得権、または親シーンが依存先に渡している要求。必須依存に需要があるときは「必須 Run」などのポート名で表示する |
+| 先読み | 自動先読みを許可した導線。実際の保持は `App/AutoPreload` の予約と `Hold` で確認する |
 | 予約 | 取得が完了していない要求 |
 | 参照 / Require / 監視 | 保存した参照、現在の稼働で成功した `SceneActivation.Require<T>`、スコープの `Observe`。種別と型は詳細欄で確認する |
 
 - **解放されない理由**　対象を選んで「保持の理由」を開く。直接の保持数と起点の数は異なる。共有依存を経由するときは取得権・予約ごとに最短経路の一つを表示する。同じ起点から複数の経路があれば上部の「保持経路」で確認できる。停止・解放処理中や隔離中は、処理番号、経過時間、失敗した段階や例外も確認する。
-- **参照元の確認**　「利用元」「利用先」から移動できる。編集時の「参照元を開いて選択」は対象の GameObject を選択する。「必須依存も開く」は選択したシーンと推移的な必須依存を Additive で開く。編集中のシーンを残し、任意参照の先は追加しない。再生前には管理対象シーンを閉じ、Bootstrap を起点にする。
-- **移動・絞り込み**　ホイールでズーム、ノードをドラッグして配置し、「選択」「全体」で表示範囲を変更する。「整列」で依存順の初期配置に戻す。接続の定義はカタログや参照元の Inspector で変更する。キー、パス、保持理由、公開 ID で検索できる。60 シーンを超える場合は選択の周辺から始める。表示上限は 150 ノード、450 本。同種の線はまとめ、表示外の件数を下部に出す。検索と詳細欄は表示上限の影響を受けない。
+- **参照元の確認**　「利用元」「利用先」から移動できる。編集時の「参照元を開いて選択」は対象の GameObject を選択する。「必須依存も開く」は選択したシーンと推移的な必須依存を Additive で開く。編集中のシーンを残し、任意参照の先は追加しない。複数シーンを開いた状態でテスト再生するときは起動用の Bootstrap を指定する。
+- **移動・絞り込み**　ホイールでズーム、ノードをドラッグして配置し、「選択」「全体」で表示範囲を変更する。「整列」で依存順の初期配置に戻す。キー、パス、グループ名、保持理由、公開 ID で検索できる。60 シーンを超える場合は選択の周辺から始める。表示上限は 150 ノード、450 本。同種の線はまとめ、表示外の件数を下部に出す。検索と詳細欄は表示上限の影響を受けない。
 
 ### 調査時の注意
 
+- 「追跡 ON」は選択中のホストで現在有効な直接の `Run` のうち、最後に成立したシーンを選ぶ。画面外なら Unity の選択フレームを使う。別のノードを選んだり検索すると追跡を停止する。追跡ボタンで再開できる。
 - 再生中は開いているウィンドウで約 0.2 秒ごとにホストを調べる。短い処理は「直近の履歴」で調べる。履歴は Core の設定容量内から対象の直近 16 件を表示する。「表示を固定」は表示だけを止める。「再検査」は固定を解除し、参照フィールドを読み直す。
 - 静的な検査対象はシーン内の MonoBehaviour に保存した `SerializedSceneRef<T>` と `SceneEntry.Objects`。実行中は実体の初回検査、検査済みの保存データ、現在の公開契約を使う。コードだけで公開する ID は再生中に確認する。動的に変更した参照フィールドは「再検査」で反映する。任意の C# 変数、文字列での検索、瞬間的なハンドルの貸し出しを網羅するものではない。
 - 表示中の操作時刻はサンプル時点の経過時間から補間する。ハンドルの有効性は利用時に `TryGet` で確認する。取得理由は診断表示と履歴に残るため、個人情報を含めない。
