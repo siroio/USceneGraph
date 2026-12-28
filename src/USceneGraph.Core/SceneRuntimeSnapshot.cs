@@ -44,13 +44,14 @@ namespace USceneGraph
     /// <summary>A coherent diagnostic read. No leases, live handles, or exported values are transferred.</summary>
     public sealed class SceneRuntimeSnapshot
     {
-        internal SceneRuntimeSnapshot(Guid id, long revision, SceneCatalog catalog,
+        internal SceneRuntimeSnapshot(Guid id, long revision, SceneCatalog catalog, ScenePreloadLimits limits,
             Dictionary<SceneKey, SceneSnapshot> scenes, List<SceneReferenceInfo> references,
             List<SceneExportInfo> exports, IReadOnlyList<SceneEvent> history)
         {
             RuntimeId = id;
             Revision = revision;
             Catalog = catalog;
+            PreloadLimits = limits;
             Scenes = new ReadOnlyDictionary<SceneKey, SceneSnapshot>(scenes);
             References = references.AsReadOnly();
             Exports = exports.AsReadOnly();
@@ -60,6 +61,7 @@ namespace USceneGraph
         public Guid RuntimeId { get; }
         public long Revision { get; }
         public SceneCatalog Catalog { get; }
+        public ScenePreloadLimits PreloadLimits { get; }
         public IReadOnlyDictionary<SceneKey, SceneSnapshot> Scenes { get; }
         public IReadOnlyList<SceneReferenceInfo> References { get; }
         public IReadOnlyList<SceneExportInfo> Exports { get; }
@@ -107,7 +109,8 @@ namespace USceneGraph
                         foreach (var export in activation.Exports.Values)
                             exports.Add(new SceneExportInfo(export));
                 }
-                return new SceneRuntimeSnapshot(RuntimeId, _revision, _catalog, scenes, references, exports, History());
+                return new SceneRuntimeSnapshot(RuntimeId, _revision, _catalog, _preloadLimits,
+                    scenes, references, exports, History());
             }
         }
     }

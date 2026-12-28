@@ -45,6 +45,7 @@ namespace USceneGraph
         public long? OperationId { get; }
         public TimeSpan? OperationElapsed { get; internal set; }
         public int ObserverCount { get; internal set; }
+        public ScenePreload? Preload { get; internal set; }
         public bool IsIsolated { get; internal set; }
         public bool IsRecovering { get; internal set; }
         public ScenePhase? RetryPhase { get; internal set; }

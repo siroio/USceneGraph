@@ -70,15 +70,20 @@ namespace USceneGraph
                     request.Completion.TrySetException(new SceneUnavailableException(key, blocker.Id));
                     return;
                 }
-                request.Id = ++_lastRequest;
-                Trace(SceneEventKind.Requested, node.Id, node.Phase, request: request);
-                owner.Waiting.Add(request);
-                node.Pending.Add(request);
-                if (token.CanBeCanceled)
-                    request.Registration = token.Register(() => Post(() => Cancel(request)));
-                ChangeDemand(node, SceneMode.None, mode, null);
+                Accept(node, request);
             });
             return request.Completion.Task;
+        }
+
+        private void Accept(Node node, Request request)
+        {
+            request.Id = ++_lastRequest;
+            Trace(SceneEventKind.Requested, node.Id, node.Phase, request: request);
+            request.Scope.Waiting.Add(request);
+            node.Pending.Add(request);
+            if (request.Token.CanBeCanceled)
+                request.Registration = request.Token.Register(() => Post(() => Cancel(request)));
+            ChangeDemand(node, SceneMode.None, request.Mode, null);
         }
 
         private static void Detach(Node node, Request request)
@@ -101,6 +106,15 @@ namespace USceneGraph
             Trace(SceneEventKind.Granted, node.Id, node.Phase, lease: lease);
             node.Leases.Add(lease);
             request.Scope.Leases.Add(lease);
+            if (_preloads != null)
+            {
+                if (lease.Mode == SceneMode.Run) _preloads.Enter(node.Id.Key);
+                if (request.Scope == _preloads.Owner)
+                {
+                    _preloads.SetState(request.Key, ScenePreloadState.Held);
+                    return;
+                }
+            }
             _effects.Enqueue(() =>
             {
                 request.Registration.Dispose();
@@ -115,6 +129,13 @@ namespace USceneGraph
             Detach(node, request);
             Trace(failure == null ? SceneEventKind.Cancelled : SceneEventKind.Rejected, node.Id, node.Phase,
                 request: request, error: failure);
+            if (request.Scope == _preloads?.Owner)
+            {
+                // Internal requests have no external waiter and no cancellation registration.
+                if (failure != null) _preloads.SetState(request.Key, ScenePreloadState.Failed);
+                Drop(node, request.Mode, request.Scope, null);
+                return;
+            }
             _effects.Enqueue(() =>
             {
                 request.Registration.Dispose();
@@ -136,7 +157,11 @@ namespace USceneGraph
             Trace(lease.Loss == null ? SceneEventKind.Released : SceneEventKind.Lost, lease.InstanceId,
                 node.Phase, lease: lease, error: lease.Loss);
             _effects.Enqueue(() => CancelLifetime(lease.Source, lease.InstanceId, node.Phase));
-            Drop(node, lease.Mode, lease.Owner, lease.Completion);
+            if (lease.Mode == SceneMode.Run && _preloads != null && !node.Leases.Any(l => l.Mode == SceneMode.Run))
+                _preloads.Leave(node.Id.Key);
+            bool automatic = lease.Owner == _preloads?.Owner;
+            if (automatic && lease.Loss != null) _preloads!.SetState(node.Id.Key, ScenePreloadState.Failed);
+            Drop(node, lease.Mode, lease.Owner, automatic ? null : lease.Completion);
         }
 
         internal void Close(SceneScope scope) => Post(() =>

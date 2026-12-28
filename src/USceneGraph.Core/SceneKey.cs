@@ -27,6 +27,29 @@ namespace USceneGraph
         public SceneKey Key { get; }
         public string AssetId { get; }
         public IReadOnlyList<SceneKey> Requires { get; }
+        public IReadOnlyList<SceneKey> PreloadTargets { get; } = Array.Empty<SceneKey>();
+        public int EstimatedMiB { get; }
+        public int PreloadPriority { get; }
+
+        /// <summary>Zero cost means unknown. Targets are optional forward links, independent of Requires.</summary>
+        public SceneDefinition WithPreload(int estimatedMiB, int priority = 0, params SceneKey[] targets) =>
+            new SceneDefinition(this, estimatedMiB, priority, targets);
+
+        private SceneDefinition(SceneDefinition item, int estimatedMiB, int priority, SceneKey[] targets)
+        {
+            if (estimatedMiB < 0) throw new ArgumentOutOfRangeException(nameof(estimatedMiB));
+            if (targets == null) throw new ArgumentNullException(nameof(targets));
+            if (Array.IndexOf(targets, default(SceneKey)) >= 0)
+                throw new ArgumentException("Invalid preload target.", nameof(targets));
+            Key = item.Key;
+            AssetId = item.AssetId;
+            Requires = item.Requires;
+            EstimatedMiB = estimatedMiB;
+            PreloadPriority = priority;
+            var copy = (SceneKey[])targets.Clone();
+            Array.Sort(copy);
+            PreloadTargets = Array.AsReadOnly(copy);
+        }
 
         public SceneDefinition(SceneKey key, params SceneKey[] requires) : this(key, key.Value, requires) { }
 

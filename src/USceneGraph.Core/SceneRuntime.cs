@@ -88,6 +88,8 @@ namespace USceneGraph
                 _nodes.Add(key, new Node(definition, RuntimeId, children));
             }
             Root = new SceneScope(this, null, "App", ++_lastScope);
+            _preloadLimits = catalog.PreloadLimits;
+            if (catalog.HasPreloadTargets) _preloads = new PreloadSession(Root.CreateChild("AutoPreload"));
         }
 
         public ValueTask DisposeAsync() => Root.DisposeAsync();
@@ -155,9 +157,10 @@ namespace USceneGraph
         {
             do
             {
-                while (_dirty.Count > 0 || _closing.Count > 0)
+                while (_dirty.Count > 0 || _closing.Count > 0 || _preloads?.Dirty == true)
                 {
                     while (_closing.Count > 0) ContinueClose(_closing.Dequeue());
+                    if (_preloads?.Dirty == true) Replan(_preloads);
                     if (_dirty.Count == 0) break;
                     var node = _dirty.Dequeue();
                     node.Dirty = false;
@@ -170,8 +173,16 @@ namespace USceneGraph
             // Waiting for dependencies, activating, stopping and unloading use no native load slot.
             while (_loads < _maxLoads && _ready.First != null)
             {
-                var next = _ready.First.Value;
-                _ready.RemoveFirst();
+                var slot = _ready.First;
+                // Do not let unissued speculative Holds queue ahead of a foreground Run.
+                if (_preloads != null && _preloadLimits.Depth > 0)
+                {
+                    var run = slot;
+                    while (run != null && run.Value.Target != SceneMode.Run) run = run.Next;
+                    slot = run ?? slot;
+                }
+                var next = slot.Value;
+                _ready.Remove(slot);
                 next.Queued = null;
                 next.Id = NextId(next);
                 _loads++;
@@ -238,6 +249,7 @@ namespace USceneGraph
                 return new SceneSnapshot(node.Id, node.ActivationId, node.Work?.Id, node.Phase, node.Target,
                     owners, pending)
                 {
+                    Preload = _preloads?.Describe(key),
                     OperationElapsed = node.Work?.Elapsed,
                     ObserverCount = node.Observers.Count,
                     IsIsolated = node.Isolated,

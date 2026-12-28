@@ -25,15 +25,21 @@ namespace USceneGraph
         public IReadOnlyList<SceneCatalogIssue> Issues { get; }
     }
 
-    public sealed class SceneCatalog
+    public sealed partial class SceneCatalog
     {
         private readonly Dictionary<SceneKey, SceneDefinition> _items = new();
         public IReadOnlyList<SceneKey> LoadOrder { get; }
         public SceneDefinition this[SceneKey key] => _items[key];
         public bool Contains(SceneKey key) => _items.ContainsKey(key);
 
-        public SceneCatalog(IEnumerable<SceneDefinition> definitions)
+        public ScenePreloadLimits PreloadLimits { get; }
+        internal bool HasPreloadTargets { get; }
+
+        public SceneCatalog(IEnumerable<SceneDefinition> definitions) : this(definitions, ScenePreloadLimits.Disabled) { }
+
+        public SceneCatalog(IEnumerable<SceneDefinition> definitions, ScenePreloadLimits preloadLimits)
         {
+            PreloadLimits = preloadLimits ?? throw new ArgumentNullException(nameof(preloadLimits));
             if (definitions == null) throw new ArgumentNullException(nameof(definitions));
             var issues = new List<SceneCatalogIssue>();
             var assets = new Dictionary<string, SceneKey>(StringComparer.Ordinal);
@@ -52,6 +58,15 @@ namespace USceneGraph
             foreach (var key in keys)
             {
                 SceneKey previous = default;
+                foreach (var target in _items[key].PreloadTargets)
+                {
+                    HasPreloadTargets = true;
+                    if (target == previous) issues.Add(new SceneCatalogIssue("USG009", key, target));
+                    else if (target == key) issues.Add(new SceneCatalogIssue("USG002", key, target));
+                    else if (!Contains(target)) issues.Add(new SceneCatalogIssue("USG003", key, target));
+                    previous = target;
+                }
+                previous = default;
                 foreach (var child in _items[key].Requires)
                 {
                     if (child == previous) issues.Add(new SceneCatalogIssue("USG009", key, child));
