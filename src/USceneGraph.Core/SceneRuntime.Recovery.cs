@@ -72,32 +72,42 @@ namespace USceneGraph
             return done.Task;
         }
 
-        private static List<Node> Dependents(Node root)
+        private static List<Node> Dependents(Node root, bool runOnly = false)
         {
             // Snapshot first. Cancelling a pending parent can remove an edge during traversal.
             var nodes = new List<Node> { root };
             var seen = new HashSet<Node> { root };
             for (int i = 0; i < nodes.Count; ++i)
                 foreach (var parent in nodes[i].Parents)
+                {
+                    if (runOnly && parent.Forwarded != SceneMode.Run) continue;
                     if (seen.Add(parent)) nodes.Add(parent);
+                }
             return nodes;
         }
 
-        private static SceneOperationException FailureFor(Node subject, Node root, ScenePhase phase, Exception cause)
+        private static SceneOperationException FailureFor(Node subject, Node root, ScenePhase phase, Exception cause,
+            HashSet<Node>? participants = null)
         {
-            var path = GraphPath.Find(subject, root, n => n.Dependencies)!;
+            var path = GraphPath.Find(subject, root, n => participants == null
+                ? n.Dependencies : n.Dependencies.Where(participants.Contains))!;
             return new SceneOperationException(root.Id, phase, path.Select(n => n.Id.Key), cause);
         }
 
         private void FailRequests(Node root, ScenePhase phase, Exception cause)
         {
             root.LastFailure = FailureFor(root, root, phase, cause);
-            foreach (var node in Dependents(root))
+            // A queued next generation may want Run while its unloading predecessor
+            // forwards only Hold. It has not joined an independent activation attempt.
+            bool runOnly = phase == ScenePhase.Starting;
+            var affected = Dependents(root, runOnly);
+            var participants = runOnly ? new HashSet<Node>(affected) : null;
+            foreach (var node in affected)
             {
                 foreach (var request in node.Pending.ToArray())
                 {
-                    if (phase == ScenePhase.Starting && request.Mode == SceneMode.Hold) continue;
-                    var error = FailureFor(node, root, phase, cause);
+                    if (runOnly && request.Mode == SceneMode.Hold) continue;
+                    var error = FailureFor(node, root, phase, cause, participants);
                     node.LastFailure = error;
                     Cancel(request, error);
                 }
@@ -107,8 +117,15 @@ namespace USceneGraph
         private void Invalidate(Node root, ScenePhase phase, Exception cause)
         {
             var affected = Dependents(root);
+            var origin = FailureFor(root, root, phase, cause);
             foreach (var node in affected)
             {
+                // Share the source across the chain. Materialize full paths only at
+                // acquisition boundaries to avoid quadratic storage on deep graphs.
+                if (node.Activation != null) node.Activation.Loss ??= origin;
+                // A later dependency loss must not replace the retry identity of a
+                // scene that is already isolated for its own incomplete cleanup.
+                if (node == root || !node.Isolated) node.LastFailure = origin;
                 _blocked.Add(node);
                 Unpublish(node);
                 Mark(node);
@@ -118,8 +135,8 @@ namespace USceneGraph
                 // an invalid dependency must stop immediately, even while that right is held.
                 else if (node.Phase == ScenePhase.Active && !node.Missing && node.Lifetime is { } lifetime)
                     _effects.Enqueue(() => SignalCancellation(lifetime, node.Id, ScenePhase.Active));
-                if (node != root && node.Pending.Count == 0 && node.Leases.Count == 0) continue;
-                var error = FailureFor(node, root, phase, cause);
+                if (node.Pending.Count == 0 && node.Leases.Count == 0) continue;
+                var error = node == root ? origin : FailureFor(node, root, phase, cause);
                 node.LastFailure = error;
                 foreach (var request in node.Pending.ToArray()) Cancel(request, error);
                 foreach (var lease in node.Leases.ToArray())

@@ -15,6 +15,7 @@ namespace USceneGraph
         internal readonly Dictionary<string, SceneExport> Exports = new(StringComparer.Ordinal);
         internal bool Staging = true;
         internal volatile bool Ended;
+        private volatile SceneOperationException? _loss;
 
         internal SceneActivation(SceneRuntime runtime, SceneInstanceId instance, long id)
         {
@@ -26,6 +27,17 @@ namespace USceneGraph
         public SceneInstanceId InstanceId { get; }
         public long ActivationId { get; }
 
+        /// <summary>
+        /// First fault that invalidated this activation or a required scene. Set before
+        /// cancellation so cleanup can identify the lost instance even without exports.
+        /// All affected activations share the source fault. See SceneLease.Loss for the caller's path.
+        /// </summary>
+        public SceneOperationException? Loss
+        {
+            get => _loss;
+            internal set => _loss = value;
+        }
+
         /// <summary>Stage a typed export. Losing a required export invalidates this scene and its dependents.</summary>
         public void Publish<T>(string id, T value, bool required = false, Func<T, bool>? isAlive = null)
             where T : class
@@ -35,7 +47,7 @@ namespace USceneGraph
             Runtime.Stage(this, new SceneExport<T>(this, id, value, required, isAlive));
         }
 
-        /// <summary>Withdraw a previously published object, for example on destruction of a dynamic object.</summary>
+        /// <summary>Withdraw a staged or published object when the host detects its destruction.</summary>
         public Task<bool> WithdrawAsync(string id) => Runtime.WithdrawAsync(this, id);
 
         public SceneHandle<T> Require<T>(SceneKey key, string id) where T : class =>

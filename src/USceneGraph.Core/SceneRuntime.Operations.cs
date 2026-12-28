@@ -33,6 +33,7 @@ namespace USceneGraph
             internal readonly SceneActivation? Activation;
             internal Timer? Timer;
             internal TimeoutException? Timeout;
+            internal Exception? StagingFailure;
 
             internal Operation(SceneRuntime runtime, Node node, long id, ScenePhase phase)
             {
@@ -134,6 +135,9 @@ namespace USceneGraph
         private void Complete(Node node, Operation op, ISceneInstance? loaded, Exception? failure)
         {
             if (node.Work != op || node.Id != op.InstanceId) return;
+            // A destruction event can win the queue even after validation has returned.
+            if (op.StagingFailure != null && (failure == null || failure is OperationCanceledException))
+                failure = op.StagingFailure;
             Trace(SceneEventKind.End, node.Id, op.Phase, op, error: failure);
             op.Timer?.Dispose();
             node.Work = null;
@@ -202,14 +206,21 @@ namespace USceneGraph
                     break;
             }
             Mark(node);
-            foreach (var parent in node.Parents) Mark(parent);
+            foreach (var parent in node.Parents)
+            {
+                RecordReady(parent, node);
+                Mark(parent);
+            }
         }
 
         private void EndUnload(Node node)
         {
-            Propagate(node, node.UnloadOwner);
-            Finish(node.UnloadOwner);
+            // External loss can sever a dependency while its own parents are still
+            // running. No caller returned that edge, so the runtime owns its cleanup.
+            var cause = node.UnloadOwner ?? new CleanupPath(new Cleanup(Root, null), node.Id.Key);
             node.UnloadOwner = null;
+            Propagate(node, cause);
+            Finish(cause);
         }
     }
 }

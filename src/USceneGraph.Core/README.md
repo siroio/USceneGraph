@@ -65,7 +65,7 @@ public static class AudioExample
 
 `SceneHandle<T>` は使用直前に `TryGet(out var value)` で検査する。`await` をまたいで読み出したオブジェクトを使い続けない。停止して再稼働すると同じ物理シーンでも古いハンドルは復活しない。`Observe` は既に公開中なら登録時にも通知できる。購読者の例外は `History()` に記録する。
 
-ホストで破棄を検出したら、その稼働時の `activation.WithdrawAsync("Mixer")` で知らせる。任意の公開物ならその ID だけが失効する。`required: true` の公開物は提供元の稼働に必須のため、利用権と必須依存元も失効する。生存判定の `isAlive` は公開時と参照時に検査する。定期的な巡回は行わない。
+ホストで破棄を検出したら、その稼働時の `activation.WithdrawAsync("Mixer")` で知らせる。開始処理中なら、任意の候補は公開対象から外し、必須の候補を失った場合は開始を巻き戻す。既に稼働中の任意の公開物なら、その ID だけが失効する。`required: true` の公開物は提供元の稼働に必須のため、利用権と必須依存元も失効する。生存判定の `isAlive` は公開時と参照時に検査する。定期的な巡回は行わない。
 
 ## ローダーが守る契約
 
@@ -79,6 +79,10 @@ public static class AudioExample
 | `DeactivateAsync` | 未完了の初期化も含めて回収する。稼働トークンは既にキャンセル済み。終了用トークンで待機する |
 | `UnloadAsync` | ロードした実体だけを解放し、物理的な消失を確認してから成功を返す。キーだけで別世代を解放しない |
 
+実体は `ActivateAsync` に渡された `SceneActivation` をその稼働中だけ保存できる。実体や稼働中の必須の公開物が消失した場合は `activation.Loss` に最初の障害元の `InstanceId`、`Phase`、`InnerException` が入る。キャンセルの通知や `DeactivateAsync` で読み、消えた依存先を必要としない後始末を行う。途中のシーンが消えて呼び出し元のいない回収が発生した場合は `runtime.DisposeAsync()` が結果を引き受ける。
+
+直接の依存先が複数あるときは、`Hold` と `Run` それぞれの準備が整った逆順で利用権を返す。他の利用者が残る実体は維持する。独立した処理は並行できるため、物理的な終了の順序まで保証したい場合は必須依存として宣言する。
+
 スレッドに制約があるホストは、実行環境の作成時に `new SceneRuntimeOptions { SynchronizationContext = mainContext }` を渡す。指定したコンテキスト上でローダーの呼び出しと購読通知を行い、参照の読み出しも同じコンテキストに制限する。未指定なら実行スレッドは固定されない。ホストは最終回収までイベントの配送を継続し、フックや通知で同期的に待たない。ハングしたスレッドを Core から強制終了する機能はない。
 
 | 設定 | 既定値 | 用途 |
@@ -91,7 +95,7 @@ public static class AudioExample
 
 ## 障害を検出し、回収する
 
-- **取得失敗**　`SceneOperationException` の `Path`、`Phase`、`InstanceId`、`InnerException` を確認する。失敗の通知後にも巻き戻しは続き得る。開始に失敗しても、巻き戻しが成功した場合は他者の `Hold` が残る。
+- **取得失敗**　`SceneOperationException` の `Path`、`Phase`、`InstanceId`、`InnerException` を確認する。失敗の通知後にも巻き戻しは続き得る。開始に失敗しても、巻き戻しが成功した場合は他者の `Hold` が残る。旧世代が `Hold` だけを伝えている間は、次世代の予約に別の利用者の開始失敗を伝えない。
 - **外部アンロード**　ホストが保存した世代で `await runtime.ReportUnloadedAsync(instanceId)` を呼ぶ。古い世代、別環境、通常の解放中の通知は `false`。受理した場合は消えた実体を再解放せず、影響を受けた利用権の `Loss` に経路を残す。依存元の稼働もキャンセルし、無関係なシーンを維持する。
 - **回収失敗**　`DisposeAsync` で `SceneCleanupException.Failures` を検査する。停止に失敗した場合は依存を `Run`、解放に失敗した場合は `Hold` で維持する。隔離中と再試行中の新規取得は `SceneUnavailableException.Blocker` で原因をたどれる。
 - **再試行**　`runtime.Explain(key)` で `RetryPhase` と `CanRetryCleanup` を調べる。ホストでも同じ実体に対する再実行が安全だと確認した上で `await runtime.RetryCleanupAsync(snapshot.InstanceId)` を呼ぶ。旧操作が返るまで再実行できない。既に失効した利用権は再発行しない。
@@ -108,7 +112,7 @@ public static class AudioExample
 
 ## 競合テストを再現する
 
-リポジトリのルートで一度 `dotnet restore USceneGraph.sln --locked-mode` を実行する。[InterleavingTests](../../tests/USceneGraph.Core.Tests/InterleavingTests.cs) は既定で正常系・障害系それぞれ 64 シード × 128 回の操作選択を行う。大きな試験は PowerShell で次のように実行する。
+リポジトリのルートで一度 `dotnet restore USceneGraph.sln --locked-mode` を実行する。[InterleavingTests](../../tests/USceneGraph.Core.Tests/InterleavingTests.cs) は 5 シーンの共有地形と 9 シーンの港湾で、既定では各構成の正常系・障害系それぞれ 64 シード × 128 回の操作選択を行う。大きな試験は PowerShell で次のように実行する。
 
 ```powershell
 $env:USG_STRESS_SEEDS = '32768'

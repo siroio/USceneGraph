@@ -167,6 +167,75 @@ public sealed class ExportTests
         await runtime.DisposeAsync();
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task WithdrawingAStagedObjectCannotPublishItLater(bool required)
+    {
+        using var gate = new Gate();
+        SceneActivation? staging = null;
+        CancellationToken lifetime = default;
+        var loader = new TestLoader
+        {
+            Starting = (activation, token) =>
+            {
+                if (activation.InstanceId.Key != "A") return Task.CompletedTask;
+                staging = activation;
+                lifetime = token;
+                activation.Publish<IDoor>("north", new Door(), required);
+                return gate.Wait();
+            }
+        };
+
+        await using var runtime = loader.Create();
+        var retained = await runtime.Root.AcquireAsync("A", Hold, "keep");
+        int notices = 0;
+        using var subscription = runtime.Root.Observe(North, _ => notices++, () => notices++);
+        var pending = runtime.Root.AcquireAsync("A", Run, "open");
+        await gate.Entered;
+        bool accepted = await staging!.WithdrawAsync("north");
+        bool cancelled = lifetime.IsCancellationRequested;
+        gate.Open();
+        await runtime.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(accepted);
+        Assert.False(await staging.WithdrawAsync("north"));
+        Assert.AreEqual(required, cancelled);
+        Assert.Zero(notices);
+        Assert.False(runtime.Root.TryResolve(North, out _));
+        Assert.True(retained.IsValid);
+        if (required)
+        {
+            var error = Assert.ThrowsAsync<SceneOperationException>(async () => await pending);
+            StringAssert.Contains("north", error!.InnerException!.Message);
+            Assert.AreEqual(ScenePhase.Held, runtime.Explain("A").Phase);
+            Assert.AreEqual(1, loader.Count("A", ScenePhase.Stopping));
+        }
+        else Assert.True((await pending).IsValid);
+    }
+
+    [Test]
+    public async Task RequiredWithdrawalQueuedDuringFinalValidationPreventsCommit()
+    {
+        Task<bool>? withdrawal = null;
+        var loader = new TestLoader
+        {
+            Starting = (activation, _) =>
+            {
+                activation.Publish("service", new object(), required: true, isAlive: service =>
+                {
+                    withdrawal ??= activation.WithdrawAsync("service");
+                    return true;
+                });
+                return Task.CompletedTask;
+            }
+        };
+        await using var runtime = loader.Create();
+        var acquire = runtime.Root.AcquireAsync("Audio", Run, "test");
+        Assert.True(await withdrawal!);
+        Assert.ThrowsAsync<SceneOperationException>(async () => await acquire);
+        await runtime.WhenIdleAsync();
+        Assert.AreEqual(ScenePhase.Absent, runtime.Explain("Audio").Phase);
+    }
+
     [Test]
     public async Task DuplicateExportsRollBackWithoutPublishing()
     {

@@ -22,6 +22,7 @@ namespace USceneGraph
             internal long ActivationId;
             internal ScenePhase Phase;
             internal SceneMode Forwarded;
+            internal DependencyOrder? HoldOrder, RunOrder;
             internal int Runs, Holds;
             internal bool Dirty;
             internal LinkedListNode<Node>? Queued;

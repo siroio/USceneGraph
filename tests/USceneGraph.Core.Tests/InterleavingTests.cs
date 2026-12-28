@@ -6,6 +6,13 @@ namespace USceneGraph.Core.Tests;
 /// <summary>Complete a single native operation at a time, including failures and external loss.</summary>
 public sealed class InterleavingTests
 {
+    // Multiple paths of different lengths to a shared service and an independent scene.
+    private static readonly SceneCatalog Harbor = new([
+        new("Ground"), new("Light", "Ground"), new("Sky", "Ground", "Light"),
+        new("Water", "Light", "Sky"), new("Dock", "Water", "Light", "Ground"),
+        new("Ships", "Light", "Water", "Sky", "Ground"), new("Harbor", "Dock", "Ships", "Water"),
+        new("Map", "Harbor", "Sky", "Dock", "Light", "Ground"), new("Audio")]);
+
     private sealed record Work(SceneInstanceId Id, ScenePhase Phase, TaskCompletionSource Completion);
     private sealed record Interest(Task<SceneLease> Request, CancellationTokenSource Cancellation);
 
@@ -22,9 +29,11 @@ public sealed class InterleavingTests
         }
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public void ReproducibleStepsFinishEveryClaim(bool faults)
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public void ReproducibleStepsFinishEveryClaim(bool faults, bool harbor)
     {
         var previous = SynchronizationContext.Current;
         var host = new ManualContext();
@@ -33,8 +42,9 @@ public sealed class InterleavingTests
         {
             int count = int.TryParse(Environment.GetEnvironmentVariable("USG_STRESS_SEEDS"), out int requested)
                 ? Math.Max(requested, 64) : 64;
-            for (int seed = 0; seed < count; ++seed) RunScenario(seed, host, faults);
-            TestContext.Out.WriteLine($"{count} seeds x 128 events with faults={faults}");
+            var catalog = harbor ? Harbor : TestLoader.Towns;
+            for (int seed = 0; seed < count; ++seed) RunScenario(seed, host, faults, catalog);
+            TestContext.Out.WriteLine($"{count} seeds x 128 choices with faults={faults}, harbor={harbor}");
         }
         finally
         {
@@ -42,10 +52,10 @@ public sealed class InterleavingTests
         }
     }
 
-    private static void RunScenario(int seed, ManualContext host, bool faults)
+    private static void RunScenario(int seed, ManualContext host, bool faults, SceneCatalog catalog)
     {
         var random = new Random(seed);
-        var keys = TestLoader.Towns.LoadOrder;
+        var keys = catalog.LoadOrder;
         var work = new List<Work>();
         var active = new List<Interest>();
         var submitted = new List<Task>();
@@ -57,7 +67,7 @@ public sealed class InterleavingTests
             if (trace.Count > 32) trace.Dequeue();
         }
 
-        string Message() => $"seed={seed}, event={eventIndex}, faults={faults}\n" + string.Join("\n", trace);
+        string Message() => $"seed={seed}, event={eventIndex}, faults={faults}, harbor={catalog == Harbor}\n" + string.Join("\n", trace);
 
         Task Defer(SceneInstanceId id, ScenePhase phase)
         {
@@ -74,7 +84,7 @@ public sealed class InterleavingTests
             Stopping = (id, _) => Defer(id, Stopping),
             Unloading = (id, _) => Defer(id, Unloading)
         };
-        var runtime = loader.Create(new SceneRuntimeOptions {
+        var runtime = new SceneRuntime(catalog, loader, new SceneRuntimeOptions {
             MaxConcurrentLoads = 2, OperationTimeout = Timeout.InfiniteTimeSpan, SynchronizationContext = host });
         var scope = runtime.Root.CreateChild("Play");
 
@@ -102,7 +112,7 @@ public sealed class InterleavingTests
                 if (strongest != snapshot.Target)
                     Assert.Fail($"Incorrect demand for {key}: {snapshot.Target} vs {strongest}. " + Message());
                 if (!snapshot.IsRecovering && snapshot.Phase is Active or Starting or Stopping)
-                    foreach (var child in TestLoader.Towns[key].Requires)
+                    foreach (var child in catalog[key].Requires)
                         if (runtime.Explain(child).Phase != Active)
                             Assert.Fail($"Running {key} lost required {child}. " + Message());
             }

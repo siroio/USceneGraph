@@ -127,6 +127,57 @@ namespace USceneGraph
             _ => node.Target
         };
 
+        // Independent loads may finish in either order. Remember direct grants at each
+        // level so rollback can unwind completed work before cancelling reservations.
+        private sealed class DependencyOrder
+        {
+            private readonly HashSet<Node> _pending;
+            private readonly List<Node> _ready;
+
+            internal DependencyOrder(Node[] dependencies)
+            {
+                _pending = new HashSet<Node>(dependencies);
+                _ready = new List<Node>(dependencies.Length);
+            }
+
+            internal void Grant(Node child)
+            {
+                if (_pending.Remove(child)) _ready.Add(child);
+            }
+
+            internal IEnumerable<Node> Reverse(Node[] dependencies)
+            {
+                for (int i = _ready.Count - 1; i >= 0; --i) yield return _ready[i];
+                if (_pending.Count == 0) yield break;
+                foreach (var child in dependencies)
+                    if (_pending.Contains(child)) yield return child;
+            }
+        }
+
+        private static void RecordReady(Node parent, Node child)
+        {
+            if (child.Ready(SceneMode.Hold)) parent.HoldOrder?.Grant(child);
+            if (child.Ready(SceneMode.Run)) parent.RunOrder?.Grant(child);
+        }
+
+        private static IEnumerable<Node> OrderDependencies(Node parent, SceneMode previous, SceneMode next)
+        {
+            var children = parent.Dependencies;
+            if (children.Length < 2) return children;
+            if (next > previous)
+            {
+                if (previous == SceneMode.None) parent.HoldOrder = new DependencyOrder(children);
+                if (next == SceneMode.Run) parent.RunOrder = new DependencyOrder(children);
+                foreach (var child in children) RecordReady(parent, child);
+                return children;
+            }
+
+            var order = previous == SceneMode.Run ? parent.RunOrder : parent.HoldOrder;
+            parent.RunOrder = null;
+            if (next == SceneMode.None) parent.HoldOrder = null;
+            return order!.Reverse(children);
+        }
+
         // Visit only changed edges. A physical parent contributes exactly once, independent
         // of the number of external leases and of the number of paths to this parent.
         private readonly Queue<(Node Node, CleanupPath? Cause)> _propagation = new();
@@ -141,7 +192,7 @@ namespace USceneGraph
                 var previous = parent.Forwarded;
                 if (next == previous) continue;
                 parent.Forwarded = next;
-                foreach (var child in parent.Dependencies)
+                foreach (var child in OrderDependencies(parent, previous, next))
                 {
                     if (next == SceneMode.None) child.Parents.Remove(parent);
                     else if (previous == SceneMode.None) child.Parents.Add(parent);

@@ -33,6 +33,51 @@ public sealed class RecoveryTests
         Assert.AreEqual(2, loader.Count("Terrain"));
     }
 
+    [TestCase(Hold, false)]
+    [TestCase(Hold, true)]
+    [TestCase(Run, false)]
+    [TestCase(Run, true)]
+    public async Task RollbackReversesDependencyReadinessOrder(SceneMode mode, bool delayB)
+    {
+        using var gate = new Gate();
+        var catalog = new SceneCatalog([new("Parent", "B", "C"), new("B"), new("C")]);
+        var acquired = new List<SceneKey>();
+        var released = new List<SceneKey>();
+        var saved = new Dictionary<SceneKey, string>();
+        string environment = "default";
+        async Task Prepare(SceneInstanceId id)
+        {
+            if (delayB && id.Key == "B") await gate.Wait();
+            acquired.Add(id.Key);
+            saved[id.Key] = environment;
+            environment = id.Key.Value;
+        }
+        Task Retire(SceneInstanceId id)
+        {
+            released.Add(id.Key);
+            environment = saved[id.Key];
+            return Task.CompletedTask;
+        }
+
+        var loader = new TestLoader
+        {
+            Loading = (request, _) => request.InstanceId.Key == "Parent" ? throw new IOException("parent")
+                : mode == Hold ? Prepare(request.InstanceId) : Task.CompletedTask,
+            Starting = (activation, _) => Prepare(activation.InstanceId),
+            Stopping = (id, _) => Retire(id),
+            Unloading = (id, _) => mode == Hold ? Retire(id) : Task.CompletedTask
+        };
+        await using var runtime = new SceneRuntime(catalog, loader, new SceneRuntimeOptions { MaxConcurrentLoads = 2 });
+        var pending = runtime.Root.AcquireAsync("Parent", mode, "failed load");
+        if (delayB) await gate.Entered;
+        gate.Open();
+        Fault<SceneOperationException>(pending);
+        await runtime.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(acquired, Is.EqualTo(delayB ? new SceneKey[] { "C", "B" } : new SceneKey[] { "B", "C" }));
+        Assert.That(released, Is.EqualTo(acquired.AsEnumerable().Reverse()));
+        Assert.AreEqual("default", environment);
+    }
+
     [Test]
     public async Task ValidationFailureReleasesTheAcquiredInstanceEvenForHold()
     {
@@ -43,6 +88,59 @@ public sealed class RecoveryTests
         await runtime.WhenIdleAsync();
         Assert.AreEqual(1, loader.Count("Audio", Unloading));
         Assert.AreEqual(0, loader.Count("Audio", Starting));
+    }
+
+    [Test]
+    public async Task FailedPromotionNamesOnlyTheBranchThatRequestedRun()
+    {
+        using var gate = new Gate();
+        var loader = new TestLoader
+        {
+            Starting = (_, _) => throw new IOException("failed promotion"),
+            Unloading = (id, _) => id.Key == "A" ? gate.Wait() : Task.CompletedTask
+        };
+        await using var runtime = loader.Create();
+        var old = await runtime.Root.AcquireAsync("A", Hold, "first");
+        var release = old.DisposeAsync().AsTask();
+        await gate.Entered;
+        var error = Fault<SceneOperationException>(runtime.Root.AcquireAsync("Game", Run, "diamond"));
+        gate.Open();
+        await release;
+        Assert.That(error.Path, Is.EqualTo(new SceneKey[] { "Game", "B", "Terrain" }));
+    }
+
+    [Test]
+    public async Task FailedPromotionSkipsNextGenerationBehindAHoldOnlyEdge()
+    {
+        using var gate = new Gate();
+        var attempts = 0;
+        var loader = new TestLoader
+        {
+            Starting = (activation, _) =>
+            {
+                if (activation.InstanceId.Key == "Terrain" && ++attempts == 1)
+                    throw new IOException("One failed promotion");
+                return Task.CompletedTask;
+            },
+            Unloading = (id, _) => id.Key == "A" ? gate.Wait() : Task.CompletedTask
+        };
+        await using var runtime = loader.Create();
+        var old = await runtime.Root.AcquireAsync("A", Hold, "first");
+        var release = old.DisposeAsync().AsTask();
+        await gate.Entered;
+        var fresh = runtime.Root.AcquireAsync("A", Run, "next");
+        Assert.AreEqual(Hold, runtime.Explain("Terrain").Owners.Single().Mode);
+
+        var failed = Fault<SceneOperationException>(runtime.Root.AcquireAsync("B", Run, "other"));
+        bool stillPending = !fresh.IsCompleted;
+        gate.Open();
+        await release;
+        Assert.That(failed.Path, Is.EqualTo(new SceneKey[] { "B", "Terrain" }));
+        Assert.True(stillPending, "A never joined the failed Terrain activation");
+        var lease = await fresh.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(lease.IsValid);
+        Assert.AreNotEqual(old.InstanceId, lease.InstanceId);
+        Assert.AreEqual(2, attempts);
     }
 
     [Test]
@@ -111,6 +209,29 @@ public sealed class RecoveryTests
     }
 
     [Test]
+    public async Task LaterLossCannotHideTheInstanceStillNeedingCleanup()
+    {
+        var loader = new TestLoader
+        {
+            Stopping = (id, _) => id.Key == "A" ? throw new IOException("A stop") : Task.CompletedTask
+        };
+        var runtime = loader.Create();
+        var a = await runtime.Root.AcquireAsync("A", Run, "play");
+        Fault<SceneCleanupException>(a.DisposeAsync().AsTask());
+        var terrain = runtime.Explain("Terrain").InstanceId;
+        Assert.True(await runtime.ReportUnloadedAsync(terrain));
+        var shutdown = Fault<SceneCleanupException>(runtime.DisposeAsync().AsTask());
+        var failure = shutdown.Failures.Single();
+        Assert.AreEqual(a.InstanceId, failure.InstanceId);
+        Assert.AreEqual(Stopping, failure.Phase);
+        Assert.AreEqual(a.InstanceId, runtime.Explain("A").LastFailure!.InstanceId);
+        loader.Stopping = null;
+        await runtime.RetryCleanupAsync(failure.InstanceId);
+        Assert.AreEqual(Absent, runtime.Explain("A").Phase);
+        Assert.False(runtime.Explain("Terrain").IsRecovering);
+    }
+
+    [Test]
     public async Task NestedCleanupFailure()
     {
         var loader = new TestLoader
@@ -148,6 +269,46 @@ public sealed class RecoveryTests
         loader.Unloading = null;
         foreach (var failed in error.Failures) await runtime.RetryCleanupAsync(failed.InstanceId);
         Assert.AreEqual(Absent, runtime.Explain("Terrain").Phase);
+    }
+
+    [TestCase(Stopping, false)]
+    [TestCase(Unloading, true)]
+    public async Task ShutdownTracksOrphanCleanupAfterIntermediateLoss(ScenePhase delayed, bool fail)
+    {
+        using var gate = new Gate();
+        var catalog = new SceneCatalog([new("A", "B"), new("B", "C"), new("C")]);
+        async Task Finish(SceneInstanceId id, CancellationToken token)
+        {
+            if (id.Key != "C") return;
+            await gate.Wait();
+            if (fail) throw new IOException("C cleanup failed");
+        }
+
+        var loader = new TestLoader();
+        if (delayed == Stopping) loader.Stopping = Finish;
+        else loader.Unloading = Finish;
+        var runtime = new SceneRuntime(catalog, loader);
+        var lease = await runtime.Root.CreateChild("World").AcquireAsync("A", Run, "enter");
+        Assert.True(await runtime.ReportUnloadedAsync(runtime.Explain("B").InstanceId));
+        await gate.Entered;
+        Assert.False(lease.IsValid);
+        Assert.AreEqual(Absent, runtime.Explain("A").Phase);
+        Assert.AreEqual(Absent, runtime.Explain("B").Phase);
+        Assert.AreEqual(delayed, runtime.Explain("C").Phase);
+        var shutdown = runtime.DisposeAsync().AsTask();
+        bool completedEarly = shutdown.IsCompleted;
+        gate.Open();
+        await runtime.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(completedEarly, $"Shutdown returned during C.{delayed}");
+        if (fail)
+        {
+            var error = Fault<SceneCleanupException>(shutdown);
+            Assert.That(error.Failures.Single().Path, Is.EqualTo(new SceneKey[] { "B", "C" }));
+            loader.Unloading = null;
+            await runtime.RetryCleanupAsync(error.Failures.Single().InstanceId);
+        }
+        else await shutdown;
+        Assert.AreEqual(Absent, runtime.Explain("C").Phase);
     }
 
     [Test]
@@ -198,6 +359,47 @@ public sealed class RecoveryTests
         Assert.AreEqual(0, loader.Count("Terrain", Unloading));
         Assert.True((await runtime.Root.AcquireAsync("A", Run, "fresh")).IsValid);
         await runtime.DisposeAsync();
+    }
+
+    [Test]
+    public async Task LossIsAvailableToUnownedIntermediateActivationsBeforeCancellationAndStop()
+    {
+        var live = new Dictionary<SceneKey, SceneActivation>();
+        var cancelled = new Dictionary<SceneKey, SceneOperationException?>();
+        var stopped = new Dictionary<SceneKey, SceneOperationException?>();
+        var loader = new TestLoader
+        {
+            Starting = (activation, token) =>
+            {
+                var key = activation.InstanceId.Key;
+                live[key] = activation;
+                token.Register(() => cancelled[key] = activation.Loss);
+                return Task.CompletedTask;
+            },
+            Stopping = (id, _) =>
+            {
+                stopped[id.Key] = live[id.Key].Loss;
+                return Task.CompletedTask;
+            }
+        };
+
+        await using var runtime = loader.Create();
+        var game = await runtime.Root.AcquireAsync("Game", Run, "game");
+        var terrain = runtime.Explain("Terrain").InstanceId;
+        await runtime.ReportUnloadedAsync(terrain);
+        await runtime.WhenIdleAsync();
+        foreach (var key in new SceneKey[] { "A", "B", "Game" })
+        {
+            Assert.AreEqual(terrain, cancelled[key]!.InstanceId);
+            Assert.AreSame(cancelled[key], stopped[key]);
+            Assert.AreEqual(terrain, runtime.Explain(key).LastFailure!.InstanceId);
+        }
+        Assert.AreSame(game.Loss!.InnerException, live["A"].Loss!.InnerException);
+        var restarted = await runtime.Root.AcquireAsync("Game", Run, "again");
+        Assert.IsNull(live["A"].Loss);
+        await restarted.DisposeAsync();
+        Assert.IsNull(cancelled["A"]);
+        Assert.IsNull(stopped["A"]);
     }
 
     [Test]

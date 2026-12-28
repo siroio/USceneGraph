@@ -140,13 +140,27 @@ namespace USceneGraph
             Post(() =>
             {
                 var node = _nodes[activation.InstanceId.Key];
-                if (node.Activation != activation || node.Phase != ScenePhase.Active ||
+                if (node.Activation != activation ||
+                    node.Phase is not (ScenePhase.Starting or ScenePhase.Active) ||
                     !activation.Exports.TryGetValue(id, out var export))
                 {
                     completion.TrySetResult(false);
                     return;
                 }
-                if (export.Required)
+                if (node.Phase == ScenePhase.Starting)
+                {
+                    // No observer has seen the candidate. Losing a required object fails
+                    // only this attempted start and leaves existing Hold leases intact.
+                    activation.Exports.Remove(id);
+                    export.Clear();
+                    if (export.Required)
+                    {
+                        var op = node.Work!;
+                        op.StagingFailure ??= new InvalidOperationException("Lost required export: " + id);
+                        _effects.Enqueue(() => SignalCancellation(op.Source, op.InstanceId, op.Phase));
+                    }
+                }
+                else if (export.Required)
                     Invalidate(node, node.Phase, new InvalidOperationException("Lost required export: " + id));
                 else
                 {
