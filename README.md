@@ -2,7 +2,7 @@
 
 複数のシーンが同じ地形や音声を安全に共有するための管理基盤です。[USceneGraph.Core](src/USceneGraph.Core/README.md) は **Unity に依存しない .NET Standard 2.1 ライブラリ** です。ローダーを渡すと、所有者別の取得と返却、必須依存の検査、型付き参照の失効、障害時の回収を実行できます。
 
-[Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。UI スタック、ワールドの読込方針、Editor グラフ、配布用 Roslyn Analyzer は今後の実装範囲です。
+[Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。Unity Editor の [Scene Graph](src/README.md) で、シーン間の参照、必須依存、再生中の保持理由を確認できます。UI スタック、ワールドの読込方針、配布用 Roslyn Analyzer は今後の実装範囲です。
 
 ## Unity で動かす
 
@@ -12,6 +12,14 @@
 東西の区画が共通の地形を利用し、常駐の音声も読み込む試験では、起動シーンを含めて 5 シーンが同時に存在します。西区画、東区画、地形を返却しても音声は使用できます。セッション終了後は起動シーンだけが残ります。
 
 ほかのプロジェクト向けにローカル配布用のアーカイブを作る場合は、リポジトリのルートで `npm pack ./src --offline --ignore-scripts` を実行し、生成された `.tgz` を Package Manager の **Install package from tarball** で指定します。
+
+## グラフで解放されない理由を調べる
+
+1. [検証プロジェクト](tests/Unity) で `Assets/Scenes/Bootstrap.unity` を単独で開き、**Window → USceneGraph → Scene Graph** を選びます。[Town](tests/Unity/Assets/Scenes/Town.asset) の `A` と `B` は `Terrain` を必須とし、`A` の `DoorLink.destination` は `B` の扉を参照します。
+2. Play に入り、**Tools → USceneGraph Demo → 1 Start** を選びます。`Terrain` を選択すると、直接の保持者 2 件に対して、`World`、`Quest`、`Map` から来た 3 件の理由が表示されます。
+3. **2 Release World** と **3 Release Map** を順に選ぶと、`App/Quest → A → Terrain` の `Hold` だけが残ります。**4 Release Quest** で監視中の `HUD` を残して地形が解放されます。**5 Stop** で音声を含むデモを終了します。
+
+デモメニューは検証プロジェクト専用です。導入先のゲームでは実際の `UnitySceneHost` を自動検出します。[カタログと参照の設定](src/README.md) と [検証の手順](tests/Unity/README.md) を参照してください。
 
 ## Unity なしで動かす
 
@@ -61,7 +69,7 @@ release home | Audio Absent |
 
 ## 例　港町の区画 A が残っている理由
 
-太線は現在の利用者、実線は必須依存、破線は参照を表します。
+この説明図では太線は現在の利用者、実線は必須依存、破線は参照を表します。Unity の GraphView では出力ポート名で区別します。
 
 ```mermaid
 flowchart LR
@@ -76,6 +84,6 @@ flowchart LR
 
 プレイヤーはすでに B に移動しています。マップは A の宝箱を非表示にします。A をメモリに残しているのはクエストです。クエストが終わると A は解放され、B が使う地形と常駐の音声は残ります。
 
-この関係を Editor でたどり、関係するシーンをまとめて開いて再現できることを目指します。
+編集時はグラフの「必須依存も開く」で、選択したシーンと必須依存を追加で開けます。
 
 設計の出発点は [Sumzap Engineering Blog の Unity ナビゲーション基盤の記事](https://tech.sumzap.co.jp/entry/unity-navigation-framework-design-and-implementation)です。

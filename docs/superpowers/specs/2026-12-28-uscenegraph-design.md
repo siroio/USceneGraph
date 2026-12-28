@@ -4,7 +4,7 @@
 
 **合意した方針**　Additive シーンの共有・解放と参照管理を共通化する。UI スタックとワールドの読み込みは、それぞれ独立して動かす。
 
-**設計の基準**　同一キーの実体は一つ、利用権は取得ごとに発行し、要求の強さを Hold と Run に分ける。UI の変更窓口は実行環境ごとに一つとする。[Unity 非依存の Core](../../../src/USceneGraph.Core/README.md) で所有権、依存、公開参照、回収処理を実装した。[Unity Adapter](../../../src/README.md) が Additive の実体、ゲーム側の起動・停止、参照の生存確認を担当する。Navigation、Streaming、Editor グラフは今後の実装範囲。
+**設計の基準**　同一キーの実体は一つ、利用権は取得ごとに発行し、要求の強さを Hold と Run に分ける。UI の変更窓口は実行環境ごとに一つとする。[Unity 非依存の Core](../../../src/USceneGraph.Core/README.md) で所有権、依存、公開参照、回収処理を実装した。[Unity Adapter](../../../src/README.md) が Additive の実体、ゲーム側の起動・停止、参照の生存確認を担当する。[Editor グラフ](../../../src/README.md) は依存・参照・保持理由の表示と関連シーンの追加読み込みを担当する。Navigation、Streaming は今後の実装範囲。
 
 - [Core の所有権と障害復旧](2026-12-28-core-ownership-design.md) に権利の発行時点、解放順、競合時の優先順と失敗時の処置を定める。
 - [画面遷移と依存検証](2026-12-28-navigation-validation-design.md) に遷移の確定点、先読み、生成物と原本、Roslyn と実行時検出の分担を定める。
@@ -283,7 +283,11 @@ Ticket は要求元のスコープに属し、画面の実体と入力先はホ�
 
 **初版の中心機能**は、グラフから関係を調べ、複数シーンを編集用に開き、その地点から再生できること。配置情報の変更でランタイムの挙動が変わらないようにする。
 
-### グラフビューの画面案
+### 実装済みの範囲
+
+[Scene Graph](../../../src/USceneGraph.Unity.Editor/SceneGraphWindow.cs) は Unity 標準の EditorWindow、UI Toolkit、GraphView を使う。ポート名で保持・依存・参照を区別する。編集時はカタログ、SceneEntry と保存参照を調べ、再生中はホストの一貫した診断データから保持経路を表示する。[検証用プロジェクト](../../../tests/Unity/README.md) に操作できる例を同梱した。グラフからの依存定義の書き換え、作業セットの復元、起動設定、UI 遷移と待機トークンの表示は将来の設計に含む。
+
+### グラフビューの画面案（設計時の例）
 
 ```text
 USceneGraph    [編集 | 再生中]      検索 [ TownA  ]      関係の種類 ▾    [検証]
