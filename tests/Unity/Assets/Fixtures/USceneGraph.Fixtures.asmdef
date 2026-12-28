@@ -1,0 +1,8 @@
+{
+  "name": "USceneGraph.Fixtures",
+  "rootNamespace": "USceneGraph.Fixtures",
+  "references": [
+    "USceneGraph.Core",
+    "USceneGraph.Unity"
+  ]
+}

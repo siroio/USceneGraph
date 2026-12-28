@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1045 &1
+EditorBuildSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Scenes:
+  - enabled: 1
+    path: Assets/Scenes/Bootstrap.unity
+    guid: 942efa20edf2d23409a911a6c903a302
+  - enabled: 1
+    path: Assets/Scenes/Terrain.unity
+    guid: c3fef3a010ce6e046b3c3751e7e653a0
+  - enabled: 1
+    path: Assets/Scenes/East/Area.unity
+    guid: 3bb0f80f8151825468a3fce5d5c5fb6d
+  - enabled: 1
+    path: Assets/Scenes/West/Area.unity
+    guid: e6f03ad698998514887c33df6367699c
+  - enabled: 1
+    path: Assets/Scenes/Audio.unity
+    guid: dba99ff85bf9ce340ae8f25aad9b4257
+  - enabled: 1
+    path: Assets/Scenes/MissingEntry.unity
+    guid: c839b0ff1eec0ba498c96b14b7829597
+  - enabled: 1
+    path: Assets/Scenes/DuplicateEntry.unity
+    guid: b9b8cc09e36de1445bfc849c8ad3e428
+  m_configObjects: {}
+  m_UseUCBPForAssetBundles: 0

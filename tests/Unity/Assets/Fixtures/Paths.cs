@@ -1,0 +1,23 @@
+namespace USceneGraph.Fixtures
+{
+    public static class Paths
+    {
+        public const string Bootstrap = "Assets/Scenes/Bootstrap.unity";
+        public const string Terrain = "Assets/Scenes/Terrain.unity";
+        public const string East = "Assets/Scenes/East/Area.unity";
+        public const string West = "Assets/Scenes/West/Area.unity";
+        public const string Audio = "Assets/Scenes/Audio.unity";
+        public const string Missing = "Assets/Scenes/MissingEntry.unity";
+        public const string Duplicate = "Assets/Scenes/DuplicateEntry.unity";
+
+        public static SceneCatalog Catalog() => new SceneCatalog(new[]
+        {
+            SceneDefinition.ForAsset("Terrain", Terrain),
+            SceneDefinition.ForAsset("A", East, "Terrain"),
+            SceneDefinition.ForAsset("B", West, "Terrain"),
+            SceneDefinition.ForAsset("Audio", Audio),
+            SceneDefinition.ForAsset("NoEntry", Missing),
+            SceneDefinition.ForAsset("TwoEntries", Duplicate)
+        });
+    }
+}

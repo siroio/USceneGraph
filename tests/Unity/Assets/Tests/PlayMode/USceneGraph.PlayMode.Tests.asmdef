@@ -1,0 +1,12 @@
+{
+  "name": "USceneGraph.PlayMode.Tests",
+  "rootNamespace": "USceneGraph.PlayMode.Tests",
+  "references": [
+    "USceneGraph.Core",
+    "USceneGraph.Unity",
+    "USceneGraph.Fixtures"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

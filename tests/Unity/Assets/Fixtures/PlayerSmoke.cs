@@ -1,0 +1,119 @@
+#if !UNITY_EDITOR
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using USceneGraph.Unity;
+
+namespace USceneGraph.Fixtures
+{
+    // Runs only in a built player of this test project when explicitly requested.
+    internal static class PlayerSmoke
+    {
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static async void Start()
+        {
+            if (!Environment.GetCommandLineArgs().Contains("-usgSmoke")) return;
+            try
+            {
+                var run = VerifyAsync();
+                if (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(45))) != run)
+                    throw new TimeoutException("Scene cycle did not finish");
+                await run;
+                Debug.Log($"USG-TEST PASS Unity {Application.unityVersion} {Application.platform}");
+                Application.Quit(0);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex);
+                Application.Quit(1);
+            }
+        }
+
+        private static async Task VerifyAsync()
+        {
+            var bootstrap = SceneManager.GetActiveScene();
+            Check(bootstrap.path == Paths.Bootstrap && SceneManager.sceneCount == 1, "Bootstrap");
+            await using var host = new UnitySceneHost(Paths.Catalog());
+            var app = host.Runtime.Root;
+            var world = app.CreateChild("World");
+            var quest = app.CreateChild("Quest");
+            var audio = await app.AcquireAsync("Audio", SceneMode.Run, "session");
+            var pin = await quest.AcquireAsync("A", SceneMode.Hold, "quest");
+            var east = SceneManager.GetSceneByPath(Paths.East);
+            var terrain = SceneManager.GetSceneByPath(Paths.Terrain);
+            var entry = east.GetRootGameObjects().Single().GetComponent<SceneEntry>();
+            var probe = entry.ContentRoot.GetComponent<ContentProbe>();
+            Check(terrain.isLoaded && !entry.ContentRoot.activeSelf && probe.Awakes == 0, "Cold Hold");
+            Debug.Log($"USG-TEST Hold scenes={SceneManager.sceneCount} awake={probe.Awakes}");
+
+            var a = world.AcquireAsync("A", SceneMode.Run, "player");
+            var a2 = app.AcquireAsync("A", SceneMode.Run, "debug");
+            var b = world.AcquireAsync("B", SceneMode.Run, "neighbor");
+            await Task.WhenAll(a, a2, b);
+            var west = SceneManager.GetSceneByPath(Paths.West);
+            Check(east != west && east.name == west.name && SceneManager.sceneCount == 5, "Two additive areas");
+            Check((await a).InstanceId == pin.InstanceId && probe.Awakes == 1, "Reuse held instance");
+            var left = entry.GetComponent<FixtureController>();
+            var right = west.GetRootGameObjects().Single().GetComponent<FixtureController>();
+            Check(left.Terrain.TryGet(out var service) && right.Terrain.TryGet(out var other)
+                && ReferenceEquals(service, other), "Shared terrain service");
+            var old = (await a).Require<GameObject>("Door");
+            var debug = (await a2).Require<GameObject>("Door");
+            Check(old.TryGet(out var door) && debug.TryGet(out var copy) && door == copy, "Shared door");
+            Debug.Log($"USG-TEST Run scenes={SceneManager.sceneCount} awake={probe.Awakes} " +
+                $"A={east.handle} B={west.handle} Terrain={terrain.handle} door={door.name}");
+
+            await world.DisposeAsync();
+            Check(!old.TryGet(out _) && debug.TryGet(out _) && terrain.isLoaded && !west.isLoaded, "Owner exit");
+            await (await a2).DisposeAsync();
+            Check(!debug.TryGet(out _) && !entry.ContentRoot.activeSelf && terrain.isLoaded, "Demote");
+            var again = await app.AcquireAsync("A", SceneMode.Run, "return");
+            Check(again.InstanceId == pin.InstanceId && !debug.TryGet(out _) && probe.Awakes == 1
+                && probe.Enables == 2, "Reactivate");
+            await quest.DisposeAsync();
+            Check(again.Require<GameObject>("Door").TryGet(out _), "Release pin");
+            await again.DisposeAsync();
+            Check(!terrain.isLoaded && !east.isLoaded && door == null, "Last release");
+            Check(audio.Require<AudioSource>("Mixer").TryGet(out _) && SceneManager.sceneCount == 2, "Audio survives");
+            await host.DisposeAsync();
+            Check(SceneManager.GetActiveScene() == bootstrap && SceneManager.sceneCount == 1, "No scene leaks");
+            Debug.Log($"USG-TEST Released scenes={SceneManager.sceneCount} active={bootstrap.path}");
+            await LastSceneAsync(bootstrap);
+        }
+
+        private static async Task LastSceneAsync(Scene bootstrap)
+        {
+            // Only the isolated test player can remove its own bootstrap scene safely.
+            await using var host = new UnitySceneHost(Paths.Catalog());
+            var terrain = await host.Runtime.Root.AcquireAsync("Terrain", SceneMode.Hold, "last scene");
+            await SceneManager.UnloadSceneAsync(bootstrap);
+            Check(SceneManager.sceneCount == 1, "Removed test bootstrap");
+            try
+            {
+                await terrain.DisposeAsync();
+                throw new InvalidOperationException("Missing last-scene guard");
+            }
+            catch (SceneCleanupException ex)
+            {
+                var failure = ex.Failures.Single();
+                Check(failure.Phase == ScenePhase.Unloading &&
+                    failure.InnerException.Message.Contains("last loaded scene"), "Expected last-scene guard");
+            }
+            var state = host.Runtime.Explain("Terrain");
+            Check(state.CanRetryCleanup && state.Phase == ScenePhase.Quarantined, "Quarantine");
+            Check(host.TryGetScene(terrain.InstanceId, out var real) && real.isLoaded, "Keep blocked instance");
+            await SceneManager.LoadSceneAsync(Paths.Bootstrap, LoadSceneMode.Additive);
+            await host.Runtime.RetryCleanupAsync(terrain.InstanceId);
+            Check(!real.isLoaded && SceneManager.GetActiveScene().path == Paths.Bootstrap, "Recovery");
+            Debug.Log("USG-TEST Unload rejected while last scene, recovered after restoring Bootstrap");
+        }
+
+        private static void Check(bool passed, string message)
+        {
+            if (!passed) throw new InvalidOperationException(message);
+        }
+    }
+}
+#endif

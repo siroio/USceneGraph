@@ -1,0 +1,15 @@
+{
+  "name": "USceneGraph.EditMode.Tests",
+  "rootNamespace": "USceneGraph.EditMode.Tests",
+  "references": [
+    "USceneGraph.Core",
+    "USceneGraph.Unity",
+    "USceneGraph.Fixtures"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}
