@@ -24,18 +24,18 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 
 ## World で先読みと引き継ぎを検証する
 
-1. `Bootstrap.unity` を単独で開き、[World.asset](Assets/Scenes/World.asset) をダブルクリックする。**編集** で必須と先読みのポート、`World` と `Common` のグループを確認する。`A` の右側にある「このシーンからの先読み」には `B` が 1 段、`Audio` が 2 段と表示される。`Terrain` は必須のため先読みの追加分には含めない。
+1. `Bootstrap.unity` を単独で開き、[World.asset](Assets/Scenes/World.asset) をダブルクリックする。編集状態で開くので、必須と先読みのポート、`World` と `Common` のグループを確認する。`A` の右側にある「このシーンからの先読み」には `B` が 1 段、`Audio` が 2 段と表示される。`Terrain` は必須のため先読みの追加分には含めない。
 2. **テスト再生** で `A` を起動する。通常のゲーム用ホストが既にある場合はテスト用の取得を開始しない。テスト用ホストの `App/Preview` による `Run` と `App/AutoPreload` の `Hold` を確認する。
 3. `A` の **Hold を追加** を押す。`B` を選んで **ここへ移動** を押すと、`B` は同じ世代で `Held` から `Active` に変わり、`A` は `App/Pin` によって残る。`A` の **Hold を返却** で `A` が消えても `Terrain` は `B` が使っている。
-4. **テスト用ホストを閉じる** で取得を終了し、Unity の再生を停止する。編集時に **グループを開く** を試すと `A`、`B`、`Terrain` が追加され、`Audio` は開かない。`World.asset` はテスト起点に `Bootstrap` を指定しているため、複数シーンを開いたまま「テスト再生」できる。通常再生では従来の起動設定を使う。
+4. **テスト用ホストを閉じる** で取得を終了し、Unity の再生を停止する。編集時に `A` の **関連操作 → グループを開く (World)** を試すと `A`、`B`、`Terrain` が追加され、`Audio` は開かない。`World.asset` はテスト起点に `Bootstrap` を指定しているため、複数シーンを開いたまま「テスト再生」できる。通常再生では従来の起動設定を使う。
 
-[グラフ編集](Assets/Tests/Editor/GraphInteractionTests.cs)、[標準ポートのドラッグと Undo](Assets/Tests/Editor/GraphGestureTests.cs)、[テスト用ホスト](Assets/Tests/Editor/PreviewTests.cs)、[実シーンでの先読み](Assets/Tests/PlayMode/PreloadTests.cs) を個別に実行できる。Windows Player でも `A → B → Audio` の二段先読み、`B` の初回起動、先読み停止後の保持、起動シーンだけに戻ることを検査する。
+[グラフ編集](Assets/Tests/Editor/GraphInteractionTests.cs)、[標準の検索・ドラッグと Undo](Assets/Tests/Editor/GraphGestureTests.cs)、[テスト用ホスト](Assets/Tests/Editor/PreviewTests.cs)、[実シーンでの先読み](Assets/Tests/PlayMode/PreloadTests.cs) を個別に実行できる。Windows Player でも `A → B → Audio` の二段先読み、`B` の初回起動、先読み停止後の保持、起動シーンだけに戻ることを検査する。
 
 ## Scene Graph を操作する
 
-1. **Window → USceneGraph → Scene Graph** で [Town.asset](Assets/Scenes/Town.asset) を選ぶ。`A` の出力「必須」が `Terrain` に、「参照 Door」が `B` に接続されていることを確認する。「利用先」から `Entry/Content/Door` の [DoorLink.destination](Assets/Fixtures/DoorLink.cs) をたどれる。
-2. 「必須依存も開く」を試すと `A` と `Terrain` が追加で開く。再生時は管理シーンが既にロードされていないよう、`Bootstrap.unity` だけを開いた状態に戻す。
-3. Play に入り、**Tools → USceneGraph Demo** の各項目を順に実行する。`Terrain` の「保持の理由」と `A` の監視数を確認する。[デモ](Assets/Editor/OwnershipDemo.cs) と [メニューの自動試験](Assets/Tests/Editor/GraphDemoTests.cs) はこのプロジェクトだけに含める。
+1. **Window → USceneGraph → Scene Graph** で [Town.asset](Assets/Scenes/Town.asset) を選ぶ。`A` の出力「必須」が `Terrain` に、「参照 Door」が `B` に接続されていることを確認する。右側の「保存参照」を開くと `Entry/Content/Door` の [DoorLink.destination](Assets/Fixtures/DoorLink.cs) をたどれる。
+2. 「関連操作 → 必須依存も開く」を試すと `A` と `Terrain` が追加で開く。再生時は管理シーンが既にロードされていないよう、`Bootstrap.unity` だけを開いた状態に戻す。
+3. Play に入り、**Tools → USceneGraph Demo** の各項目を順に実行する。`Terrain` で「保持経路を表示」を押し、返却のたびに「保持の理由」から経路が消えることを確認する。`HUD` を検索して、監視だけでは解放を妨げないことを確認する。[デモ](Assets/Editor/OwnershipDemo.cs) と [メニューの自動試験](Assets/Tests/Editor/GraphDemoTests.cs) はこのプロジェクトだけに含める。
 
 | 操作 | Terrain の状態 | 保持の理由 |
 |---|---|---|
@@ -45,7 +45,7 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 | 4 Release Quest | Absent | HUD の監視を残して A と地形が解放される。Audio は Active |
 | 5 Stop | ホスト終了 | Audio も解放される |
 
-`-CaptureGraphs` はグラフィックスデバイスが必要。[ウィンドウ試験](Assets/Tests/Editor/GraphWindowTests.cs) は実際の EditorWindow を開いて Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。加えて [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,held,released,blocked,authoring,preload,sources,tracking}.png` に出力する。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
+`-CaptureGraphs` はグラフィックスデバイスが必要。[ウィンドウ試験](Assets/Tests/Editor/GraphWindowTests.cs) は実際の EditorWindow を開いて Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。`SearchWindow` からの接続、再検査中の解除、`MiniMap` の切り替えも EditorWindow で試す。加えて [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,owners,held,released,blocked,authoring,docked,docked-live,preload,sources,tracking}.png` に出力する。`owners` は `Terrain` の保持経路、`docked` と `docked-live` は幅 840 px の表示。画像保存用のパネルでは Editor 専用のミニマップとテスト開始を無効にしている。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
 
 ## 実際に読み込むシーン
 

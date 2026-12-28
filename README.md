@@ -16,16 +16,16 @@
 ## グラフで先読みを試す
 
 1. [検証プロジェクト](tests/Unity) で [Bootstrap.unity](tests/Unity/Assets/Scenes/Bootstrap.unity) を単独で開き、[World.asset](tests/Unity/Assets/Scenes/World.asset) をダブルクリックします。
-2. `A` を選びます。右側で `B` と `Audio` の追加見積もりが合計 11 MiB であることを確認できます。「編集」を押すと、ノードの設定、グループ、必須と先読みの接続を変更できます。
+2. `A` を選ぶと、右側に `B` と `Audio` の追加見積もりが合計 11 MiB と表示されます。「先読み」の「＋ 追加…」で接続先を検索できます。未登録のシーンもその場で登録して接続できます。深さ・件数・予算は上部の「設定」にあります。
 3. `A` の「テスト再生」を押します。`A` と共通地形は稼働し、`B` と `Audio` は自動で `Hold` されます。`B` を選び「ここへ移動」を押すと、先ほど読み込んだ実体がそのまま稼働します。
-4. 元の `A` を残したいときは、移動前に `A` で「Hold を追加」を押します。移動後に `A` の保持理由を確認し、「Hold を返却」で解放できます。Unity の再生を停止すると編集に戻ります。
+4. 元の `A` を残したいときは、移動前に `A` で「Hold を追加」を押します。移動後に `A` の保持理由を確認し、「Hold を返却」で解放できます。Unity の再生を停止すると、再生前に選んでいたシーンに戻ります。
 
 [参考記事の自動 Preload](https://tech.sumzap.co.jp/entry/unity-navigation-framework-design-and-implementation#%E8%87%AA%E5%8B%95-Preload) をシーンの共有に適用しています。複数の `Run` の起点から最短距離を計算し、共通の候補は一つの自動 `Hold` で保持します。自動先読みは既定で無効です。
 
 ## グラフで解放されない理由を調べる
 
-1. [検証プロジェクト](tests/Unity) で `Assets/Scenes/Bootstrap.unity` を単独で開き、**Window → USceneGraph → Scene Graph** を選びます。[Town](tests/Unity/Assets/Scenes/Town.asset) の `A` と `B` は `Terrain` を必須とし、`A` の `DoorLink.destination` は `B` の扉を参照します。
-2. Play に入り、**Tools → USceneGraph Demo → 1 Start** を選びます。`Terrain` を選択すると、直接の保持者 2 件に対して、`World`、`Quest`、`Map` から来た 3 件の理由が表示されます。
+1. [検証プロジェクト](tests/Unity) で `Assets/Scenes/Bootstrap.unity` を単独で開き、[Town.asset](tests/Unity/Assets/Scenes/Town.asset) をダブルクリックします。 `A` と `B` は `Terrain` を必須とし、`A` の `DoorLink.destination` は `B` の扉を参照します。
+2. Play に入り、**Tools → USceneGraph Demo → 1 Start** を選びます。`Terrain` を選択すると、直接の保持元 2 件に対して、`World`、`Quest`、`Map` から来た 3 件の理由が表示されます。**保持経路を表示** を押すと、`Terrain` に関係する経路だけが残ります。
 3. **2 Release World** と **3 Release Map** を順に選ぶと、`App/Quest → A → Terrain` の `Hold` だけが残ります。**4 Release Quest** で監視中の `HUD` を残して地形が解放されます。**5 Stop** で音声を含むデモを終了します。
 
 デモメニューは検証プロジェクト専用です。導入先のゲームでは実際の `UnitySceneHost` を自動検出します。[カタログと参照の設定](src/README.md) と [検証の手順](tests/Unity/README.md) を参照してください。
