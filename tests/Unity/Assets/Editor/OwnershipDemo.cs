@@ -4,7 +4,6 @@ using UnityEditor;
 using UnityEngine;
 using USceneGraph.Fixtures;
 using USceneGraph.Unity;
-using USceneGraph.Unity.Editor;
 
 namespace USceneGraph.Tests
 {
@@ -55,7 +54,6 @@ namespace USceneGraph.Tests
             var host = _host = new UnitySceneHost(asset.Build());
             try
             {
-                if (!Application.isBatchMode) SceneGraphWindow.Open();
                 var app = host.Runtime.Root;
                 _world = app.CreateChild("World");
                 _quest = app.CreateChild("Quest");

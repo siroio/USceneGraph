@@ -7,7 +7,6 @@ using UnityEditor.SceneManagement;
 using UnityEngine.SceneManagement;
 using UnityEditor.UIElements;
 using UnityEngine;
-using UnityEngine.Rendering;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using USceneGraph.Fixtures;
@@ -21,7 +20,7 @@ namespace USceneGraph.Tests
         [UnityTest]
         public IEnumerator OneShotGraphLaunchIsConsumedEvenWithDomainReloadDisabled()
         {
-            var window = ShowGraph();
+            var window = CreateTestGraph();
             var oldEnabled = EditorSettings.enterPlayModeOptionsEnabled;
             var oldOptions = EditorSettings.enterPlayModeOptions;
             try
@@ -70,7 +69,7 @@ namespace USceneGraph.Tests
             var opened = paths.Where(p => !SceneManager.GetSceneByPath(p).isLoaded).ToArray();
             var oldEnabled = EditorSettings.enterPlayModeOptionsEnabled;
             var oldOptions = EditorSettings.enterPlayModeOptions;
-            var window = ShowGraph();
+            var window = CreateTestGraph();
             try
             {
                 foreach (var path in opened) EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
@@ -139,7 +138,7 @@ namespace USceneGraph.Tests
         [UnityTest]
         public IEnumerator WindowReflectsPortDragMoveAndUndoOnTheSelectedAsset()
         {
-            var window = ShowGraph();
+            var window = CreateTestGraph();
             var asset = Object.Instantiate(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.GraphCatalog));
             try
             {
@@ -156,7 +155,7 @@ namespace USceneGraph.Tests
                 Assert.That(from, Is.Not.Null);
                 Assert.That(graph.GetCompatiblePorts(from, null), Has.Member(to));
                 Undo.IncrementCurrentGroup();
-                if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null && root.panel != null)
+                if (GraphCapture.NativeWindows && root.panel != null)
                 {
                     yield return Until(() => from.worldBound.width > 0 && to.worldBound.height > 0, "port layout");
                     for (int i = 0; i < 5; i++) yield return null;
@@ -175,7 +174,7 @@ namespace USceneGraph.Tests
                 yield return Until(() => panel.Document.Edges.All(e => e.Kind != Relation.Preload), "undid connector");
                 Assert.That(asset.Build()["A"].PreloadTargets, Is.Empty);
                 Assert.That(graph.edges.ToList().Count, Is.EqualTo(3));
-                if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || root.panel == null) yield break;
+                if (!GraphCapture.NativeWindows || root.panel == null) yield break;
 
                 var node = graph.Q<Node>("scene/A");
                 for (int i = 0; i < 5; i++) yield return null;
@@ -199,10 +198,10 @@ namespace USceneGraph.Tests
         [UnityTest]
         public IEnumerator EditingAfterTheInitialLayoutFramesTheLargerNodesAndGroups()
         {
-            var window = ShowGraph();
+            var window = CreateTestGraph();
             try
             {
-                if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
+                if (GraphCapture.NativeWindows)
                     window.position = new Rect(10, 10, 1460, 850);
                 window.UseCatalog(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog));
                 var root = window.rootVisualElement;
@@ -214,7 +213,7 @@ namespace USceneGraph.Tests
                 for (int i = 0; i < 6; i++) yield return null;
                 panel.Edit(true);
                 Assert.That(canvas.Q<Port>("out-preload"), Is.Not.Null);
-                if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || root.panel == null) yield break;
+                if (!GraphCapture.NativeWindows || root.panel == null) yield break;
                 yield return Until(() => canvas.graphElements.ToList().Where(e => e is Node or Group)
                     .All(e => canvas.worldBound.Contains(e.worldBound.min) && canvas.worldBound.Contains(e.worldBound.max)),
                     "layout includes all updated group bounds");
@@ -238,10 +237,10 @@ namespace USceneGraph.Tests
         [UnityTest]
         public IEnumerator DockedEditorDefaultsToReadableSelectionAndAllowsExplicitOverview()
         {
-            var window = ShowGraph();
+            var window = CreateTestGraph();
             try
             {
-                if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
+                if (GraphCapture.NativeWindows)
                     window.position = new Rect(20, 20, 840, 540);
                 window.UseCatalog(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog));
                 var panel = window.rootVisualElement.Q<GraphPanel>();
@@ -250,7 +249,7 @@ namespace USceneGraph.Tests
                 panel.Select("scene/A");
                 var canvas = panel.Q<GraphCanvas>();
                 Assert.That(panel.Q<GraphInspector>().Q<TextField>("key").value, Is.EqualTo("A"));
-                if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || panel.panel == null) yield break;
+                if (!GraphCapture.NativeWindows || panel.panel == null) yield break;
                 for (int i = 0; i < 8; ++i) yield return null;
                 var map = canvas.Q<MiniMap>();
                 Assert.That(map?.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
@@ -279,11 +278,11 @@ namespace USceneGraph.Tests
         }
 
         [UnityTest]
-        public IEnumerator PickerOpensFromTheInspectorAndRevealsAHiddenPreload()
+        public IEnumerator InspectorSearchRevealsAHiddenPreloadWithoutRequiringWindowFocus()
         {
             var asset = Object.Instantiate(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.GraphCatalog));
-            var window = ShowGraph();
-            SearchWindow search = null;
+            var window = CreateTestGraph();
+            SceneGraphSearch detached = null;
             try
             {
                 window.UseCatalog(asset);
@@ -293,44 +292,59 @@ namespace USceneGraph.Tests
                 Assert.That(panel.Editing, Is.True);
                 Assert.That(root.Q<Button>("test-play").enabledSelf, Is.True);
                 panel.Select("scene/A");
-                if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || root.panel == null) yield break;
+                // Exercise the actual GraphView provider and selection callback. A SearchWindow
+                // popup normally closes as soon as the OS sends a focus-loss notification.
                 var filter = panel.Q<Toggle>("filter-Preload");
-                filter.value = false;
-                Assert.That(root.Q<Port>("out-preload"), Is.Null);
                 var add = panel.Q<Button>("add-preload");
-                yield return Until(() => add.worldBound.width > 0, "inspector button");
-                var before = Resources.FindObjectsOfTypeAll<SearchWindow>();
-                var center = add.worldBound.center;
-                yield return Drag(add, center, center);
-                search = Resources.FindObjectsOfTypeAll<SearchWindow>().Except(before).SingleOrDefault();
-                Assert.That(search, Is.Not.Null, "clicking the add button opens Unity SearchWindow");
-                var picker = Resources.FindObjectsOfTypeAll<SceneGraphSearch>().Single();
+                Assert.That(add, Is.Not.Null);
+                ISearchWindowProvider picker = null;
                 var context = new SearchWindowContext(Vector2.zero);
+                panel.PresentSearch = (request, provider) => { context = request; picker = provider; };
+                if (GraphCapture.NativeWindows && root.panel != null)
+                {
+                    filter.value = false;
+                    Assert.That(root.Q<Port>("out-preload"), Is.Null);
+                    add = panel.Q<Button>("add-preload");
+                    yield return Until(() => add.worldBound.width > 0, "inspector button");
+                    var center = add.worldBound.center;
+                    yield return Drag(add, center, center);
+                    Assert.That(picker, Is.InstanceOf<SceneGraphSearch>(), "the inspector requested scene search");
+                }
+                else
+                {
+                    detached = ScriptableObject.CreateInstance<SceneGraphSearch>();
+                    panel.PopulateSearch(detached, "A", SceneLink.Preload, Vector2.zero);
+                    picker = detached;
+                }
                 var west = picker.CreateSearchTree(context).Single(e => e.content.tooltip == Paths.West);
                 Assert.That(picker.OnSelectEntry(west, context), Is.True);
-                search.Close();
                 yield return Until(() => panel.Q<Button>("remove-preload-B") != null, "new connection appears");
                 Assert.That(filter.value, Is.True);
                 Assert.That(panel.Q<GraphCanvas>().edges.ToList().Any(e => e.output.name == "out-preload"));
                 var remove = panel.Q<Button>("remove-preload-B");
-                yield return Until(() => remove.worldBound.width > 0, "inspector remove");
-                var at = remove.worldBound.center;
-                Assert.That(root.panel.Pick(at), Is.SameAs(remove));
-                yield return Drag(remove, at, at, () => panel.Display(panel.Document, false));
+                if (detached)
+                    new SceneGraphAuthoring(asset).Disconnect("A", "B", SceneLink.Preload);
+                else
+                {
+                    yield return Until(() => remove.worldBound.width > 0, "inspector remove");
+                    var at = remove.worldBound.center;
+                    Assert.That(root.panel.Pick(at), Is.SameAs(remove));
+                    yield return Drag(remove, at, at, () => panel.Display(panel.Document, false));
+                }
                 yield return Until(() => panel.Q<Button>("remove-preload-B") == null, "removed from inspector");
                 Assert.That(asset.Build()["A"].PreloadTargets, Is.Empty);
-                Debug.Log("USG-TEST inspector opened GraphView SearchWindow, connected A to B and removed the link");
+                Debug.Log("USG-TEST GraphView search connected A to B and removed the link without a popup");
             }
             finally
             {
-                if (search) search.Close();
+                if (detached) Object.DestroyImmediate(detached);
                 CloseGraph(window);
                 Undo.ClearUndo(asset);
                 Object.DestroyImmediate(asset);
             }
         }
 
-        private static IEnumerator Drag(VisualElement target, Vector2 start, Vector2 end, System.Action whilePressed = null)
+        internal static IEnumerator Drag(VisualElement target, Vector2 start, Vector2 end, System.Action whilePressed = null)
         {
             var pointer = new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = start };
             using (var down = PointerDownEvent.GetPooled(pointer))

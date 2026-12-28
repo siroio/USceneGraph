@@ -8,6 +8,34 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $project = $PSScriptRoot
+# Never attach to the user's running project, even for a headless test.
+$projectLock = Join-Path $project 'Temp/UnityLockfile'
+if (Test-Path -LiteralPath $projectLock) {
+    # Unity can leave a stale file after a compilation failure. Never remove it.
+    try {
+        [System.IO.File]::Open($projectLock, 'Open', 'Read', 'None').Dispose()
+    } catch {
+        throw 'Project in use. Run verification in a separate checkout of USceneGraph.'
+    }
+}
+$windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+if (!$windows -and $WindowsPlayer) { throw 'The Windows Player check needs a Windows host.' }
+if ($windows -and !('USceneGraph.Verification.WindowsTestDesktop' -as [type])) {
+    Add-Type -Path "$project/WindowsTestDesktop.cs", "$project/Assets/Fixtures/TestDesktop.cs"
+}
+$cli = (Get-Command -Name $UnityCli -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+
+function Invoke-UnityVerificationProcess {
+    param([string]$Executable, [string[]]$Arguments, [string]$Directory, [int]$Timeout, [switch]$CheckDesktop)
+    if ($windows) {
+        $name = [USceneGraph.Fixtures.TestDesktop]::Prefix + [guid]::NewGuid().ToString('N')
+        if ($CheckDesktop) { $Arguments += @('-usgTestDesktop', $name) }
+        return [USceneGraph.Verification.WindowsTestDesktop]::Run($name, $Executable, $Arguments, $Directory, $Timeout)
+    }
+    & $Executable @Arguments | Out-Host
+    return $LASTEXITCODE
+}
+
 $repo = (Resolve-Path -LiteralPath (Join-Path $project '../..')).Path
 $output = Join-Path $repo 'artifacts/unity'
 $reports = Join-Path $output ('reports-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
@@ -17,13 +45,16 @@ Write-Output "Reports in $reports"
 foreach ($mode in @('EditMode', 'PlayMode')) {
     $xml = Join-Path $reports "$mode.xml"
     $log = Join-Path $reports "$mode.log"
+    $options = @('test', $project, '--mode', $mode, '--output', $xml, '--timeout', '420', '--')
     if ($CaptureGraphs -and $mode -eq 'EditMode') {
         $started = [DateTime]::UtcNow
-        & $UnityCli test $project --mode $mode --output $xml --timeout 420 -- -usgCaptureGraphs -logFile $log
+        $options += '-usgCaptureGraphs'
     } else {
-        & $UnityCli test $project --mode $mode --output $xml --timeout 420 -- -nographics -logFile $log
+        $options += '-nographics'
     }
-    $exitCode = $LASTEXITCODE
+    $options += @('-logFile', $log)
+    Write-Output "Running $mode in batch mode..."
+    $exitCode = Invoke-UnityVerificationProcess $cli $options $project 480 -CheckDesktop
     if (!(Test-Path -LiteralPath $xml)) { throw "Missing $mode report. See $log" }
     [xml]$results = Get-Content -LiteralPath $xml -Raw -Encoding utf8
     $run = $results.'test-run'
@@ -36,9 +67,12 @@ foreach ($mode in @('EditMode', 'PlayMode')) {
         }
         throw "$mode failed. See $xml and $log"
     }
+    if ($windows -and !(Select-String -LiteralPath $log -Pattern '^USG-TEST (Editor|PlayMode) verified non-input desktop' -Quiet)) {
+        throw "Missing $mode desktop verification. See $log"
+    }
     Select-String -LiteralPath $log -Pattern '^USG-TEST' | ForEach-Object Line
     if ($CaptureGraphs -and $mode -eq 'EditMode') {
-        foreach ($view in @('edit', 'live', 'owners', 'held', 'released', 'blocked', 'authoring', 'docked', 'docked-live', 'preload', 'sources', 'tracking')) {
+        foreach ($view in @('edit', 'live', 'owners', 'origin', 'held', 'released', 'blocked', 'authoring', 'docked', 'docked-live', 'workset', 'workset-compact', 'preload', 'sources', 'tracking')) {
             $file = Get-Item -LiteralPath (Join-Path $output "graph-$view.png")
             if ($file.Length -eq 0 -or $file.LastWriteTimeUtc -lt $started) { throw "Missing graph capture for $view" }
             Write-Output $file.FullName
@@ -47,21 +81,24 @@ foreach ($mode in @('EditMode', 'PlayMode')) {
 }
 
 if (!$WindowsPlayer) { return }
-if ($env:OS -ne 'Windows_NT') { throw 'The Windows Player check needs a Windows host.' }
 
 $directory = Join-Path $output 'Windows'
 New-Item -ItemType Directory -Path $directory -Force | Out-Null
 $exe = Join-Path $directory 'USceneGraphSmoke.exe'
 $buildLog = Join-Path $reports 'Build.log'
-& $UnityCli build $project --target StandaloneWindows64 --output $exe --timeout 720 --log-file $buildLog --no-tail
-if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $exe)) { throw "Build failed. See $buildLog" }
+$options = @('build', $project, '--target', 'StandaloneWindows64', '--output', $exe, '--timeout', '720',
+    '--log-file', $buildLog, '--no-tail')
+Write-Output 'Building Windows Player...'
+$buildExit = Invoke-UnityVerificationProcess $cli $options $project 780
+if ($buildExit -ne 0 -or !(Test-Path -LiteralPath $exe)) { throw "Build failed. See $buildLog" }
 
 $playerLog = Join-Path $reports 'Player.log'
-$arguments = @('-batchmode', '-nographics', '-usgSmoke', '-logFile', ('"' + $playerLog + '"'))
-$player = Start-Process -FilePath $exe -WorkingDirectory $directory -ArgumentList $arguments -WindowStyle Hidden -PassThru
-if (!$player.WaitForExit(95000)) { throw "Player timeout. See $playerLog" }
-$player.Refresh()
+$arguments = @('-batchmode', '-nographics', '-usgSmoke', '-logFile', $playerLog)
+Write-Output 'Running Windows Player in batch mode...'
+$playerExit = Invoke-UnityVerificationProcess $exe $arguments $directory 95 -CheckDesktop
 Select-String -LiteralPath $playerLog -Pattern '^USG-TEST' | ForEach-Object Line
-if ($player.ExitCode -ne 0 -or !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST PASS' -Quiet)) {
-    throw "Player failed with exit code $($player.ExitCode). See $playerLog"
+if ($playerExit -ne 0 -or
+    !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Windows Player verified non-input desktop' -Quiet) -or
+    !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST PASS' -Quiet)) {
+    throw "Player failed with exit code $playerExit. See $playerLog"
 }

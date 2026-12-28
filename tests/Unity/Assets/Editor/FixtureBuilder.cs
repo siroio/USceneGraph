@@ -92,6 +92,19 @@ namespace USceneGraph.Tests
             edit.Save();
         }
 
+        public static void CreateWorldWorkset()
+        {
+            if (!Application.isBatchMode) throw new System.InvalidOperationException("Use a clean batch Editor.");
+            if (File.Exists(Paths.WorldWorkset)) return;
+            var set = ScriptableObject.CreateInstance<SceneWorkset>();
+            set.catalog = AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog);
+            set.scenes = new[] { Paths.East, Paths.West }.Select(AssetDatabase.LoadAssetAtPath<SceneAsset>).ToArray();
+            set.activeScene = set.scenes[1];
+            if (!set.catalog || set.scenes.Any(s => !s)) throw new IOException("Build World.asset and its scenes first.");
+            AssetDatabase.CreateAsset(set, Paths.WorldWorkset);
+            AssetDatabase.SaveAssetIfDirty(set);
+        }
+
         private static void CreateEntry(string path)
         {
             var entry = new GameObject("Entry", typeof(SceneEntry));

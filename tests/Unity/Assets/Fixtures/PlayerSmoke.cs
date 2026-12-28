@@ -17,6 +17,13 @@ namespace USceneGraph.Fixtures
             if (!Environment.GetCommandLineArgs().Contains("-usgSmoke")) return;
             try
             {
+                Check(Application.isBatchMode && SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null,
+                    "The smoke test must run in batch mode without graphics.");
+                if (Application.platform == RuntimePlatform.WindowsPlayer)
+                {
+                    Check(TestDesktop.IsolatedRun(), "The smoke Player must run on its own non-input desktop.");
+                    Debug.Log("USG-TEST Windows Player verified non-input desktop");
+                }
                 var run = VerifyAsync();
                 if (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(45))) != run)
                     throw new TimeoutException("Scene cycle did not finish");

@@ -229,6 +229,28 @@ namespace USceneGraph.Tests
         }
 
         [Test]
+        public void FollowingLinksCanReturnToSearchAndTraceWithoutCrossingCatalogs()
+        {
+            _panel.Search("East/Area");
+            Assert.That(_panel.SelectionId, Is.EqualTo("scene/A"));
+            _panel.Navigate("scene/Terrain");
+            Assert.That(_panel.Q<ToolbarBreadcrumbs>(), Is.Not.Null);
+            _panel.ReturnTo(0);
+            Assert.That(_panel.Q<ToolbarSearchField>("search").value, Is.EqualTo("East/Area"));
+            Assert.That(_panel.SelectionId, Is.EqualTo("scene/A"));
+            _panel.SetView(GraphArea.Owners);
+            _panel.Navigate("scene/Terrain");
+            _panel.Navigate("scene/B");
+            _panel.ReturnTo(0);
+            Assert.That(_panel.Q<DropdownField>("area").index, Is.EqualTo((int)GraphArea.Owners));
+            Assert.That(_panel.SelectionId, Is.EqualTo("scene/A"));
+            Assert.That(Node("B"), Is.Null);
+            _panel.Navigate("scene/Terrain");
+            _panel.Display(GraphDocument.Authoring(_asset, _index), true);
+            Assert.That(_panel.Q<ToolbarBreadcrumbs>(), Is.Null);
+        }
+
+        [Test]
         public void DependencyTraceKeepsContextWithoutCreatingEditablePortsWhenTheFilterIsOff()
         {
             _panel.Edit(true);

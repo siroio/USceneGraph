@@ -18,9 +18,17 @@ namespace USceneGraph.Tests
     // Optional visual regression record. Only draw this graph into the render target.
     internal static class GraphCapture
     {
-        internal static IEnumerator Save(GraphDocument graph, string id, string name, SceneCatalogAsset catalog = null)
+        internal static bool Requested => Application.isBatchMode &&
+            Environment.GetCommandLineArgs().Contains("-usgCaptureGraphs");
+
+        // Neither a GPU nor batch mode grants permission to create desktop windows.
+        internal static bool NativeWindows => Requested && TestDesktop.IsolatedRun() &&
+            SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
+
+        internal static IEnumerator Save(GraphDocument graph, string id, string name, SceneCatalogAsset catalog = null,
+            Action<string> startTest = null)
         {
-            if (!Environment.GetCommandLineArgs().Contains("-usgCaptureGraphs")) yield break;
+            if (!Requested) yield break;
             Assert.That(SystemInfo.graphicsDeviceType, Is.Not.EqualTo(GraphicsDeviceType.Null));
             if (name == "live")
             {
@@ -31,8 +39,8 @@ namespace USceneGraph.Tests
                 yield return Save(GraphDocument.Authoring(asset, entries), "scene/A", "edit");
                 yield return Save(graph, id, "docked-live");
             }
-            bool compact = name is "docked" or "docked-live";
-            int width = compact ? 840 : 1440, height = compact ? 540 : 820;
+            bool compact = name is "docked" or "docked-live" or "workset-compact";
+            int width = compact ? 840 : 1440, height = name == "workset-compact" ? 440 : compact ? 540 : 820;
             var target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32);
             var settings = ScriptableObject.CreateInstance<PanelSettings>();
             settings.targetTexture = target;
@@ -57,15 +65,19 @@ namespace USceneGraph.Tests
                 root.style.unityFont = font;
                 root.style.fontSize = 13;
                 var panel = new GraphPanel(_ => { }, _ => { }, () => { });
+                panel.StartTest = startTest;
                 root.Add(panel);
                 panel.Mode(graph.Sample != null, catalog ? catalog :
                     AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.GraphCatalog));
                 if (graph.Sample != null) panel.Hosts(new[] { graph.Sample.RuntimeId }, graph.Sample.RuntimeId);
                 panel.Display(graph, true);
-                if (name is "authoring" or "docked") panel.Edit(true);
+                if (name is "authoring" or "docked" or "workset" or "workset-compact") panel.Edit(true);
                 if (name == "docked") panel.Q<UnityEditor.UIElements.ToolbarToggle>("settings").value = true;
                 panel.Select(id);
-                if (name == "owners") panel.SetView(GraphArea.Owners);
+                if (name is "owners" or "origin") panel.SetView(GraphArea.Owners);
+                if (name == "origin") panel.Navigate(graph.Scopes.Values.Single(s => s.Key == "Quest").Id);
+                if (name is "workset" or "workset-compact")
+                    panel.ShowWorkset(AssetDatabase.LoadAssetAtPath<SceneWorkset>(Paths.WorldWorkset));
                 var canvas = panel.Q<GraphCanvas>();
                 // GraphView.MiniMap uses Handles, which require an Editor panel. The
                 // docked EditorWindow test covers the actual map and both zoom modes.
@@ -79,6 +91,14 @@ namespace USceneGraph.Tests
                 for (int i = 0; i < 5; ++i) yield return null;
                 Assert.That(AllVisible(), Is.True, "the initial frame should contain the selection or all nodes when they fit");
                 Debug.Log($"USG-RENDER {name} {root.layout} {panel.layout} {panel.Q(id).worldBound}");
+                if (name.StartsWith("workset"))
+                {
+                    var pane = panel.Q<WorksetView>();
+                    Assert.That(pane.Q("workset-list").worldBound.height, Is.GreaterThan(130));
+                    Assert.That(pane.Q<Label>(className: "workset-current").text, Does.Contain("Bootstrap"));
+                    Assert.That(pane.Q<Button>("workset-test").enabledSelf, Is.True);
+                    Assert.That(pane.Q("workset-restore").worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
+                }
                 var restore = RenderTexture.active;
                 try
                 {

@@ -13,29 +13,46 @@ using UnityEngine.UIElements;
 using USceneGraph.Fixtures;
 using USceneGraph.Unity;
 using USceneGraph.Unity.Editor;
-using UnityEngine.Rendering;
 
 namespace USceneGraph.Tests
 {
     public sealed partial class GraphWindowTests
     {
-        // Batch verification has no native window in -nographics. Exercise the same visual tree
-        // and EditorApplication callbacks in both configurations.
-        private static SceneGraphWindow ShowGraph()
+        internal static SceneGraphWindow CreateTestGraph()
         {
             var window = ScriptableObject.CreateInstance<SceneGraphWindow>();
-            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) window.CreateGUI();
-            else window.Show();
+            if (GraphCapture.NativeWindows) window.Show();
+            else window.CreateGUI();
             return window;
         }
 
-        private static void CloseGraph(SceneGraphWindow window)
+        internal static void CloseGraph(SceneGraphWindow window)
         {
-            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) UnityEngine.Object.DestroyImmediate(window);
-            else window.Close();
+            if (window.rootVisualElement.panel != null) window.Close();
+            else UnityEngine.Object.DestroyImmediate(window);
         }
 
-        private static IEnumerator Until(Func<bool> found, string description)
+        [Test]
+        public void OrdinaryTestsDoNotCreateDesktopWindows()
+        {
+            if (Environment.GetCommandLineArgs().Contains("-usgTestDesktop"))
+            {
+                Assert.That(TestDesktop.IsolatedRun(), Is.True, "Editor is not on the requested non-input desktop");
+                if (GraphCapture.Requested)
+                    Assert.That(GraphCapture.NativeWindows, Is.True, "capture requires isolated window tests");
+                Debug.Log("USG-TEST Editor verified non-input desktop");
+            }
+            var window = CreateTestGraph();
+            try
+            {
+                Assert.That(window.rootVisualElement.Q<GraphPanel>(), Is.Not.Null);
+                if (!GraphCapture.NativeWindows)
+                    Assert.That(window.rootVisualElement.panel, Is.Null, "the visual tree must stay detached");
+            }
+            finally { CloseGraph(window); }
+        }
+
+        internal static IEnumerator Until(Func<bool> found, string description)
         {
             double end = EditorApplication.timeSinceStartup + 10;
             while (!found() && EditorApplication.timeSinceStartup < end) yield return null;
@@ -45,7 +62,7 @@ namespace USceneGraph.Tests
         [UnityTest]
         public IEnumerator EditWindowInspectsRealAssetAndCanNavigateWithoutOpeningAuthoredScenes()
         {
-            var window = ShowGraph();
+            var window = CreateTestGraph();
             var count = UnityEngine.SceneManagement.SceneManager.sceneCount;
             try
             {
@@ -125,7 +142,7 @@ namespace USceneGraph.Tests
         [UnityTest]
         public IEnumerator ClosingADirtySceneDiscardsItsDraftLinksInTheOpenWindow()
         {
-            var window = ShowGraph();
+            var window = CreateTestGraph();
             var scene = EditorSceneManager.OpenScene(Paths.East, OpenSceneMode.Additive);
             try
             {
@@ -159,7 +176,7 @@ namespace USceneGraph.Tests
         {
             bool wasEnabled = EditorSettings.enterPlayModeOptionsEnabled;
             var original = EditorSettings.enterPlayModeOptions;
-            var window = ShowGraph();
+            var window = CreateTestGraph();
             try
             {
                 EditorSettings.enterPlayModeOptionsEnabled = true;
@@ -211,7 +228,7 @@ namespace USceneGraph.Tests
                 reader.Read(e.assetPath);
             yield return new EnterPlayMode();
             var asset = AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.PreloadCatalog);
-            var window = ShowGraph();
+            var window = CreateTestGraph();
             var host = new UnitySceneHost(asset.Build());
             try
             {
@@ -292,7 +309,7 @@ namespace USceneGraph.Tests
         public IEnumerator OpenWindowFollowsAcquisitionsAndReleasesWithoutManualRefreshOrNewOwners()
         {
             yield return new EnterPlayMode();
-            var window = ShowGraph();
+            var window = CreateTestGraph();
             var host = new UnitySceneHost(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.GraphCatalog).Build());
             try
             {
@@ -325,7 +342,7 @@ namespace USceneGraph.Tests
                 Assert.That(root.Q<Foldout>("history")?.value, Is.False, "keep events out of the way");
                 yield return GraphCapture.Save(panel.Document, "scene/Terrain", "live");
                 var trace = root.Q<Button>("show-holders");
-                if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || root.panel == null)
+                if (!GraphCapture.NativeWindows || root.panel == null)
                     panel.SetView(GraphArea.Owners);
                 else
                 {
@@ -337,6 +354,30 @@ namespace USceneGraph.Tests
                 Assert.That(view.edges.ToList().Count, Is.EqualTo(5));
                 Assert.That(root.Q<Button>("show-holders")?.text, Does.Contain("解除"));
                 yield return GraphCapture.Save(panel.Document, "scene/Terrain", "owners");
+                var origin = root.Query<Label>(className: "reason-path").ToList()
+                    .Single(l => l.text.StartsWith("App/Quest")).parent.Q<Button>();
+                if (!GraphCapture.NativeWindows || root.panel == null)
+                {
+                    panel.Navigate(panel.Document.Scopes.Values.Single(s => s.Key == "Quest").Id);
+                    Assert.That(root.Q<Label>("selection")?.text, Is.EqualTo("Quest"));
+                    yield return GraphCapture.Save(panel.Document, "scene/Terrain", "origin");
+                    panel.ReturnTo(0);
+                }
+                else
+                {
+                    yield return Until(() => origin.worldBound.width > 0, "inspect quest origin");
+                    var jump = origin.worldBound.center;
+                    yield return Drag(origin, jump, jump);
+                    Assert.That(root.Q<Label>("selection")?.text, Is.EqualTo("Quest"));
+                    yield return GraphCapture.Save(panel.Document, "scene/Terrain", "origin");
+                    var crumb = root.Q<ToolbarBreadcrumbs>().Query<Button>().ToList().First();
+                    yield return Until(() => crumb.worldBound.width > 0, "return to Terrain");
+                    var back = crumb.worldBound.center;
+                    yield return Drag(crumb, back, back);
+                }
+                Assert.That(root.Q<Label>("selection")?.text, Is.EqualTo("Terrain"));
+                Assert.That(view.edges.ToList().Count, Is.EqualTo(5), "restore actual routes only");
+                Assert.That(root.Q<Button>("show-holders")?.text, Does.Contain("解除"));
                 panel.SetView(GraphArea.All);
                 Assert.That(view.nodes.ToList().Select(n => n.title), Has.Member("Audio"));
                 var freeze = root.Q<ToolbarToggle>("freeze");

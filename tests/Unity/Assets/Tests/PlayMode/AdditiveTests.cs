@@ -20,6 +20,14 @@ namespace USceneGraph.Tests
         private Scene _active;
         private int _baseline;
 
+        [Test]
+        public void VerifyRunsOnTheRequestedDesktop()
+        {
+            if (!Environment.GetCommandLineArgs().Contains("-usgTestDesktop")) return;
+            Assert.That(TestDesktop.IsolatedRun(), Is.True, "Play Mode must use the requested non-input desktop");
+            Debug.Log("USG-TEST PlayMode verified non-input desktop");
+        }
+
         [SetUp]
         public void SetUp()
         {
