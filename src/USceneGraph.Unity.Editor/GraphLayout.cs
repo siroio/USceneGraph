@@ -1,0 +1,160 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+
+namespace USceneGraph.Unity.Editor
+{
+    internal enum GraphArea { All, Nearby, Owners, Problems }
+
+    internal sealed class GraphQuery
+    {
+        internal string Text = "";
+        internal bool Dependencies = true;
+        internal bool References = true;
+        internal bool Claims = true;
+        internal GraphArea Area;
+
+        internal bool Shows(GraphEdge edge) => edge.IsReference ? References :
+            (Claims && edge.Demand != null) || (Dependencies && edge.Kind == Relation.Dependency);
+
+        internal IEnumerable<GraphNode> Filter(GraphDocument doc, GraphNode selected)
+        {
+            var visible = doc.Nodes.Where(n => !n.IsScope || n.Outgoing.Any(Shows));
+            // Keep direct context in search results. Never use the capped canvas as the search index.
+            if (!string.IsNullOrWhiteSpace(Text))
+            {
+                var term = Text.Trim();
+                var hits = visible.Where(n => n.Matches(term))
+                    .OrderByDescending(n => string.Equals(n.Key, term, StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                return hits.Concat(hits.SelectMany(Neighbors));
+            }
+            if (Area == GraphArea.Problems) return doc.Nodes.Where(n => n.IsProblem);
+            if (selected != null && Area == GraphArea.Nearby)
+                return new[] { selected }.Concat(Neighbors(selected));
+            if (selected != null && Area == GraphArea.Owners)
+                return Trace(selected);
+
+            return visible.OrderByDescending(n => n == selected).ThenByDescending(n => n.IsProblem)
+                .ThenByDescending(n => n.IsPresent || n.IsScope).ThenBy(n => n.Path, StringComparer.Ordinal);
+        }
+
+        private IEnumerable<GraphNode> Neighbors(GraphNode node) =>
+            node.Incoming.Where(Shows).Select(e => e.From).Concat(node.Outgoing.Where(Shows).Select(e => e.To));
+
+        internal static IEnumerable<GraphNode> Trace(GraphNode selected)
+        {
+            var seen = new HashSet<GraphNode> { selected };
+            var queue = new Queue<GraphNode>();
+            queue.Enqueue(selected);
+            while (queue.Count > 0)
+            {
+                var node = queue.Dequeue();
+                yield return node;
+                bool edit = !selected.IsScope && selected.State == null;
+                bool downstream = selected.IsScope || edit;
+                foreach (var edge in downstream ? node.Outgoing : node.Incoming)
+                {
+                    if (edit ? edge.Kind != Relation.Dependency : edge.Demand == null) continue;
+                    var next = downstream ? edge.To : edge.From;
+                    if (seen.Add(next)) queue.Enqueue(next);
+                }
+            }
+        }
+    }
+
+    // Merge only equivalent visual links. The document and inspector still have each field and lease.
+    internal sealed class WireGroup
+    {
+        internal GraphEdge Edge;
+        internal int Count;
+    }
+
+    // Positions are in diagram coordinates. Filtering and layout never change the diagnostic model.
+    internal sealed class GraphLayout
+    {
+        private const int Limit = 150;
+        internal readonly Dictionary<GraphNode, Rect> Boxes = new();
+        internal readonly List<WireGroup> Edges;
+        internal readonly GraphNode First;
+        internal readonly int OmittedWires;
+        internal readonly int Omitted;
+        private readonly Dictionary<GraphNode, int> _ports = new();
+
+        internal GraphLayout(GraphDocument doc, GraphQuery query, GraphNode selected)
+        {
+            var filtered = query.Filter(doc, selected).Distinct().ToList();
+            First = filtered.FirstOrDefault();
+            Omitted = Math.Max(0, filtered.Count - Limit);
+            var nodes = new HashSet<GraphNode>(filtered.Take(Limit));
+            bool trace = query.Area == GraphArea.Owners && string.IsNullOrWhiteSpace(query.Text);
+            bool Include(GraphEdge e) => trace
+                ? (doc.Sample != null ? e.Demand != null : e.Kind == Relation.Dependency)
+                : query.Shows(e);
+            var groups = doc.Edges.Where(e => nodes.Contains(e.From) && nodes.Contains(e.To) && Include(e))
+                .GroupBy(e => (e.From, e.To, e.Kind, e.Demand?.Mode, e.Pending, e.Invalid))
+                .Select(g => new WireGroup { Edge = g.First(), Count = g.Count() }).ToList();
+            const int maxWires = 450;
+            OmittedWires = Math.Max(0, groups.Count - maxWires);
+            Edges = OmittedWires == 0 ? groups : groups
+                .OrderByDescending(g => g.Edge.From == selected || g.Edge.To == selected)
+                .ThenByDescending(g => g.Edge.Invalid || g.Edge.Demand != null).Take(maxWires).ToList();
+            foreach (var count in Edges.GroupBy(w => w.Edge.From)) _ports[count.Key] = count.Count();
+            foreach (var count in Edges.GroupBy(w => w.Edge.To))
+                _ports[count.Key] = Math.Max(_ports.GetValueOrDefault(count.Key), count.Count());
+            var levels = Levels(nodes);
+            foreach (var column in levels.GroupBy(item => item.Value))
+            {
+                var sorted = column.Select(item => item.Key)
+                    .OrderByDescending(n => n.Outgoing.Count(e => e.Kind == Relation.Dependency))
+                    .ThenBy(n => n.Key, StringComparer.Ordinal);
+                Place(sorted, 332 * column.Key, 238, 80, 50);
+            }
+
+            // Put a scope next to its first target, keeping multiple owners of one scene together.
+            float TargetY(GraphNode scope) => scope.Outgoing.Where(e => Boxes.ContainsKey(e.To))
+                .Select(e => Boxes[e.To].center.y).DefaultIfEmpty(float.MaxValue).Min();
+            var owners = nodes.Where(n => n.IsScope).OrderBy(TargetY)
+                .ThenBy(n => n.Path, StringComparer.Ordinal).ThenBy(n => n.ScopeId);
+            Place(owners, -266, 174, 62, 28);
+            // Let GraphView create its ports in visual order at both ends of each link.
+            Edges = Edges.OrderBy(w => Boxes[w.Edge.From].center.y)
+                .ThenBy(w => Boxes[w.Edge.To].center.y).ThenBy(w => w.Edge.Kind).ToList();
+        }
+
+        // Longest required path, independent of observed/serialized backlinks. Cycle members
+        // remain in the diagram with diagnostics even when no topological ordering exists.
+        private static Dictionary<GraphNode, int> Levels(HashSet<GraphNode> nodes)
+        {
+            var degree = nodes.Where(n => !n.IsScope).ToDictionary(n => n,
+                n => n.Incoming.Count(e => e.Kind == Relation.Dependency && nodes.Contains(e.From)));
+            var levels = degree.Keys.ToDictionary(n => n, _ => 0);
+            var work = new Queue<GraphNode>(degree.Keys.Where(n => degree[n] == 0));
+            while (work.Count != 0)
+            {
+                var node = work.Dequeue();
+                foreach (var edge in node.Outgoing)
+                {
+                    if (edge.Kind != Relation.Dependency || !degree.ContainsKey(edge.To)) continue;
+                    levels[edge.To] = Math.Max(levels[edge.To], levels[node] + 1);
+                    if (--degree[edge.To] == 0) work.Enqueue(edge.To);
+                }
+            }
+            return levels;
+        }
+
+        private void Place(IEnumerable<GraphNode> nodes, float x, float width, float baseHeight, float gap)
+        {
+            float Height(GraphNode node) => baseHeight + 24 * _ports.GetValueOrDefault(node);
+            var list = nodes.ToList();
+            float top = -(list.Sum(Height) + (list.Count - 1) * gap) * .5f;
+            foreach (var node in list)
+            {
+                float height = Height(node);
+                Boxes[node] = new Rect(x, top, width, height);
+                top += height + gap;
+            }
+        }
+    }
+}

@@ -34,9 +34,14 @@ namespace USceneGraph.Unity
                 OperationTimeout = options.OperationTimeout,
                 CancellationGracePeriod = options.CancellationGracePeriod,
                 MaxConcurrentLoads = options.MaxConcurrentLoads,
+#if UNITY_EDITOR
+                TrackDependencyReads = true,
+#else
+                TrackDependencyReads = options.TrackDependencyReads,
+#endif
                 HistoryCapacity = options.HistoryCapacity
             });
-            UnitySceneLoader.Track(Runtime);
+            UnitySceneLoader.Track(this);
         }
 
         /// <summary>Inspect a physical scene on the main thread. This does not acquire a lease.</summary>

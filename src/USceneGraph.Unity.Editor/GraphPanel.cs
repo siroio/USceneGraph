@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.UIElements;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace USceneGraph.Unity.Editor
+{
+    internal sealed class GraphPanel : VisualElement
+    {
+        private readonly GraphCanvas _canvas;
+        private readonly GraphInspector _inspector;
+        private readonly GraphQuery _query = new();
+        private readonly ObjectField _catalog;
+        private readonly DropdownField _hosts;
+        private readonly DropdownField _area;
+        private readonly ToolbarSearchField _search;
+        private readonly Label _counter;
+        private readonly Label _zoom;
+        private readonly Label _mode;
+        private readonly Label _empty;
+        private readonly Label _progress;
+        private readonly ToolbarButton _issues;
+        private readonly VisualElement _create;
+        private readonly VisualElement _claims;
+        private readonly ToolbarToggle _freeze;
+        internal bool Frozen => _play && _freeze.value;
+        private readonly List<Guid> _ids = new();
+        private readonly Action<Guid> _switch;
+        private string _selected;
+        private bool _play;
+        internal GraphDocument Document { get; private set; }
+
+        internal GraphPanel(Action<SceneCatalogAsset> change, Action<Guid> switchHost, Action refresh)
+        {
+            _switch = switchHost;
+            AddToClassList("usg");
+            var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(
+                "Packages/com.siroio.uscenegraph/USceneGraph.Unity.Editor/SceneGraph.uss");
+            if (sheet) styleSheets.Add(sheet);
+
+            var top = this.Append(new Toolbar());
+            _mode = top.Line("編集");
+            _catalog = top.Append(new ObjectField
+            {
+                name = "catalog", objectType = typeof(SceneCatalogAsset), allowSceneObjects = false
+            });
+            _catalog.RegisterValueChangedCallback(e => change((SceneCatalogAsset)e.newValue));
+            _create = top.Append(new ToolbarButton(() =>
+                ProjectWindowUtil.CreateAsset(ScriptableObject.CreateInstance<SceneCatalogAsset>(), "SceneCatalog.asset"))
+                { text = "新規", tooltip = "Scene Catalog を作成" });
+            _hosts = top.Append(new DropdownField { name = "hosts" });
+            _hosts.RegisterValueChangedCallback(e =>
+            {
+                if (_hosts.index >= 0 && _hosts.index < _ids.Count) _switch(_ids[_hosts.index]);
+            });
+            _progress = top.Line("", "counter");
+            top.Part("spacer");
+            _freeze = top.Append(new ToolbarToggle { text = "表示を固定", name = "freeze",
+                tooltip = "グラフの更新だけを止めます。ゲームの進行には影響しません" });
+            _freeze.RegisterValueChangedCallback(e =>
+            {
+                _hosts.SetEnabled(!e.newValue && _ids.Count > 1);
+                if (!e.newValue) refresh();
+            });
+            _search = top.Append(new ToolbarSearchField
+                { name = "search", tooltip = "シーン、パス、保持者、理由、公開 ID を検索" });
+            var input = _search.Q<TextField>();
+            if (input != null) input.textEdition.placeholder = "シーン・保持者・理由";
+            _search.RegisterValueChangedCallback(e => Search(e.newValue));
+            top.Append(new ToolbarButton(() =>
+            {
+                _freeze.SetValueWithoutNotify(false);
+                refresh();
+            }) { name = "refresh", text = "再検査", tooltip = "最新の状態と参照フィールドを確認" });
+
+            var split = this.Append(new TwoPaneSplitView(1, 335, TwoPaneSplitViewOrientation.Horizontal));
+            split.style.flexGrow = 1;
+            var main = split.Part("main");
+            var bar = main.Append(new Toolbar());
+            _area = bar.Append(new DropdownField { name = "area" });
+            _area.RegisterValueChangedCallback(e =>
+            {
+                _query.Area = (GraphArea)Math.Max(0, _area.index);
+                ClearSearch();
+                Redraw(false, true);
+            });
+            Filter(bar, "必須依存", v => _query.Dependencies = v, "カタログで宣言した依存先");
+            Filter(bar, "参照", v => _query.References = v, "保存参照・Require・監視を表示。参照だけでは保持しません");
+            _claims = Filter(bar, "保持・予約", v => _query.Claims = v, "Run・Hold と成立前の予約を表示");
+            bar.Part("spacer");
+            _issues = bar.Append(new ToolbarButton(() =>
+                _area.index = _query.Area == GraphArea.Problems ? 0 : 3) { tooltip = "問題があるノードを表示" });
+            var viewport = main.Part("viewport");
+            _canvas = viewport.Append(new GraphCanvas(Select, value => _zoom.text = Mathf.RoundToInt(value * 100) + "%"));
+            _empty = viewport.Line("", "empty");
+            _empty.pickingMode = PickingMode.Ignore;
+            var bottom = main.Append(new Toolbar());
+            _counter = bottom.Line("", "counter");
+            bottom.Part("spacer");
+            _zoom = bottom.Line("100%");
+            bottom.Append(new ToolbarButton(() => _canvas.FrameSelection()) { text = "選択", tooltip = "選択を中央に表示" });
+            bottom.Append(new ToolbarButton(() => _canvas.FrameAll()) { text = "全体", tooltip = "全体に合わせる" });
+            bottom.Append(new ToolbarButton(_canvas.Arrange) { text = "整列", tooltip = "依存順に再配置" });
+            _inspector = split.Append(new GraphInspector(Select));
+        }
+
+        private Toggle Filter(VisualElement parent, string label, Action<bool> set, string tip)
+        {
+            var toggle = parent.Append(new Toggle { text = label, value = true, tooltip = tip });
+            toggle.RegisterValueChangedCallback(e =>
+            {
+                set(e.newValue);
+                Redraw(false, false);
+            });
+            return toggle;
+        }
+
+        internal void Mode(bool play, SceneCatalogAsset asset)
+        {
+            _play = play;
+            _mode.text = play ? "再生中" : "編集";
+            _freeze.SetValueWithoutNotify(false);
+            _freeze.style.display = play ? DisplayStyle.Flex : DisplayStyle.None;
+            _catalog.SetValueWithoutNotify(asset);
+            _catalog.style.display = _create.style.display = play ? DisplayStyle.None : DisplayStyle.Flex;
+            _hosts.style.display = _claims.style.display = play ? DisplayStyle.Flex : DisplayStyle.None;
+            _area.choices = new List<string> { "すべて", "選択の周辺", play ? "保持経路" : "依存経路", "問題のみ" };
+            _area.SetValueWithoutNotify(_area.choices[(int)_query.Area]);
+        }
+
+        internal void Hosts(IReadOnlyList<Guid> ids, Guid current)
+        {
+            if (!_ids.SequenceEqual(ids))
+            {
+                _ids.Clear();
+                _ids.AddRange(ids);
+                _hosts.choices = ids.Select((id, i) => $"Host {i + 1}   ·   {id.ToString("N").Substring(0, 8)}").ToList();
+            }
+            int index = _ids.IndexOf(current);
+            _hosts.SetValueWithoutNotify(index < 0 ? "Host 待機中" : _hosts.choices[index]);
+            _hosts.tooltip = current.ToString();
+            _hosts.SetEnabled(ids.Count > 1);
+        }
+
+        internal void Progress(string text) => _progress.text = text;
+        internal void Tick(double sinceSample) => _inspector.Tick(sinceSample);
+
+        internal void Display(GraphDocument doc, bool reset)
+        {
+            Document = doc;
+            if (reset)
+            {
+                _selected = null;
+                _query.Area = doc?.Scenes.Count > 60 ? GraphArea.Nearby : GraphArea.All;
+                _area.SetValueWithoutNotify(_area.choices[(int)_query.Area]);
+            }
+            if (doc?.Find(_selected) == null)
+                _selected = doc?.Scenes.Values.OrderByDescending(n => n.IsProblem)
+                    .ThenByDescending(n => n.State?.Owners.Count ?? 0)
+                    .ThenByDescending(n => n.Incoming.Count(e => e.Kind == Relation.Dependency))
+                    .ThenBy(n => n.Key, StringComparer.Ordinal).FirstOrDefault()?.Id;
+            Redraw(reset, false);
+        }
+
+        internal void Select(string id)
+        {
+            var node = Document?.Find(id);
+            if (node == null) return;
+            _selected = id;
+            if (!string.IsNullOrWhiteSpace(_query.Text) || _query.Area != GraphArea.All ||
+                _canvas.Q(id) == null)
+            {
+                ClearSearch();
+                if (_query.Area == GraphArea.Problems && !node.IsProblem)
+                {
+                    _query.Area = GraphArea.All;
+                    _area.SetValueWithoutNotify(_area.choices[0]);
+                }
+                Redraw(false, true);
+            }
+            else
+            {
+                _canvas.Highlight(node);
+                _inspector.Show(Document, node);
+            }
+        }
+
+        internal void Search(string text)
+        {
+            _query.Text = text ?? "";
+            _search.SetValueWithoutNotify(_query.Text);
+            Redraw(false, true);
+        }
+
+        private void ClearSearch()
+        {
+            _search.SetValueWithoutNotify("");
+            _query.Text = "";
+        }
+
+        private void Redraw(bool reset, bool fit)
+        {
+            var node = Document?.Find(_selected);
+            var plan = Document == null ? null : new GraphLayout(Document, _query, node);
+            if (plan?.Boxes.Count > 0)
+            {
+                if (node == null || !plan.Boxes.ContainsKey(node) || (fit && !string.IsNullOrWhiteSpace(_query.Text)))
+                    node = plan.First;
+                _selected = node.Id;
+            }
+            else node = null;
+            _canvas.Show(plan, _query, node, reset, fit);
+            _inspector.Show(Document, node);
+            int issues = Document?.Issues.Count ?? 0;
+            _issues.text = "問題  " + issues;
+            _issues.SetEnabled(issues > 0 || _query.Area == GraphArea.Problems);
+            bool empty = plan == null || plan.Boxes.Count == 0;
+            _empty.style.display = empty ? DisplayStyle.Flex : DisplayStyle.None;
+            _empty.text = Document == null ? _play ?
+                "UnitySceneHost の生成を待っています\nゲームからシーンを取得すると、ここに保持経路が表示されます。" :
+                "Scene Catalog を選択してください\n上部の「新規」から新しいカタログを作成できます。" :
+                Document.Scenes.Count == 0 ? "カタログの Scenes にシーンを追加してください。" :
+                "表示条件に一致するノードはありません。";
+            _counter.text = plan == null ? "" : plan.Omitted > 0 || plan.OmittedWires > 0 ?
+                $"表示外  ノード {plan.Omitted}  接続 {plan.OmittedWires}  (検索で絞り込み)" :
+                $"シーン {Document.Scenes.Count}    スコープ {Document.Scopes.Count}    接続 {plan.Edges.Count}";
+        }
+    }
+}

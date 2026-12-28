@@ -23,6 +23,53 @@ Entry                  有効な唯一のルート。SceneEntry と必要に応�
 - 最初の `Hold` を発行する前に、入口、ルート構造、公開設定、欠落スクリプト、Content 内の `MonoBehaviour.didAwake` を検査する。すでに走った `Awake` の副作用は取り消せない。Entry 自体の `Awake` や `OnEnable` にはゲーム処理を置かない。
 - `Hold` はゲーム用ルートを止めてシーンを保持する。Unity のロードは最後まで進め、`allowSceneActivation` を保留しない。シーン全体のライティング設定などへの影響はプロジェクト側で確認する。
 
+## Unity Editor の Scene Graph
+
+**Window → USceneGraph → Scene Graph** を開く。編集時はプロジェクトの宣言を表示し、再生中は実際の `UnitySceneHost` ごとに状態を表示する。グラフは権利の取得・返却を行わない。
+
+### 編集時の準備
+
+1. **Assets → Create → USceneGraph → Scene Catalog** で [SceneCatalogAsset](USceneGraph.Unity/SceneCatalogAsset.cs) を作る。グラフの「新規」からも作成できる。
+2. Inspector の `Scenes` に一意な `Key` とシーンアセットを指定する。`Requires` には直接必要なシーンのキーを入れる。たとえば `A` と `B` の両方に `Terrain` を指定する。シーンを移動した場合はアセットを再指定し、Build Scene List と照合する。
+3. グラフ上部でカタログを選ぶ。シーンが開かれていなくても [プレビューシーン](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/SceneManagement.EditorSceneManager.OpenPreviewScene.html) を使って順に検査する。編集中のシーンでは未保存の内容を使う。検査はシーンを保存しない。`ExecuteAlways` などの独自処理はプレビュー環境でも副作用が出ないようにする。
+4. ゲーム側から `new UnitySceneHost(catalog.Build())` に同じアセットを渡す。コードで `SceneCatalog` を作る構成でも、再生中のグラフは利用できる。実行中のホストには作成時の定義が使われる。
+
+シーンに保存するオブジェクト参照には [SerializedSceneRef<T>](USceneGraph.Unity/SerializedSceneRef.cs) を使う。たとえば次のフィールドを `A` に置き、Inspector で `Scene Key = B`、`Export Id = Door` と設定する。`B` の `SceneEntry.Objects` で `Door` を公開する。
+
+```csharp
+[SerializeField] private SerializedSceneRef<GameObject> destination = new();
+
+public IDisposable Watch(SceneScope owner)
+{
+    return owner.Observe(destination.Value,
+        door => { if (door.TryGet(out var value)) Debug.Log(value.name); },
+        () => Debug.Log("Door の公開が終了しました"));
+}
+```
+
+`System`、`UnityEngine`、`USceneGraph`、`USceneGraph.Unity` をインポートする。購読は返り値の `Dispose()` または所有スコープの終了で解除する。保存したフィールドや購読だけでは `B` はロードされない。
+
+### ポートの読み方
+
+[Unity の GraphView](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/Experimental.GraphView.GraphView.html) を使う。右側の出力ポートは要求や参照の種別、左側の入力ポートは利用元の名前を示す。ノードの移動と選択、ズーム、接続の描画、全体表示は Unity が担当する。`UnityEditor.Experimental.GraphView` への依存は Editor 専用の [GraphCanvas](USceneGraph.Unity.Editor/GraphCanvas.cs) と [GraphWire](USceneGraph.Unity.Editor/GraphWire.cs) に限定している。
+
+| グラフの表示 | 意味 |
+|---|---|
+| 必須 | 利用側から必須依存先への宣言。循環は USG001 と実経路で表示する |
+| `Run` / `Hold` | 発行済みの取得権、または親シーンが依存先に渡している要求。必須依存に需要があるときは「必須 Run」などのポート名で表示する |
+| 予約 | 取得が完了していない要求 |
+| 参照 / Require / 監視 | 保存した参照、現在の稼働で成功した `SceneActivation.Require<T>`、スコープの `Observe`。種別と型は詳細欄で確認する |
+
+- **解放されない理由**　対象を選んで「保持の理由」を開く。直接の保持数と起点の数は異なる。共有依存を経由するときは取得権・予約ごとに最短経路の一つを表示する。同じ起点から複数の経路があれば上部の「保持経路」で確認できる。停止・解放処理中や隔離中は、処理番号、経過時間、失敗した段階や例外も確認する。
+- **参照元の確認**　「利用元」「利用先」から移動できる。編集時の「参照元を開いて選択」は対象の GameObject を選択する。「必須依存も開く」は選択したシーンと推移的な必須依存を Additive で開く。編集中のシーンを残し、任意参照の先は追加しない。再生前には管理対象シーンを閉じ、Bootstrap を起点にする。
+- **移動・絞り込み**　ホイールでズーム、ノードをドラッグして配置し、「選択」「全体」で表示範囲を変更する。「整列」で依存順の初期配置に戻す。接続の定義はカタログや参照元の Inspector で変更する。キー、パス、保持理由、公開 ID で検索できる。60 シーンを超える場合は選択の周辺から始める。表示上限は 150 ノード、450 本。同種の線はまとめ、表示外の件数を下部に出す。検索と詳細欄は表示上限の影響を受けない。
+
+### 調査時の注意
+
+- 再生中は開いているウィンドウで約 0.2 秒ごとにホストを調べる。短い処理は「直近の履歴」で調べる。履歴は Core の設定容量内から対象の直近 16 件を表示する。「表示を固定」は表示だけを止める。「再検査」は固定を解除し、参照フィールドを読み直す。
+- 静的な検査対象はシーン内の MonoBehaviour に保存した `SerializedSceneRef<T>` と `SceneEntry.Objects`。実行中は実体の初回検査、検査済みの保存データ、現在の公開契約を使う。コードだけで公開する ID は再生中に確認する。動的に変更した参照フィールドは「再検査」で反映する。任意の C# 変数、文字列での検索、瞬間的なハンドルの貸し出しを網羅するものではない。
+- 表示中の操作時刻はサンプル時点の経過時間から補間する。ハンドルの有効性は利用時に `TryGet` で確認する。取得理由は診断表示と履歴に残るため、個人情報を含めない。
+
 ## 取得と返却
 
 次は検証用プロジェクトのパスを使った例。ゲームでは Bootstrap でセッションごとにホストを一つ作り、同じ `Runtime.Root` の子をワールドやクエストに渡す。
@@ -115,4 +162,4 @@ public sealed class AudioController : SceneController
 - 解放できない場合は `SceneCleanupException` を受け取る。最後のシーンを解放しようとした場合など、原因を取り除き `CanRetryCleanup` と対象世代を確認してから `await host.Runtime.RetryCleanupAsync(id)` を呼ぶ。
 - 通常終了時には `await host.DisposeAsync()` で回収を待つ。再生停止時にも古い所有権を閉じるが、終了時の非同期フックの完了には明示的な終了処理が必要。
 
-Navigation、ストリーミング範囲の決定、Editor グラフ、Addressables はこのパッケージの現時点の範囲外。
+Navigation、ストリーミング範囲の決定、Addressables はこのパッケージの現時点の範囲外。

@@ -13,7 +13,7 @@ namespace USceneGraph.Unity
     {
         private static readonly Dictionary<string, UnitySceneInstance> Loading = new(StringComparer.Ordinal);
         private static readonly Dictionary<Scene, UnitySceneInstance> Loaded = new();
-        private static readonly List<WeakReference<SceneRuntime>> Runtimes = new();
+        private static readonly List<WeakReference<UnitySceneHost>> Hosts = new();
         private static int _mainThread;
         private static int _session;
         private readonly int _createdIn = _session;
@@ -42,17 +42,28 @@ namespace USceneGraph.Unity
 
             // Enter Play Mode may keep the managed domain alive. Retire old scopes even if
             // gameplay didn't shut down explicitly. Unity itself owns physical teardown now.
-            foreach (var weak in Runtimes)
-                if (weak.TryGetTarget(out var runtime) && runtime.Root.IsOpen)
-                    Retire(runtime);
-            Runtimes.Clear();
+            foreach (var weak in Hosts)
+                if (weak.TryGetTarget(out var host) && host.Runtime.Root.IsOpen)
+                    Retire(host.Runtime);
+            Hosts.Clear();
         }
 
-        internal static void Track(SceneRuntime runtime)
+        internal static void Track(UnitySceneHost host)
         {
-            Runtimes.RemoveAll(weak => !weak.TryGetTarget(out var target) || !target.Root.IsOpen);
-            Runtimes.Add(new WeakReference<SceneRuntime>(runtime));
+            Hosts.RemoveAll(weak => !weak.TryGetTarget(out var target) || target.Runtime.IsRetired);
+            Hosts.Add(new WeakReference<UnitySceneHost>(host));
         }
+
+#if UNITY_EDITOR
+        // The caller keeps these references only for one poll. Never retain a game session in a window.
+        internal static void CollectHosts(List<UnitySceneHost> hosts)
+        {
+            if (_mainThread == 0 || !Application.isPlaying) return;
+            CheckThread();
+            foreach (var weak in Hosts)
+                if (weak.TryGetTarget(out var host) && !host.Runtime.IsRetired) hosts.Add(host);
+        }
+#endif
 
         private static async void Retire(SceneRuntime runtime)
         {

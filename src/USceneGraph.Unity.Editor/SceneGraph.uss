@@ -1,0 +1,21 @@
+.usg { flex-grow: 1; background-color: var(--unity-colors-default-background); }
+.usg #catalog, .usg #hosts { width: 210px; min-width: 100px; }
+.usg #area { width: 114px; margin-left: 0; }
+.usg #search { width: 190px; min-width: 100px; }
+.usg .spacer { flex-grow: 1; }
+.usg .counter { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.usg .main { min-width: 440px; }
+.usg .viewport { flex-grow: 1; min-height: 0; }
+.usg .empty {
+    position: absolute; top: 0; bottom: 0; left: 0; right: 0;
+    -unity-text-align: middle-center;
+    white-space: normal;
+}
+.usg .heading { -unity-font-style: bold; }
+.usg .inspector { min-width: 270px; padding: 5px; }
+.usg .inspector .unity-label { white-space: normal; }
+.usg .inspector .unity-foldout { margin-top: 6px; }
+.usg .inspector .row { flex-direction: row; align-items: center; flex-wrap: wrap; }
+.usg .inspector .row .unity-button { max-width: 100%; white-space: normal; }
+.usg .inspector .reason-path { flex-grow: 1; }
+.usg .inspector .detail { margin-bottom: 5px; }

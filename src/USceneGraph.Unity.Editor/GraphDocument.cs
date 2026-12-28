@@ -1,0 +1,250 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine.SceneManagement;
+
+namespace USceneGraph.Unity.Editor
+{
+    internal enum Relation { Dependency, Serialized, Read, Observe, Lease }
+
+    internal sealed class GraphEdge
+    {
+        internal GraphNode From;
+        internal GraphNode To;
+        internal Relation Kind;
+        internal SceneDemand Demand;
+        internal bool Pending;
+        internal bool Invalid;
+        internal bool Unverified;
+        internal string ExportId;
+        internal string Contract;
+        internal SceneLocation Location;
+
+        internal bool IsReference => Kind == Relation.Serialized || Kind == Relation.Observe || Kind == Relation.Read;
+        internal string Label => Demand != null ? (Pending ? "予約 " : "") + Demand.Mode :
+            Kind == Relation.Dependency ? "必須" : Kind == Relation.Observe ? "監視  " + ExportId : ExportId;
+    }
+
+    internal sealed class GraphNode
+    {
+        internal string Key;
+        internal string Path;
+        internal long? ScopeId;
+        internal bool Missing;
+        internal IndexedScene Index;
+        internal SceneSnapshot State;
+        internal readonly List<GraphEdge> Incoming = new();
+        internal readonly List<GraphEdge> Outgoing = new();
+        internal readonly List<string> Problems = new();
+        internal readonly List<SceneExportInfo> Exports = new();
+        internal string Id => ScopeId.HasValue ? "scope/" + ScopeId : "scene/" + Key;
+        internal bool IsScope => ScopeId.HasValue;
+        internal bool IsProblem => Problems.Count != 0 || State?.IsIsolated == true;
+        internal bool IsPresent => State != null && (State.Phase != ScenePhase.Absent || State.Pending.Count > 0);
+
+        internal bool Matches(string query)
+        {
+            bool Contains(string text) => text?.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+            return string.IsNullOrEmpty(query) || Contains(Key) || Contains(Path) ||
+                Incoming.Concat(Outgoing).Any(e => Contains(e.Demand?.Reason) || Contains(e.ExportId)) ||
+                Exports.Any(e => Contains(e.ExportId)) || Index?.Exports.Exists(e => Contains(e.Id)) == true ||
+                Problems.Any(Contains);
+        }
+    }
+
+    // This projection is deliberately non-authoritative. Never infer a lease from a reference or history.
+    internal sealed class GraphDocument
+    {
+        internal readonly Dictionary<string, GraphNode> Scenes = new(StringComparer.Ordinal);
+        internal readonly Dictionary<long, GraphNode> Scopes = new();
+        internal readonly List<GraphEdge> Edges = new();
+        internal readonly List<string> Issues = new();
+        private readonly HashSet<string> _issueSet = new(StringComparer.Ordinal);
+        internal SceneRuntimeSnapshot Sample { get; private set; }
+        internal IEnumerable<GraphNode> Nodes => Scopes.Values.Concat(Scenes.Values);
+        internal GraphNode Find(string id)
+        {
+            if (id == null) return null;
+            if (id.StartsWith("scene/", StringComparison.Ordinal))
+                return Scenes.TryGetValue(id.Substring(6), out var node) ? node : null;
+            return id.StartsWith("scope/", StringComparison.Ordinal) && long.TryParse(id.Substring(6), out long key) &&
+                Scopes.TryGetValue(key, out var scope) ? scope : null;
+        }
+
+        private GraphNode Scene(string key)
+        {
+            key = string.IsNullOrWhiteSpace(key) ? "(missing key)" : key;
+            if (!Scenes.TryGetValue(key, out var node))
+            {
+                node = new GraphNode { Key = key, Path = "", Missing = true };
+                Scenes.Add(key, node);
+            }
+            return node;
+        }
+
+        private GraphNode Scope(long id, string path)
+        {
+            if (Scopes.TryGetValue(id, out var node)) return node;
+            node = new GraphNode { Key = path.Substring(path.LastIndexOf('/') + 1), Path = path, ScopeId = id };
+            Scopes.Add(id, node);
+            return node;
+        }
+
+        private GraphEdge Connect(GraphNode from, GraphNode to, Relation kind)
+        {
+            var edge = new GraphEdge { From = from, To = to, Kind = kind };
+            Edges.Add(edge);
+            from.Outgoing.Add(edge);
+            to.Incoming.Add(edge);
+            return edge;
+        }
+
+        private void Problem(GraphNode node, string message)
+        {
+            if (node != null && !node.Problems.Contains(message)) node.Problems.Add(message);
+            if (_issueSet.Add(message)) Issues.Add(message);
+        }
+
+        internal static GraphDocument Authoring(SceneCatalogAsset asset, IReadOnlyDictionary<string, IndexedScene> index)
+        {
+            var doc = new GraphDocument();
+            if (!asset) return doc;
+            var entries = asset.scenes ?? Array.Empty<SceneCatalogAsset.Entry>();
+            for (int i = 0; i < entries.Length; i++)
+            {
+                var entry = entries[i];
+                if (entry == null || string.IsNullOrWhiteSpace(entry.key))
+                {
+                    doc.Problem(null, $"USG009  scenes[{i}] のキーが空です");
+                    continue;
+                }
+                var node = doc.Scene(entry.key);
+                if (!node.Missing)
+                {
+                    doc.Problem(node, "USG009  キーの重複  " + entry.key);
+                    continue;
+                }
+                node.Missing = false;
+                node.Path = entry.assetPath ?? "";
+                var buildIndex = node.Path.Length > 0 ? SceneUtility.GetBuildIndexByScenePath(node.Path) : -1;
+                if (buildIndex < 0 || SceneUtility.GetScenePathByBuildIndex(buildIndex) != node.Path)
+                    doc.Problem(node, $"{node.Key}  Scene List に未登録  {node.Path}");
+                foreach (var key in entry.requires ?? Array.Empty<string>())
+                    doc.Connect(node, doc.Scene(key), Relation.Dependency);
+            }
+
+            try { asset.Build(); }
+            catch (SceneCatalogException error)
+            {
+                foreach (var issue in error.Issues)
+                {
+                    var message = issue.ToString();
+                    doc.Problem(null, message);
+                    GraphNode last = null;
+                    foreach (var key in issue.Path)
+                    {
+                        var node = doc.Scene(key.Value);
+                        doc.Problem(node, message);
+                        if (last != null)
+                            foreach (var edge in last.Outgoing.Where(e => e.To == node)) edge.Invalid = true;
+                        last = node;
+                    }
+                }
+            }
+            catch (ArgumentException error) { doc.Problem(null, "USG009  " + error.Message); }
+
+            doc.AttachIndex(index);
+            return doc;
+        }
+
+        internal static GraphDocument Live(SceneRuntimeSnapshot sample, IReadOnlyDictionary<string, IndexedScene> index)
+        {
+            var doc = new GraphDocument { Sample = sample };
+            foreach (var key in sample.Catalog.LoadOrder)
+            {
+                var definition = sample.Catalog[key];
+                var node = doc.Scene(key.Value);
+                node.Missing = false;
+                node.Path = definition.AssetId;
+                node.State = sample.Scenes[key];
+                foreach (var child in definition.Requires)
+                    doc.Connect(node, doc.Scene(child.Value), Relation.Dependency);
+            }
+            foreach (var export in sample.Exports)
+                doc.Scene(export.InstanceId.Key.Value).Exports.Add(export);
+
+            foreach (var node in doc.Scenes.Values)
+            {
+                foreach (var owner in node.State.Owners) doc.AddDemand(node, owner, false);
+                foreach (var request in node.State.Pending) doc.AddDemand(node, request, true);
+                if (node.State.IsIsolated)
+                    doc.Problem(node, node.Key + "  隔離中  " + node.State.LastFailure?.InnerException?.Message);
+            }
+            foreach (var usage in sample.References)
+            {
+                var from = usage.Source.HasValue ? doc.Scene(usage.Source.Value.Key.Value)
+                    : doc.Scope(usage.ScopeId.Value, usage.OwnerPath);
+                var edge = doc.Connect(from, doc.Scene(usage.Target.Value),
+                    usage.Source.HasValue ? Relation.Read : Relation.Observe);
+                edge.ExportId = usage.ExportId;
+                edge.Contract = usage.Contract.FullName;
+            }
+            doc.AttachIndex(index);
+            return doc;
+        }
+
+        private void AddDemand(GraphNode node, SceneDemand demand, bool pending)
+        {
+            GraphEdge edge;
+            if (demand.Parent.HasValue)
+            {
+                var parent = Scene(demand.Parent.Value.Key.Value);
+                edge = node.Incoming.First(e => e.Kind == Relation.Dependency && e.From == parent);
+            }
+            else edge = Connect(Scope(demand.ScopeId.Value, demand.OwnerPath), node, Relation.Lease);
+            edge.Demand = demand;
+            edge.Pending = pending;
+        }
+
+        private void AttachIndex(IReadOnlyDictionary<string, IndexedScene> index)
+        {
+            var known = Scenes.Values.Where(n => !n.Missing).ToArray();
+            foreach (var node in known)
+                if (index.TryGetValue(node.Path, out var info))
+                {
+                    node.Index = info;
+                    foreach (var message in info.Errors) Problem(node, node.Key + "  " + message);
+                }
+
+            foreach (var node in known)
+            {
+                if (node.Index == null) continue;
+                foreach (var link in node.Index.References)
+                {
+                    var target = Scene(link.Key);
+                    var edge = Connect(node, target, Relation.Serialized);
+                    edge.ExportId = link.Id;
+                    edge.Contract = link.Contract;
+                    edge.Location = link.Location;
+                    string error = null;
+                    var saved = target.Index?.Exports.Find(e => e.Id == link.Id);
+                    var active = target.Exports.Find(e => e.ExportId == link.Id);
+                    var declaredType = active?.Contract.FullName ?? saved?.Contract;
+                    if (target.Missing || string.IsNullOrWhiteSpace(link.Id)) error = "参照先が不明です";
+                    else if (declaredType != null && declaredType != link.Contract)
+                        error = $"型が異なります  {link.Contract} / {declaredType}";
+                    else if (declaredType == null)
+                    {
+                        if (target.Index != null && !target.Index.HasController) error = "公開 ID がありません";
+                        else edge.Unverified = true;
+                    }
+                    if (error == null) continue;
+                    edge.Invalid = true;
+                    Problem(node, $"{node.Key} → {target.Key}/{link.Id}  {error}");
+                }
+            }
+            foreach (var node in Scenes.Values.Where(n => n.Missing))
+                Problem(node, "未登録のシーン  " + node.Key);
+        }
+    }
+}

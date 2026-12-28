@@ -2,6 +2,7 @@
   "name": "USceneGraph.Unity.Editor",
   "rootNamespace": "USceneGraph.Unity.Editor",
   "references": [
+    "USceneGraph.Core",
     "USceneGraph.Unity"
   ],
   "includePlatforms": [
