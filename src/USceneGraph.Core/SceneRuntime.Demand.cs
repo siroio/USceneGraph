@@ -1,0 +1,133 @@
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace USceneGraph
+{
+    public sealed partial class SceneRuntime
+    {
+        // A release only waits for the work that its own reduction in demand triggered.
+        // One batch can fan out across a diamond and can finish before a sibling releases.
+        private sealed class Cleanup
+        {
+            internal readonly SceneScope Scope;
+            internal readonly TaskCompletionSource<bool>? Completion;
+            internal int Outstanding = 1;
+
+            internal Cleanup(SceneScope scope, TaskCompletionSource<bool>? completion)
+            {
+                Scope = scope;
+                Completion = completion;
+                scope.Returning++;
+            }
+        }
+
+        private sealed class CleanupPath
+        {
+            internal readonly Cleanup Batch;
+            internal readonly SceneKey Key;
+            internal readonly CleanupPath? Parent;
+
+            internal CleanupPath(Cleanup batch, SceneKey key, CleanupPath? parent = null)
+            {
+                Batch = batch;
+                Key = key;
+                Parent = parent;
+            }
+
+            internal CleanupPath Retain()
+            {
+                Batch.Outstanding++;
+                return this;
+            }
+        }
+
+        private void Drop(Node node, SceneMode mode, SceneScope scope, TaskCompletionSource<bool>? completion)
+        {
+            var cause = new CleanupPath(new Cleanup(scope, completion), node.Id.Key);
+            ChangeDemand(node, mode, SceneMode.None, cause);
+            Finish(cause);
+        }
+
+        private void Finish(CleanupPath? cause)
+        {
+            if (cause == null || --cause.Batch.Outstanding > 0) return;
+            var batch = cause.Batch;
+            batch.Scope.Returning--;
+            if (batch.Completion != null) _effects.Enqueue(() => batch.Completion.TrySetResult(true));
+            if (batch.Scope.Closing) _closing.Enqueue(batch.Scope);
+        }
+
+        private void ChangeDemand(Node node, SceneMode from, SceneMode to, CleanupPath? cause)
+        {
+            ApplyDemand(node, from, to, cause);
+            Propagate(node, cause);
+        }
+
+        private void ApplyDemand(Node node, SceneMode from, SceneMode to, CleanupPath? cause)
+        {
+            var old = node.Target;
+            if (from == SceneMode.Run) node.Runs--;
+            if (from == SceneMode.Hold) node.Holds--;
+            if (to == SceneMode.Run) node.Runs++;
+            if (to == SceneMode.Hold) node.Holds++;
+            Mark(node);
+
+            var next = node.Target;
+            if (next < old)
+            {
+                if (old == SceneMode.Run && node.Phase is ScenePhase.Starting or ScenePhase.Active)
+                    node.StopOwner ??= cause?.Retain();
+                if (next == SceneMode.None && node.Phase is ScenePhase.Loading or ScenePhase.Held
+                        or ScenePhase.Starting or ScenePhase.Active or ScenePhase.Stopping)
+                    node.UnloadOwner ??= cause?.Retain();
+            }
+            else if (next > old)
+            {
+                // A new claim can prevent planned cleanup, but cannot interrupt an issued operation.
+                if (node.Phase != ScenePhase.Unloading)
+                {
+                    Finish(node.UnloadOwner);
+                    node.UnloadOwner = null;
+                }
+                if (next == SceneMode.Run && node.Phase != ScenePhase.Stopping)
+                {
+                    Finish(node.StopOwner);
+                    node.StopOwner = null;
+                }
+            }
+        }
+
+        private static SceneMode RequiredBy(Node node) => node.Phase switch
+        {
+            ScenePhase.Starting or ScenePhase.Active or ScenePhase.Stopping => SceneMode.Run,
+            ScenePhase.Unloading or ScenePhase.Quarantined => SceneMode.Hold,
+            ScenePhase.Held or ScenePhase.Loading when node.Target == SceneMode.None => SceneMode.Hold,
+            _ => node.Target
+        };
+
+        // Visit only changed edges. A physical parent contributes exactly once, independent
+        // of the number of external leases and of the number of paths to this parent.
+        private readonly Queue<(Node Node, CleanupPath? Cause)> _propagation = new();
+
+        private void Propagate(Node root, CleanupPath? cause)
+        {
+            _propagation.Enqueue((root, cause));
+            while (_propagation.Count > 0)
+            {
+                var (parent, path) = _propagation.Dequeue();
+                var next = RequiredBy(parent);
+                var previous = parent.Forwarded;
+                if (next == previous) continue;
+                parent.Forwarded = next;
+                foreach (var child in parent.Dependencies)
+                {
+                    if (next == SceneMode.None) child.Parents.Remove(parent);
+                    else if (previous == SceneMode.None) child.Parents.Add(parent);
+                    var step = path == null ? null : new CleanupPath(path.Batch, child.Id.Key, path);
+                    ApplyDemand(child, previous, next, step);
+                    _propagation.Enqueue((child, step));
+                }
+            }
+        }
+    }
+}

@@ -43,10 +43,10 @@
 
 **Interfaces**　Task 1 のカタログから `new SceneRuntime(SceneCatalog catalog, ISceneLoader loader, SceneRuntimeOptions? options = null)` を作る。`SceneScope Root`、`SceneScope CreateChild(string name)`、`Task<SceneLease> AcquireAsync(SceneKey key, SceneMode mode, string reason, CancellationToken token = default)`、`ValueTask DisposeAsync()`、`SceneSnapshot Explain(SceneKey key)` を提供する。`ISceneLoader.LoadAsync(SceneLoadRequest request, CancellationToken token)` は `Task<ISceneInstance>` を返す。
 
-- [ ] `OwnershipTests` に S1〜S3 と親スコープ終了を追加。`SharedTerrain` では `Assert.AreEqual(2, runtime.Explain(terrain).Owners.Count)`、最後の Hold 返却後は Absent を検査。`CancelAndRejoin` と `ReacquireDuringUnload` では手動完了前後に要求を入れる。
-- [ ] `dotnet test tests/USceneGraph.Core.Tests -c Release --filter FullyQualifiedName~OwnershipTests` で未実装の取得を検出する。
-- [ ] 単一のイベント処理、ロード枠、直接依存のモード伝播、停止と解放を待つ返却、スコープ終了、ローダーの実体管理を実装。ユーザー処理の実行中にロックを保持しない。
-- [ ] 全件確認後に `feat: coordinate asynchronous scene leases and hierarchical ownership` でコミットする。
+- [x] `OwnershipTests` に S1〜S3 と親スコープ終了を追加。`SharedTerrain` では `Assert.AreEqual(2, runtime.Explain(terrain).Owners.Count)`、最後の Hold 返却後は Absent を検査。`CancelAndRejoin` と `ReacquireDuringUnload` では手動完了前後に要求を入れる。
+- [x] `dotnet test tests/USceneGraph.Core.Tests -c Release --filter FullyQualifiedName~OwnershipTests` で未実装の取得を検出する。
+- [x] 単一のイベント処理、ロード枠、直接依存のモード伝播、停止と解放を待つ返却、スコープ終了、ローダーの実体管理を実装。ユーザー処理の実行中にロックを保持しない。
+- [x] 全件確認後に `feat: coordinate asynchronous scene leases and hierarchical ownership` でコミットする。
 
 ### Task 3: 失敗の伝播、隔離、外部消失
 

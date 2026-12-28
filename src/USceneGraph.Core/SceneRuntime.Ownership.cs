@@ -1,0 +1,164 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace USceneGraph
+{
+    public sealed partial class SceneRuntime
+    {
+        internal sealed class Request
+        {
+            internal readonly TaskCompletionSource<SceneLease> Completion =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal readonly SceneScope Scope;
+            internal readonly SceneKey Key;
+            internal readonly SceneMode Mode;
+            internal readonly string Reason;
+            internal readonly CancellationToken Token;
+            internal CancellationTokenRegistration Registration;
+            internal long Id;
+
+            internal Request(SceneScope scope, SceneKey key, SceneMode mode, string reason, CancellationToken token)
+            {
+                Scope = scope;
+                Key = key;
+                Mode = mode;
+                Reason = reason;
+                Token = token;
+            }
+        }
+
+        internal SceneScope CreateChild(SceneScope parent, string name)
+        {
+            if (string.IsNullOrWhiteSpace(name) || name.Contains("/"))
+                throw new ArgumentException("A scope name must be a single path component.", nameof(name));
+            lock (_gate)
+            {
+                if (!parent.IsOpen) throw new ObjectDisposedException(parent.Path);
+                var child = new SceneScope(this, parent, name, ++_lastScope);
+                parent.Children.Add(child);
+                return child;
+            }
+        }
+
+        internal Task<SceneLease> AcquireAsync(SceneScope owner, SceneKey key, SceneMode mode, string reason,
+            CancellationToken token)
+        {
+            if (!_nodes.ContainsKey(key)) throw new ArgumentException("Unknown scene " + key, nameof(key));
+            if (mode != SceneMode.Hold && mode != SceneMode.Run) throw new ArgumentOutOfRangeException(nameof(mode));
+            if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Supply an acquisition reason.", nameof(reason));
+            if (token.IsCancellationRequested) return Task.FromCanceled<SceneLease>(token);
+            var request = new Request(owner, key, mode, reason, token);
+            Post(() =>
+            {
+                if (!owner.IsOpen)
+                {
+                    request.Completion.TrySetException(new ObjectDisposedException(owner.Path));
+                    return;
+                }
+                if (token.IsCancellationRequested)
+                {
+                    request.Completion.TrySetCanceled(token);
+                    return;
+                }
+
+                var node = _nodes[key];
+                request.Id = ++_lastRequest;
+                owner.Waiting.Add(request);
+                node.Pending.Add(request);
+                if (token.CanBeCanceled)
+                    request.Registration = token.Register(() => Post(() => Cancel(request)));
+                ChangeDemand(node, SceneMode.None, mode, null);
+            });
+            return request.Completion.Task;
+        }
+
+        private static void Detach(Node node, Request request)
+        {
+            node.Pending.Remove(request);
+            request.Scope.Waiting.Remove(request);
+        }
+
+        private void Grant(Node node, Request request)
+        {
+            if (!request.Scope.IsOpen)
+            {
+                Cancel(request);
+                return;
+            }
+            // The demand is transferred, never subtracted and re-added.
+            Detach(node, request);
+            var lease = new SceneLease(request.Scope, node.Id, request.Id, ++_lastLease,
+                request.Mode == SceneMode.Run ? node.ActivationId : 0, request.Mode, request.Reason);
+            node.Leases.Add(lease);
+            request.Scope.Leases.Add(lease);
+            _effects.Enqueue(() =>
+            {
+                request.Registration.Dispose();
+                request.Completion.TrySetResult(lease);
+            });
+        }
+
+        private void Cancel(Request request, Exception? failure = null)
+        {
+            var node = _nodes[request.Key];
+            if (!node.Pending.Contains(request)) return;
+            Detach(node, request);
+            _effects.Enqueue(() =>
+            {
+                request.Registration.Dispose();
+                if (failure != null) request.Completion.TrySetException(failure);
+                else request.Completion.TrySetCanceled(request.Token.IsCancellationRequested
+                    ? request.Token : new CancellationToken(true));
+            });
+            Drop(node, request.Mode, request.Scope, null);
+        }
+
+        internal void Release(SceneLease lease) => Post(() => Return(lease));
+
+        private void Return(SceneLease lease)
+        {
+            if (!lease.Owner.Leases.Remove(lease)) return;
+            lease.Invalidate();
+            var node = _nodes[lease.InstanceId.Key];
+            node.Leases.Remove(lease);
+            _effects.Enqueue(() => CancelLifetime(lease.Source));
+            Drop(node, lease.Mode, lease.Owner, lease.Completion);
+        }
+
+        internal void Close(SceneScope scope) => Post(() =>
+        {
+            var descendants = new System.Collections.Generic.Stack<SceneScope>();
+            descendants.Push(scope);
+            while (descendants.Count > 0)
+            {
+                var current = descendants.Pop();
+                if (current.Closing) continue;
+                current.Invalidate();
+                current.Closing = true;
+                foreach (var child in current.Children) descendants.Push(child);
+                foreach (var request in current.Waiting.ToArray()) Cancel(request);
+                _closing.Enqueue(current);
+            }
+        });
+
+        private void ContinueClose(SceneScope scope)
+        {
+            if (scope.Children.Count > 0 || scope.Closed) return;
+            if (!scope.Releasing)
+            {
+                scope.Releasing = true;
+                foreach (var lease in scope.Leases.ToArray()) Return(lease);
+            }
+            if (scope.Returning > 0) return;
+            if (scope.Parent != null)
+            {
+                scope.Parent.Children.Remove(scope);
+                if (scope.Parent.Closing) _closing.Enqueue(scope.Parent);
+            }
+            scope.Closed = true;
+            _effects.Enqueue(() => scope.Completion.TrySetResult(true));
+        }
+    }
+}
