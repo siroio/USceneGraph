@@ -4,6 +4,7 @@
   "references": [
     "USceneGraph.Core",
     "USceneGraph.Unity",
+    "USceneGraph.Unity.Editor",
     "USceneGraph.Fixtures"
   ],
   "includePlatforms": [

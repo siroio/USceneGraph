@@ -36,6 +36,34 @@ namespace USceneGraph.Tests
             EditorSceneManager.OpenScene(Paths.Bootstrap);
         }
 
+        public static void CreateGraphAssets()
+        {
+            if (!Application.isBatchMode) throw new System.InvalidOperationException("Use a clean batch Editor.");
+            if (!File.Exists(Paths.GraphCatalog))
+            {
+                var catalog = ScriptableObject.CreateInstance<SceneCatalogAsset>();
+                var source = Paths.Catalog();
+                catalog.scenes = new[] { "A", "B", "Terrain", "Audio" }.Select(key =>
+                    new SceneCatalogAsset.Entry(key, source[key].AssetId,
+                        source[key].Requires.Select(dep => dep.Value).ToArray())).ToArray();
+                AssetDatabase.CreateAsset(catalog, Paths.GraphCatalog);
+                AssetDatabase.SaveAssets();
+            }
+
+            var scene = EditorSceneManager.OpenScene(Paths.East);
+            var door = scene.GetRootGameObjects().Single().transform.Find("Content/Door").gameObject;
+            if (!door.GetComponent<DoorLink>())
+            {
+                var link = new SerializedObject(door.AddComponent<DoorLink>());
+                var destination = link.FindProperty("destination");
+                destination.FindPropertyRelative("sceneKey").stringValue = "B";
+                destination.FindPropertyRelative("exportId").stringValue = "Door";
+                link.ApplyModifiedPropertiesWithoutUndo();
+                if (!EditorSceneManager.SaveScene(scene)) throw new IOException(Paths.East);
+            }
+            EditorSceneManager.OpenScene(Paths.Bootstrap);
+        }
+
         private static void CreateEntry(string path)
         {
             var entry = new GameObject("Entry", typeof(SceneEntry));

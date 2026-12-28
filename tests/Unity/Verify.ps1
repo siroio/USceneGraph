@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [string]$UnityCli = 'unity',
-    [switch]$WindowsPlayer
+    [switch]$WindowsPlayer,
+    [switch]$CaptureGraphs
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,7 +17,12 @@ Write-Output "Reports in $reports"
 foreach ($mode in @('EditMode', 'PlayMode')) {
     $xml = Join-Path $reports "$mode.xml"
     $log = Join-Path $reports "$mode.log"
-    & $UnityCli test $project --mode $mode --output $xml --timeout 420 -- -nographics -logFile $log
+    if ($CaptureGraphs -and $mode -eq 'EditMode') {
+        $started = [DateTime]::UtcNow
+        & $UnityCli test $project --mode $mode --output $xml --timeout 420 -- -usgCaptureGraphs -logFile $log
+    } else {
+        & $UnityCli test $project --mode $mode --output $xml --timeout 420 -- -nographics -logFile $log
+    }
     $exitCode = $LASTEXITCODE
     if (!(Test-Path -LiteralPath $xml)) { throw "Missing $mode report. See $log" }
     [xml]$results = Get-Content -LiteralPath $xml -Raw -Encoding utf8
@@ -31,6 +37,13 @@ foreach ($mode in @('EditMode', 'PlayMode')) {
         throw "$mode failed. See $xml and $log"
     }
     Select-String -LiteralPath $log -Pattern '^USG-TEST' | ForEach-Object Line
+    if ($CaptureGraphs -and $mode -eq 'EditMode') {
+        foreach ($view in @('edit', 'live', 'held', 'released', 'blocked')) {
+            $file = Get-Item -LiteralPath (Join-Path $output "graph-$view.png")
+            if ($file.Length -eq 0 -or $file.LastWriteTimeUtc -lt $started) { throw "Missing graph capture for $view" }
+            Write-Output $file.FullName
+        }
+    }
 }
 
 if (!$WindowsPlayer) { return }

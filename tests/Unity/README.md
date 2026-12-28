@@ -15,9 +15,28 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 
 # Windows での全試験と StandaloneWindows64 のビルド・実行
 ./tests/Unity/Verify.ps1 -WindowsPlayer
+
+# グラフィックスを有効にしてグラフの操作と描画も検証
+./tests/Unity/Verify.ps1 -CaptureGraphs
 ```
 
 [Verify.ps1](Verify.ps1) はリポジトリ配下の `artifacts/unity/reports-<UTC時刻>/` に NUnit XML とログを出力する。テスト実行が 0 件、失敗、スキップのいずれかであれば失敗とする。Windows 版はビルドサポートが必要。作成した Player を `-batchmode -nographics -usgSmoke` で起動し、終了コード 0 と `USG-TEST PASS` の両方を検査する。Player はテスト専用で、ゲーム側のパッケージに含めない。
+
+## Scene Graph を操作する
+
+1. **Window → USceneGraph → Scene Graph** で [Town.asset](Assets/Scenes/Town.asset) を選ぶ。`A` の出力「必須」が `Terrain` に、「参照 Door」が `B` に接続されていることを確認する。「利用先」から `Entry/Content/Door` の [DoorLink.destination](Assets/Fixtures/DoorLink.cs) をたどれる。
+2. 「必須依存も開く」を試すと `A` と `Terrain` が追加で開く。再生時は管理シーンが既にロードされていないよう、`Bootstrap.unity` だけを開いた状態に戻す。
+3. Play に入り、**Tools → USceneGraph Demo** の各項目を順に実行する。`Terrain` の「保持の理由」と `A` の監視数を確認する。[デモ](Assets/Editor/OwnershipDemo.cs) と [メニューの自動試験](Assets/Tests/Editor/GraphDemoTests.cs) はこのプロジェクトだけに含める。
+
+| 操作 | Terrain の状態 | 保持の理由 |
+|---|---|---|
+| 1 Start | Active | World → A、Quest → A、Map → B の 3 件。直接の保持元は A と B |
+| 2 Release World | Active | A は Hold に移り、B が Run を要求し続ける |
+| 3 Release Map | Held | Quest → A → Terrain だけが残る |
+| 4 Release Quest | Absent | HUD の監視を残して A と地形が解放される。Audio は Active |
+| 5 Stop | ホスト終了 | Audio も解放される |
+
+`-CaptureGraphs` はグラフィックスデバイスが必要。[ウィンドウ試験](Assets/Tests/Editor/GraphWindowTests.cs) は実際の EditorWindow を開いて Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。加えて [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,held,released,blocked}.png` に出力する。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
 
 ## 実際に読み込むシーン
 
@@ -57,6 +76,8 @@ A の所有者は 3 件でも、Terrain に対する A の要求は 1 件。A �
 | 実体の識別 | [識別試験](Assets/Tests/PlayMode/IdentityTests.cs) で不正なパス、外部ロードとの競合、同じアセットの別実体、早過ぎる Awake を検出する |
 | W1・W3 | [再稼働](Assets/Tests/PlayMode/AdditiveTests.cs) と [境界往復](Assets/Tests/PlayMode/RepeatedLoadsTests.cs) で 100 周、各周 3 回の再稼働を実行。ロードと解放が各 301 回、扉の公開と失効が各 400 回。各周で区画・地形の権利と待機要求、扉の購読を回収する |
 | E5 | [編集と再生](Assets/Tests/Editor/AuthoringTests.cs) でマルチシーン編集とドメインリロードなしの連続再生を確認。通常の Play Mode と Player でも初回 Run 前の Awake は 0 回。編集用の有効状態を変えない |
+| 依存と参照 | [保存データの検査](Assets/Tests/Editor/SceneIndexTests.cs)、[必須循環・参照型の診断](Assets/Tests/Editor/GraphDocumentTests.cs)、[大規模カタログの表示](Assets/Tests/Editor/GraphLayoutTests.cs) を確認 |
+| 保持理由 | [実ホストの切替](Assets/Tests/Editor/LiveGraphTests.cs) で予約、保持経路、監視、隔離、回収後の消滅を確認。グラフ表示による追加取得がないことを確認 |
 | Windows Player | [PlayerSmoke](Assets/Fixtures/PlayerSmoke.cs) で実ビルドの Hold、同名区画の同時稼働、共有参照、最後の返却を検査。その後、テスト用 Bootstrap を意図的に外し、最後のシーンの解放拒否、隔離、Bootstrap 復元、同世代の再試行を確認 |
 
 これらは小規模な実シーンでの機能試験。実ゲーム負荷でのピークメモリ、フレーム時間、実端末の性能、Addressables、UI 遷移と組み合わせた長時間試験は含まない。

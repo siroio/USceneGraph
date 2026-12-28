@@ -2,3 +2,4 @@
 src/**/*.meta text eol=lf whitespace=-blank-at-eol
 tests/Unity/Assets/**/*.meta text eol=lf whitespace=-blank-at-eol
 tests/Unity/Assets/**/*.unity text eol=lf whitespace=-blank-at-eol
+tests/Unity/Assets/**/*.asset text eol=lf whitespace=-blank-at-eol
