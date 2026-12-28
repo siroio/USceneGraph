@@ -162,7 +162,8 @@ namespace USceneGraph.Unity.Editor
         private void ShowTools()
         {
             var display = _query.Authoring ? DisplayStyle.Flex : DisplayStyle.None;
-            _addScene.style.display = _groups.style.display = _settings.style.display = _save.style.display = display;
+            _addScene.style.display = _settings.style.display = _save.style.display = display;
+            _groups.style.display = _browsing ? DisplayStyle.None : display;
             _authoring.style.display = _settings.value ? display : DisplayStyle.None;
             _save.text = _asset && EditorUtility.IsDirty(_asset) ? "保存 *" : "保存";
             _inspector.EditControls = _query.Authoring ? EditControls : null;

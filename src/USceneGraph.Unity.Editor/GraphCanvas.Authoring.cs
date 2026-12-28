@@ -82,7 +82,7 @@ namespace USceneGraph.Unity.Editor
         private GraphViewChange OnChange(GraphViewChange change)
         {
             if (_synchronizing) return change;
-            if (change.movedElements != null)
+            if (change.movedElements != null && _layout?.SingleRoute != true)
             {
                 var moved = change.movedElements;
                 Remember(moved.OfType<Node>().Concat(moved.OfType<Group>()

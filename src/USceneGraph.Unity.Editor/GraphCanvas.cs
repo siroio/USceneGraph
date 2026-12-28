@@ -78,6 +78,9 @@ namespace USceneGraph.Unity.Editor
                     ShowMap(false);
                     return;
                 }
+                // A fresh live sample brings a new layout even when the same route
+                // stays selected. Keep its size stable without reframing a manual zoom.
+                if (plan.SingleRoute) plan.ReflowRoute(contentRect.width, contentRect.height);
                 foreach (var pair in plan.Boxes)
                 {
                     var model = pair.Key;
@@ -122,8 +125,11 @@ namespace USceneGraph.Unity.Editor
                             body.Line($"{GraphElements.PreloadState(preload)}    {preload.Source} から {preload.Distance} 段", "node-info");
                     }
                     var box = pair.Value;
-                    if (model.Layout.positioned) box.position = model.Layout.position;
-                    if (!editable && _placements.TryGetValue(model.Id, out var saved)) box.position = saved;
+                    if (!plan.SingleRoute)
+                    {
+                        if (model.Layout.positioned) box.position = model.Layout.position;
+                        if (!editable && _placements.TryGetValue(model.Id, out var saved)) box.position = saved;
+                    }
                     node.style.width = box.width;
                     node.SetPosition(box);
                 }
@@ -135,7 +141,7 @@ namespace USceneGraph.Unity.Editor
                     node.RefreshExpandedState();
                     node.RefreshPorts();
                 }
-                AddGroups();
+                if (!plan.SingleRoute) AddGroups();
                 Highlight(selected);
                 if (previousSelection?.Count > 1 && previousSelection.Any(n => n.name == selected?.Id))
                     foreach (var node in previousSelection)
@@ -163,9 +169,9 @@ namespace USceneGraph.Unity.Editor
         internal void Arrange()
         {
             if (_layout == null) return;
-            _placements.Clear();
+            if (!_layout.SingleRoute) _placements.Clear();
             foreach (var pair in _layout.Boxes) _nodes[pair.Key.Id].SetPosition(pair.Value);
-            Remember(_nodes.Values);
+            if (!_layout.SingleRoute) Remember(_nodes.Values);
             ScheduleFrame();
         }
 
@@ -242,6 +248,17 @@ namespace USceneGraph.Unity.Editor
                 _nodes.Values.Any(n => !(n.layout.width > 0 && n.layout.height > 0)) ||
                 _groups.Any(g => !(g.layout.width > 0 && g.layout.height > 0)))
             {
+                ScheduleFrame();
+                return;
+            }
+            if (_layout.ReflowRoute(contentRect.width, contentRect.height))
+            {
+                foreach (var pair in _layout.Boxes)
+                {
+                    var node = _nodes[pair.Key.Id];
+                    node.style.width = pair.Value.width;
+                    node.SetPosition(pair.Value);
+                }
                 ScheduleFrame();
                 return;
             }

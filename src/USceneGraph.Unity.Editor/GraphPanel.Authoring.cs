@@ -32,6 +32,11 @@ namespace USceneGraph.Unity.Editor
             // The next indexed document may arrive after the edit, e.g. after a scene import.
             _pendingSelection = "scene/" + key;
             ClearSearch();
+            if (_browsing)
+            {
+                _table.Filter = GraphRowFilter.All;
+                _listFilter.SetValueWithoutNotify(_table.Filters[_table.Filter]);
+            }
             if (_query.Area == GraphArea.Problems || _query.Area == GraphArea.Owners) SetArea(GraphArea.All);
         }
 
@@ -41,7 +46,7 @@ namespace USceneGraph.Unity.Editor
         private void Choose(string source, SceneLink kind, Vector2 screen, bool atCursor = false)
         {
             if (!_query.Authoring || _play || !_asset) return;
-            var point = _canvas.InsertionPoint(source, atCursor ? screen : null);
+            var point = _browsing ? default : _canvas.InsertionPoint(source, atCursor ? screen : null);
             if (!_picker)
             {
                 _picker = ScriptableObject.CreateInstance<SceneGraphSearch>();
@@ -60,6 +65,7 @@ namespace USceneGraph.Unity.Editor
         internal void PopulateSearch(SceneGraphSearch picker, string source, SceneLink kind, Vector2 point)
         {
             var catalog = _asset;
+            bool fromList = _browsing;
             picker.Populate(new SceneGraphAuthoring(catalog), source, kind, choice =>
             {
                 if (catalog != _asset || !_query.Authoring || _play || !catalog) return;
@@ -68,11 +74,12 @@ namespace USceneGraph.Unity.Editor
                     if (source == null)
                     {
                         var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(choice.Path);
-                        FocusAfterEdit(edit.AddScene(scene, point));
+                        FocusAfterEdit(fromList ? edit.AddSceneFromList(scene) : edit.AddScene(scene, point));
                         return;
                     }
                     if (choice.Key == null)
-                        edit.AddAndConnect(source, AssetDatabase.LoadAssetAtPath<SceneAsset>(choice.Path), point, kind);
+                        edit.AddAndConnect(source, AssetDatabase.LoadAssetAtPath<SceneAsset>(choice.Path),
+                            fromList ? null : point, kind);
                     else edit.Connect(source, choice.Key, kind);
                     if (kind == SceneLink.Required) _dependencies.SetValueWithoutNotify(_query.Dependencies = true);
                     else _preloads.SetValueWithoutNotify(_query.Preloads = true);

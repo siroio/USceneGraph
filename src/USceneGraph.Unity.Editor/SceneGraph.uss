@@ -21,6 +21,12 @@
 .usg #authoring .unity-integer-field .unity-base-field__input { width: 56px; }
 .usg #authoring .unity-integer-field { margin-left: 8px; }
 .usg .filter { margin-right: 5px; margin-left: 5px; padding-bottom: 2px; padding-top: 2px; border-bottom-width: 2px; }
+.usg .graph-tools { flex-direction: row; align-items: center; flex-shrink: 0; }
+.usg #browse { min-width: 42px; margin-right: 4px; }
+.usg #list-filter { width: 172px; }
+.usg #scene-list { flex-grow: 1; min-height: 0; }
+.usg #scene-list .scene-cell { padding-left: 7px; padding-right: 4px; -unity-text-align: middle-left; flex-grow: 1; }
+.usg #scene-list .unity-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .usg .viewport { flex-grow: 1; min-height: 0; }
 .usg .empty {
     position: absolute; top: 0; bottom: 0; left: 0; right: 0;
@@ -53,7 +59,7 @@
 .usg .inspector .link-target { flex-grow: 1; -unity-text-align: middle-left; }
 .usg .inspector .section-name { flex-grow: 1; -unity-font-style: bold; }
 .usg .inspector .unity-foldout { margin-top: 9px; }
-.usg .inspector .reason-path { -unity-font-style: bold; }
+.usg .inspector .reason-path { -unity-font-style: bold; flex-basis: 0; min-width: 0; }
 .usg .inspector .reason-path, .usg .inspector .preload-route { flex-grow: 1; }
 .usg .inspector .detail { margin-bottom: 7px; }
 .usg .inspector .instance { flex-grow: 1; }

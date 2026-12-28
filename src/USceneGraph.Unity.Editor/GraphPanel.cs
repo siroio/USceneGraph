@@ -34,7 +34,9 @@ namespace USceneGraph.Unity.Editor
         private readonly List<Guid> _ids = new();
         private readonly Action<Guid> _switch;
         private string _selected;
-        private readonly List<(string Id, GraphArea Area, string Search)> _trail = new();
+        private readonly List<(string Id, GraphArea Area, string Search, RetentionFocus Focus, GraphRowFilter? Filter)> _trail = new();
+        private RetentionFocus _focus;
+        internal RetentionReason ActiveRoute => _inspector.ActiveRoute;
         private bool _play;
         internal string SelectionId => _selected;
         internal bool Editing => _query.Authoring;
@@ -81,7 +83,7 @@ namespace USceneGraph.Unity.Editor
             _details = top.Append(new ToolbarToggle { text = "詳細", value = true, name = "details",
                 tooltip = "選択したシーンの詳細を表示" });
             _search = top.Append(new ToolbarSearchField
-                { name = "search", tooltip = "シーン、パス、保持者、理由、公開 ID を検索" });
+                { name = "search", tooltip = "シーン、パス、保持者、理由、公開 ID、コンポーネントやフィールドを検索" });
             var input = _search.Q<TextField>();
             if (input != null) input.textEdition.placeholder = "シーン・保持者・理由";
             _search.RegisterValueChangedCallback(e => Search(e.newValue));
@@ -114,8 +116,7 @@ namespace USceneGraph.Unity.Editor
             _preloads = Filter(bar, "先読み", v => _query.Preloads = v, "自動先読みの候補を表示", Relation.Preload);
             _references = Filter(bar, "参照", v => _query.References = v, "保存参照・Require・監視を表示", Relation.Serialized);
             bar.Part("spacer");
-            _issues = bar.Append(new ToolbarButton(() => SetView(_query.Area == GraphArea.Problems
-                ? GraphArea.All : GraphArea.Problems)) { tooltip = "問題があるノードを表示" });
+            _issues = bar.Append(new ToolbarButton(ToggleIssues) { name = "issues", tooltip = "問題があるノードを表示" });
             var viewport = main.Part("viewport");
             _canvas = viewport.Append(new GraphCanvas(Select, value => _zoom.text = Mathf.RoundToInt(value * 100) + "%"));
             _canvas.OnError = message =>
@@ -130,14 +131,16 @@ namespace USceneGraph.Unity.Editor
             _progress = bottom.Line("", "counter");
             _counter = bottom.Line("", "counter");
             bottom.Part("spacer");
-            _zoom = bottom.Append(new ToolbarButton(_canvas.ActualSize)
+            _graphTools = bottom.Part("graph-tools");
+            _zoom = _graphTools.Append(new ToolbarButton(_canvas.ActualSize)
                 { name = "zoom", text = "100%", tooltip = "選択したシーンを等倍で表示" });
-            bottom.Append(new ToolbarButton(() => _canvas.FrameSelection()) { text = "選択", tooltip = "選択を中央に表示" });
-            bottom.Append(new ToolbarButton(_canvas.Overview) { name = "overview", text = "全体表示", tooltip = "全体に合わせる" });
-            var map = bottom.Append(new ToolbarToggle { text = "ミニマップ", name = "map", tooltip = "グラフ上の現在位置を表示" });
+            _graphTools.Append(new ToolbarButton(() => _canvas.FrameSelection()) { text = "選択", tooltip = "選択を中央に表示" });
+            _graphTools.Append(new ToolbarButton(_canvas.Overview) { name = "overview", text = "全体表示", tooltip = "全体に合わせる" });
+            var map = _graphTools.Append(new ToolbarToggle { text = "ミニマップ", name = "map", tooltip = "グラフ上の現在位置を表示" });
             _canvas.MapVisibilityChanged = map.SetValueWithoutNotify;
             map.RegisterValueChangedCallback(e => _canvas.ToggleMap(e.newValue));
-            bottom.Append(new ToolbarButton(_canvas.Arrange) { text = "整列", tooltip = "依存順に再配置。編集時は位置をカタログに反映します。" });
+            _graphTools.Append(new ToolbarButton(_canvas.Arrange) { text = "整列", tooltip = "依存順に再配置。編集時は位置をカタログに反映します。" });
+            ConfigureBrowser(bar, bottom);
             _sidebar = split.Part("sidebar");
             _tabs = _sidebar.Append(new TabView { name = "detail-tabs" });
             _selectionTab = _tabs.Append(new Tab("選択シーン"));
@@ -149,21 +152,28 @@ namespace USceneGraph.Unity.Editor
             }
             _inspector = _selectionTab.Append(new GraphInspector(Navigate));
             _workset = _worksetTab.Append(new WorksetView(draft ?? new WorksetDraft(),
-                _canvas.SelectedScenes, Jump, refresh));
-            _canvas.AddToWorkset = () =>
-            {
-                var nodes = _canvas.SelectedScenes().ToArray();
-                ShowWorkset();
-                _workset.SetMembers(nodes, true);
-            };
+                SelectedScenes, Jump, refresh));
+            _canvas.AddToWorkset = AddSelectionToWorkset;
             _tabs.activeTabChanged += (_, tab) =>
             {
                 if (!_play) _workset.SetVisible(tab == _worksetTab);
             };
             _inspector.Breadcrumbs = ShowTrail;
-            _inspector.ToggleTrace = () => SetView(_query.Area == GraphArea.Owners ? GraphArea.All : GraphArea.Owners);
+            _inspector.ToggleTrace = () => SetView(_inspector.Tracing && ActiveRoute == null ? GraphArea.All : GraphArea.Owners);
+            _inspector.TraceReason = TraceReason;
             ConfigureSearch();
             _inspector.PreviewControls = PreviewControls;
+        }
+
+        private IEnumerable<GraphNode> SelectedScenes() => _browsing ? _table.SelectedScenes() : _canvas.SelectedScenes();
+
+        internal void AddSelectionToWorkset()
+        {
+            if (_play) return;
+            var nodes = SelectedScenes().ToArray();
+            if (nodes.Length == 0) return;
+            ShowWorkset();
+            _workset.SetMembers(nodes, true);
         }
 
         internal void ShowWorkset(SceneWorkset asset = null)
@@ -202,15 +212,13 @@ namespace USceneGraph.Unity.Editor
 
         internal void Mode(bool play, SceneCatalogAsset asset)
         {
+            if (_play != play || asset != _asset) ResetBrowser();
             if (_play != play)
             {
                 _dependencies.SetValueWithoutNotify(_query.Dependencies = !play);
                 _preloads.SetValueWithoutNotify(_query.Preloads = !play);
                 _references.SetValueWithoutNotify(_query.References = !play);
                 _claims.SetValueWithoutNotify(_query.Claims = true);
-            }
-            if (_play != play)
-            {
                 _inspector.RemoveFromHierarchy();
                 if (play) _sidebar.Add(_inspector);
                 else _selectionTab.Add(_inspector);
@@ -230,7 +238,8 @@ namespace USceneGraph.Unity.Editor
             _freeze.style.display = play ? DisplayStyle.Flex : DisplayStyle.None;
             _catalog.SetValueWithoutNotify(asset);
             _catalog.style.display = _create.style.display = play ? DisplayStyle.None : DisplayStyle.Flex;
-            _hosts.style.display = _claims.style.display = play ? DisplayStyle.Flex : DisplayStyle.None;
+            _hosts.style.display = play ? DisplayStyle.Flex : DisplayStyle.None;
+            _claims.style.display = play && !_browsing ? DisplayStyle.Flex : DisplayStyle.None;
             _area.choices = new List<string> { "すべて", "選択の周辺", play ? "保持経路" : "依存経路", "問題のみ" };
             _area.SetValueWithoutNotify(_area.choices[(int)_query.Area]);
         }
@@ -262,6 +271,7 @@ namespace USceneGraph.Unity.Editor
             if (reset)
             {
                 _trail.Clear();
+                _focus = null;
                 _selected = restoreSelection;
                 _query.Area = doc?.Scenes.Count > 60 ? GraphArea.Nearby : GraphArea.All;
                 _area.SetValueWithoutNotify(_area.choices[(int)_query.Area]);
@@ -283,11 +293,13 @@ namespace USceneGraph.Unity.Editor
             else _trail.RemoveAll(entry => doc?.Find(entry.Id) == null);
             Redraw(reset, false);
             _workset.Display(_play ? null : doc);
-            if (reveal || edited) _canvas.Reveal(_selected);
+            if (_browsing && edited) _table.ScrollToSelection();
+            else if (reveal || edited) _canvas.Reveal(_selected);
         }
 
         private void SetArea(GraphArea area)
         {
+            _focus = null;
             if (_play && area != GraphArea.All) Tracking(false);
             _query.Area = area;
             _area.SetValueWithoutNotify(_area.choices[(int)area]);
@@ -295,7 +307,22 @@ namespace USceneGraph.Unity.Editor
 
         internal void SetView(GraphArea area)
         {
+            SetBrowserVisible(false);
             SetArea(area);
+            ClearSearch();
+            Redraw(false, true);
+        }
+
+        internal void TraceReason(RetentionReason reason)
+        {
+            var selected = Document?.Find(_selected);
+            if (!_play || selected?.State == null || reason == null) return;
+            var focus = new RetentionFocus(reason);
+            var resolved = focus.Resolve(selected);
+            if (resolved == null) return;
+            SetArea(GraphArea.Owners);
+            _focus = focus;
+            SetBrowserVisible(false);
             ClearSearch();
             Redraw(false, true);
         }
@@ -318,9 +345,10 @@ namespace USceneGraph.Unity.Editor
             }
             if (Document.Find(_selected) != null)
             {
-                _trail.Add((_selected, _query.Area, _query.Text));
+                _trail.Add((_selected, _query.Area, _query.Text, _focus, _browsing ? _table.Filter : null));
                 if (_trail.Count > 32) _trail.RemoveAt(0);
             }
+            SetBrowserVisible(false);
             if (_play) Tracking(false);
             ClearSearch();
             SetArea(_query.Area == GraphArea.Nearby ? GraphArea.Nearby : GraphArea.All);
@@ -353,10 +381,14 @@ namespace USceneGraph.Unity.Editor
             if (_play) Tracking(false);
             _selected = entry.Id;
             SetArea(entry.Area);
+            _focus = entry.Focus;
             _query.Text = entry.Search;
             _search.SetValueWithoutNotify(entry.Search);
+            if (entry.Filter.HasValue && _table != null) _table.Filter = entry.Filter.Value;
+            SetBrowserVisible(entry.Filter.HasValue);
             Redraw(false, false);
-            _canvas.Reveal(_selected);
+            if (_browsing) _table.ScrollToSelection();
+            else _canvas.Reveal(_selected);
         }
 
         internal void Select(string id)
@@ -365,6 +397,7 @@ namespace USceneGraph.Unity.Editor
             var node = Document?.Find(id);
             if (node == null) return;
             if (_play && id != _current?.To.Id) Tracking(false);
+            SetBrowserVisible(false);
             _selected = id;
             if (!string.IsNullOrWhiteSpace(_query.Text) || _query.Area != GraphArea.All ||
                 _canvas.Q(id) == null)
@@ -387,7 +420,9 @@ namespace USceneGraph.Unity.Editor
         internal void Search(string text)
         {
             _trail.Clear();
+            _focus = null;
             _query.Text = text ?? "";
+            if (!_browsing) _lastList = default;
             if (_play && !string.IsNullOrEmpty(_query.Text)) Tracking(false);
             _search.SetValueWithoutNotify(_query.Text);
             Redraw(false, true);
@@ -402,22 +437,35 @@ namespace USceneGraph.Unity.Editor
         private void Redraw(bool reset, bool fit)
         {
             var node = Document?.Find(_selected);
-            var plan = Document == null ? null : new GraphLayout(Document, _query, node);
-            if (plan?.Boxes.Count > 0)
+            bool wasFocused = _focus != null;
+            _inspector.ActiveRoute = _focus?.Resolve(node);
+            if (ActiveRoute == null) _focus = null;
+            GraphLayout plan = null;
+            var search = !string.IsNullOrWhiteSpace(_query.Text);
+            if (_browsing)
             {
-                if (node == null || !plan.Boxes.ContainsKey(node) || (fit && !string.IsNullOrWhiteSpace(_query.Text)))
-                    node = plan.First;
-                _selected = node.Id;
+                bool newQuery = fit && search && _table.itemsSource != null;
+                node = _table.Display(Document, _query.Text, newQuery ? null : _selected, reset || fit, reset || fit);
+                UpdateRowActions(node);
             }
-            else node = null;
-            _canvas.Show(plan, _query, node, reset, fit);
-            _inspector.Tracing = _query.Area == GraphArea.Owners && string.IsNullOrWhiteSpace(_query.Text);
+            else
+            {
+                plan = Document == null ? null : new GraphLayout(Document, _query, node, ActiveRoute);
+                if (plan?.Boxes.Count > 0)
+                {
+                    if (node == null || !plan.Boxes.ContainsKey(node) || (fit && search)) node = plan.First;
+                }
+                else node = null;
+                _canvas.Show(plan, _query, node, reset, fit || wasFocused && _focus == null);
+            }
+            _selected = node?.Id;
+            _inspector.Tracing = !_browsing && _query.Area == GraphArea.Owners && !search;
             UpdatePreviewBar();
             _inspector.Show(Document, node);
             int issues = Document?.Issues.Count ?? 0;
             _issues.text = "問題  " + issues;
-            _issues.SetEnabled(issues > 0 || _query.Area == GraphArea.Problems);
-            bool empty = plan == null || plan.Boxes.Count == 0;
+            _issues.SetEnabled(issues > 0 || (_browsing ? _table.Filter == GraphRowFilter.Problems : _query.Area == GraphArea.Problems));
+            bool empty = node == null;
             _empty.style.display = empty ? DisplayStyle.Flex : DisplayStyle.None;
             _empty.text = Document == null ? _play ?
                 "UnitySceneHost の生成を待っています\nゲームからシーンを取得すると、ここに保持経路が表示されます。" :
@@ -425,7 +473,8 @@ namespace USceneGraph.Unity.Editor
                 Document.Scenes.Count == 0 ? _query.Authoring ? "「＋ シーン」で追加  /  Project からここへドロップ" :
                     "「編集」でシーンを追加できます。" :
                 "表示条件に一致するノードはありません。";
-            _counter.text = plan == null ? "" : plan.Omitted > 0 || plan.OmittedWires > 0 ?
+            _counter.text = _browsing ? ListSummary() :
+                plan == null ? "" : plan.Omitted > 0 || plan.OmittedWires > 0 ?
                 $"表示外  ノード {plan.Omitted}  接続 {plan.OmittedWires}  (検索で絞り込み)" :
                 $"シーン {plan.Boxes.Count(b => !b.Key.IsScope)} / {Document.Scenes.Count}     接続 {plan.Edges.Count}";
         }

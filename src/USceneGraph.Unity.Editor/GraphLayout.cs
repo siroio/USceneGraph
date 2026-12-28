@@ -21,16 +21,22 @@ namespace USceneGraph.Unity.Editor
             edge.Kind == Relation.Preload ? Preloads :
             (Claims && edge.Demand != null) || (Dependencies && edge.Kind == Relation.Dependency);
 
+        internal static IEnumerable<GraphNode> Matches(IEnumerable<GraphNode> nodes, string text)
+        {
+            var term = text?.Trim();
+            if (string.IsNullOrEmpty(term)) return nodes;
+            return nodes.Where(n => n.Matches(term))
+                .OrderByDescending(n => string.Equals(n.Key, term, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(n => n.Key.StartsWith(term, StringComparison.OrdinalIgnoreCase));
+        }
+
         internal IEnumerable<GraphNode> Filter(GraphDocument doc, GraphNode selected)
         {
             var visible = doc.Nodes.Where(n => !n.IsScope || n == selected || n.Outgoing.Any(Shows));
             // Keep direct context in search results. Never use the capped canvas as the search index.
             if (!string.IsNullOrWhiteSpace(Text))
             {
-                var term = Text.Trim();
-                var hits = doc.Nodes.Where(n => n.Matches(term))
-                    .OrderByDescending(n => string.Equals(n.Key, term, StringComparison.OrdinalIgnoreCase))
-                    .ToArray();
+                var hits = Matches(doc.Nodes, Text).ToArray();
                 return hits.Concat(hits.SelectMany(Neighbors));
             }
             if (Area == GraphArea.Problems) return doc.Nodes.Where(n => n.IsProblem);
@@ -91,9 +97,16 @@ namespace USceneGraph.Unity.Editor
         internal readonly int Omitted;
         private readonly Dictionary<GraphNode, int> _ports = new();
 
-        internal GraphLayout(GraphDocument doc, GraphQuery query, GraphNode selected)
+        private GraphNode[] _steps;
+        private bool _stacked;
+        internal bool SingleRoute => _steps != null;
+
+        internal GraphLayout(GraphDocument doc, GraphQuery query, GraphNode selected, RetentionReason route = null)
         {
-            var filtered = query.Filter(doc, selected).Distinct().ToList();
+            // Route edges are exact snapshot objects. Two leases can have the same
+            // endpoints, mode and label, and collapsing those would hide the distinction.
+            var filtered = route != null ? route.Links.Select(e => e.From).Append(selected).Reverse().ToList()
+                : query.Filter(doc, selected).Distinct().ToList();
             First = filtered.FirstOrDefault();
             Omitted = Math.Max(0, filtered.Count - Limit);
             var nodes = new HashSet<GraphNode>(filtered.Take(Limit));
@@ -101,7 +114,7 @@ namespace USceneGraph.Unity.Editor
             bool Include(GraphEdge e) => trace
                 ? (doc.Sample != null ? e.Demand != null : e.Kind == Relation.Dependency)
                 : query.Shows(e);
-            var groups = doc.Edges.Where(e => nodes.Contains(e.From) && nodes.Contains(e.To) && Include(e))
+            var groups = (route?.Links ?? doc.Edges).Where(e => nodes.Contains(e.From) && nodes.Contains(e.To) && Include(e))
                 .GroupBy(e => (e.From, e.To, e.Kind, e.Demand?.Mode, e.Pending, e.Invalid))
                 .Select(g => new WireGroup { Edge = g.First(), Count = g.Count() }).ToList();
             const int maxWires = 450;
@@ -112,6 +125,12 @@ namespace USceneGraph.Unity.Editor
             foreach (var count in Edges.GroupBy(w => w.Edge.From)) _ports[count.Key] = count.Count();
             foreach (var count in Edges.GroupBy(w => w.Edge.To))
                 _ports[count.Key] = Math.Max(_ports.GetValueOrDefault(count.Key), count.Count());
+            if (route != null)
+            {
+                _steps = filtered.Take(Limit).Reverse().ToArray();
+                PlaceRoute(false);
+                return;
+            }
             // GraphView.Group encloses all its members. Give each group consecutive columns
             // so its bounds cannot accidentally surround a scene from another group.
             var levels = Levels(nodes);
@@ -159,6 +178,32 @@ namespace USceneGraph.Unity.Editor
             // Let GraphView create its ports in visual order at both ends of each link.
             Edges = Edges.OrderBy(w => CenterY(w.Edge.From))
                 .ThenBy(w => CenterY(w.Edge.To)).ThenBy(w => w.Edge.Kind).ToList();
+        }
+
+        // Only the temporary inspection view may ignore authored positions and group bounds.
+        // Keep the route at a legible scale when docked in a narrow Editor tab.
+        internal bool ReflowRoute(float width, float height)
+        {
+            if (!SingleRoute) return false;
+            bool stack = _steps.Length > 1 && width < _steps.Length * 225 && height > width * .53f;
+            if (stack == _stacked) return false;
+            PlaceRoute(stack);
+            return true;
+        }
+
+        private void PlaceRoute(bool stack)
+        {
+            _stacked = stack;
+            float x = 0, y = 0;
+            foreach (var step in _steps)
+            {
+                // Keep every input to the right of the preceding output. Otherwise
+                // GraphView curves the wire back across the next node's title.
+                float width = step.IsScope ? (stack ? 144 : 174) : (stack ? 154 : 238);
+                Boxes[step] = new Rect(x, y, width, 104);
+                x += width + (stack ? 12 : 64);
+                if (stack) y += step.State?.Preload != null ? 138 : 114;
+            }
         }
 
         // Longest required path, independent of observed/serialized backlinks. Cycle members

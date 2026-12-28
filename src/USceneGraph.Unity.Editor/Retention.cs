@@ -9,7 +9,36 @@ namespace USceneGraph.Unity.Editor
         internal string Text;
         internal bool Pending;
         internal GraphNode Origin;
+        internal GraphNode Target;
         internal SceneMode Mode;
+        internal long? RequestId;
+        internal readonly List<GraphEdge> Links = new();
+    }
+
+    // A pending request keeps its ID when granted a lease. A cleanup blocker belongs
+    // to a physical scene generation. Never use a path label as an identity.
+    internal sealed class RetentionFocus
+    {
+        private readonly System.Guid _host;
+        private readonly string _target;
+        private readonly long? _request;
+        private readonly SceneInstanceId? _blocker;
+
+        internal RetentionFocus(RetentionReason reason)
+        {
+            var target = reason.Target;
+            _host = target.State.InstanceId.RuntimeId;
+            _target = target.Id;
+            _request = reason.RequestId;
+            _blocker = reason.Origin.State?.InstanceId;
+        }
+
+        internal RetentionReason Resolve(GraphNode node)
+        {
+            if (node?.State?.InstanceId.RuntimeId != _host || node.Id != _target) return null;
+            return node.Reasons.FirstOrDefault(r =>
+                r.RequestId == _request && r.Origin.State?.InstanceId == _blocker);
+        }
     }
 
     internal static class Retention
@@ -20,14 +49,27 @@ namespace USceneGraph.Unity.Editor
         {
             var reasons = new List<RetentionReason>();
             if (target.State == null) return reasons;
-            var next = new Dictionary<GraphNode, GraphNode> { [target] = null };
+            var next = new Dictionary<GraphNode, GraphEdge> { [target] = null };
             var queue = new Queue<GraphNode>();
             queue.Enqueue(target);
-            string Route(GraphNode current)
+            RetentionReason Route(GraphNode current, GraphEdge root = null)
             {
+                var reason = new RetentionReason { Target = target, Origin = root?.From ?? current };
                 var keys = new List<string>();
-                for (var node = current; node != null; node = next[node]) keys.Add(node.Key);
-                return string.Join(" → ", keys);
+                if (root != null)
+                {
+                    reason.Links.Add(root);
+                    keys.Add(root.From.Path);
+                }
+                keys.Add(current.Key);
+                while (next[current] is GraphEdge hop)
+                {
+                    reason.Links.Add(hop);
+                    current = hop.To;
+                    keys.Add(current.Key);
+                }
+                reason.Path = string.Join(" → ", keys);
+                return reason;
             }
 
             while (queue.Count > 0)
@@ -36,7 +78,11 @@ namespace USceneGraph.Unity.Editor
                 var state = scene.State;
                 var blocker = Blocker(state);
                 if (blocker != null)
-                    reasons.Add(new RetentionReason { Path = Route(scene), Text = blocker, Origin = scene });
+                {
+                    var reason = Route(scene);
+                    reason.Text = blocker;
+                    reasons.Add(reason);
+                }
 
                 foreach (var edge in scene.Incoming)
                 {
@@ -45,16 +91,14 @@ namespace USceneGraph.Unity.Editor
                     if (edge.From.IsScope)
                     {
                         var ticket = edge.Pending ? "予約 #" + demand.RequestId : "Lease #" + demand.LeaseId;
-                        reasons.Add(new RetentionReason
-                        {
-                            Path = edge.From.Path + " → " + Route(scene),
-                            Text = $"{demand.Mode}   {ticket}   ·   {GraphElements.Reason(demand)}",
-                            Origin = edge.From,
-                            Pending = edge.Pending,
-                            Mode = demand.Mode
-                        });
+                        var reason = Route(scene, edge);
+                        reason.Text = $"{demand.Mode}   {ticket}   ·   {GraphElements.Reason(demand)}";
+                        reason.Pending = edge.Pending;
+                        reason.Mode = demand.Mode;
+                        reason.RequestId = demand.RequestId;
+                        reasons.Add(reason);
                     }
-                    else if (next.TryAdd(edge.From, scene)) queue.Enqueue(edge.From);
+                    else if (next.TryAdd(edge.From, edge)) queue.Enqueue(edge.From);
                 }
             }
             return reasons.OrderBy(r => r.Pending).ThenBy(r => r.Path, System.StringComparer.Ordinal).ToList();

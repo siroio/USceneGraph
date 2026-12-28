@@ -15,6 +15,8 @@ namespace USceneGraph.Unity.Editor
         internal Action ToggleTrace;
         internal Action<VisualElement, GraphNode> Breadcrumbs;
         internal bool Tracing;
+        internal RetentionReason ActiveRoute;
+        internal Action<RetentionReason> TraceReason;
         private readonly Action<string> _select;
         private readonly HashSet<string> _collapsed = new()
             { "直近の履歴", "利用元", "利用先", "保存参照", "公開中", "公開定義", "公開定義 / 現在は非公開", "グラフ全体の問題" };
@@ -98,7 +100,7 @@ namespace USceneGraph.Unity.Editor
                 }
                 else
                 {
-                    actions.Action(Tracing ? "絞り込み解除" : "保持経路を表示", () => ToggleTrace?.Invoke(),
+                    actions.Action(ActiveRoute != null ? "全経路を表示" : Tracing ? "絞り込み解除" : "保持経路を表示", () => ToggleTrace?.Invoke(),
                         "このシーンを実際に保持する経路だけに絞り込みます。").name = "show-holders";
                 }
             }
@@ -238,8 +240,8 @@ namespace USceneGraph.Unity.Editor
                 _clock = _body.Line("");
                 Tick(0);
             }
-            var reasons = Retention.Explain(node);
-            var section = Section("保持の理由", reasons.Count);
+            var reasons = ActiveRoute == null ? node.Reasons : new[] { ActiveRoute };
+            var section = Section(ActiveRoute == null ? "保持の理由" : "選択中の保持経路", reasons.Count);
             if (reasons.Count == 0)
                 section.Line(_state.Phase == ScenePhase.Absent ? "保持なし。現在は未ロードです。" :
                     "有効な保持経路はありません。");
@@ -247,8 +249,18 @@ namespace USceneGraph.Unity.Editor
             {
                 var row = section.Part("row");
                 row.Line(reason.Path, "reason-path");
-                row.Action("起点", () => _select(reason.Origin.Id), reason.Origin.Path);
+                row.Action("起点", () => _select(reason.Origin.Id), reason.Origin.Path).name = "reason-origin";
+                if (ActiveRoute == null && TraceReason != null && reason.Links.Count > 0)
+                    row.Action("経路", () => TraceReason(reason), "この要求から選択中のシーンまでを表示します。")
+                        .name = "reason-route";
                 section.Line(reason.Text, "detail");
+                if (ActiveRoute != null && reason.RequestId.HasValue)
+                {
+                    var changed = reason.Links.FirstOrDefault(e => e.Demand.Mode != reason.Mode);
+                    if (changed != null)
+                        section.Line($"{changed.From.Key} → {changed.To.Key} の {changed.Demand.Mode} は、" +
+                            $"{changed.From.Key} 全体の要求です。", "detail").name = "aggregate-demand";
+                }
             });
             if (_state.ObserverCount > 0) section.Line("監視は保持数に含まれません。");
             var details = _body.Part("row");

@@ -46,11 +46,38 @@ namespace USceneGraph.Unity.Editor
         internal bool IsProblem => Problems.Count != 0 || State?.IsIsolated == true;
         internal bool IsPresent => State != null && (State.Phase != ScenePhase.Absent || State.Pending.Count > 0);
 
+        private List<RetentionReason> _reasons;
+        internal IReadOnlyList<RetentionReason> Reasons => _reasons ??= Retention.Explain(this);
+
+        // Use the same snapshot as the inspector. Observers and static dependencies
+        // never count as live demands. Group duplicate requests only in this summary.
+        private string _holdings;
+        internal string Holdings => _holdings ??= DescribeHoldings();
+
+        private string DescribeHoldings()
+        {
+            var links = (IsScope ? Outgoing : Incoming).Where(e => e.Demand != null);
+            var names = links.GroupBy(e => (Peer: IsScope ? e.To : e.From, e.Pending))
+                .Select(group =>
+                {
+                    var peer = group.Key.Peer;
+                    string name = peer.IsScope ? $"{peer.Path} #{peer.ScopeId}" : peer.Key;
+                    if (group.Key.Pending) name += " (予約)";
+                    if (group.Count() > 1) name += $" ×{group.Count()}";
+                    return name;
+                });
+            var peers = string.Join(", ", names);
+            return peers.Length == 0 ? "" : (IsScope ? "→ " : "← ") + peers;
+        }
+
         internal bool Matches(string query)
         {
             bool Contains(string text) => text?.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
             return string.IsNullOrEmpty(query) || Contains(Key) || Contains(Path) || Contains(Layout.group) ||
-                Incoming.Concat(Outgoing).Any(e => Contains(e.Demand?.Reason) || Contains(e.ExportId)) ||
+                IsScope && Contains("#" + ScopeId) || (IsScope || State != null) && Contains(Holdings) ||
+                Incoming.Concat(Outgoing).Any(e => Contains(e.Demand?.Reason) || Contains(e.ExportId) ||
+                    e.Location != null && (Contains(e.Location.ObjectPath) || Contains(e.Location.Component) ||
+                        Contains(e.Location.Field) || query.IndexOf('.') >= 0 && Contains(e.Location.Component + "." + e.Location.Field))) ||
                 Exports.Any(e => Contains(e.ExportId)) || Index?.Exports.Exists(e => Contains(e.Id)) == true ||
                 Problems.Any(Contains);
         }

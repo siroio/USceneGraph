@@ -66,14 +66,16 @@ namespace USceneGraph.Unity.Editor
         public IReadOnlyList<string> AddScenes(IEnumerable<SceneAsset> scenes, Vector2 position) =>
             Add(scenes, position, null);
 
-        private string[] Add(IEnumerable<SceneAsset> scenes, Vector2 position, string key)
+        internal string AddSceneFromList(SceneAsset scene) => Add(new[] { scene }, null, null)[0];
+
+        private string[] Add(IEnumerable<SceneAsset> scenes, Vector2? position, string key)
         {
             var added = PrepareScenes(scenes, position, key);
             if (added.Count != 0) Change("Add", () => _asset.scenes = Entries.Concat(added).ToArray());
             return added.Select(e => e.key).ToArray();
         }
 
-        internal void AddAndConnect(string source, SceneAsset scene, Vector2 position, SceneLink kind)
+        internal void AddAndConnect(string source, SceneAsset scene, Vector2? position, SceneLink kind)
         {
             var origin = Find(source);
             var added = PrepareScenes(new[] { scene }, position, null).Single();
@@ -86,7 +88,7 @@ namespace USceneGraph.Unity.Editor
             });
         }
 
-        private List<Entry> PrepareScenes(IEnumerable<SceneAsset> scenes, Vector2 position, string key)
+        private List<Entry> PrepareScenes(IEnumerable<SceneAsset> scenes, Vector2? position, string key)
         {
             var entries = Entries.Where(e => e != null).ToList();
             var paths = new HashSet<string>(entries.Select(e => e.assetPath));
@@ -100,8 +102,12 @@ namespace USceneGraph.Unity.Editor
                 if (string.IsNullOrWhiteSpace(id) || names.Contains(id))
                     throw new ArgumentException("空または重複したキーです  " + id);
                 var entry = new Entry(id, path);
-                entry.layout.positioned = true;
-                entry.layout.position = position + new Vector2(0, 260 * added.Count);
+                // A list has no canvas coordinates. Let the graph lay out those new nodes.
+                if (position.HasValue)
+                {
+                    entry.layout.positioned = true;
+                    entry.layout.position = position.Value + new Vector2(0, 260 * added.Count);
+                }
                 added.Add(entry);
                 names.Add(id);
             }
