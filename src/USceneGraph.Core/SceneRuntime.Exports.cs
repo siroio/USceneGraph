@@ -8,6 +8,10 @@ namespace USceneGraph
 {
     public sealed partial class SceneLease
     {
+        public SceneHandle<T> Require<T>(SceneRef<T> reference) where T : class =>
+            InstanceId.Key == reference.Key ? Require<T>(reference.ExportId) :
+                throw new ArgumentException("The reference belongs to another scene.", nameof(reference));
+
         public SceneHandle<T> Require<T>(string id) where T : class =>
             Owner.Runtime.ResolveLease<T>(this, id);
     }
@@ -60,6 +64,13 @@ namespace USceneGraph
             lock (_gate)
             {
                 activation.Staging = false;
+                foreach (var service in _catalog.ProvidedBy(activation.InstanceId.Key))
+                {
+                    if (!activation.Exports.TryGetValue(service.ExportId, out var provided) ||
+                        provided.Contract.FullName != service.Contract || !provided.Required)
+                        throw new InvalidOperationException("USG007 Missing required service: " + service.Name +
+                            " (" + service.ExportId + " / " + service.Contract + ")");
+                }
                 staged = activation.Exports.Values.ToArray();
             }
             foreach (var export in staged)

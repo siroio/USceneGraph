@@ -182,6 +182,8 @@ namespace USceneGraph
                 if (current.Closing) continue;
                 current.Invalidate();
                 current.Closing = true;
+                // Dispatch outside the ledger lock. A listener may release its own independent scope.
+                _effects.Enqueue(() => CancelLifetime(current.End, default, ScenePhase.Absent));
                 foreach (var child in current.Children) descendants.Push(child);
                 foreach (var observer in current.Observers.ToArray()) DetachObserver(observer);
                 foreach (var request in current.Waiting.ToArray()) Cancel(request);

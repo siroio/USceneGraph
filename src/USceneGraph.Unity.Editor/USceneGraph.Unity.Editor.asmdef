@@ -3,7 +3,9 @@
   "rootNamespace": "USceneGraph.Unity.Editor",
   "references": [
     "USceneGraph.Core",
-    "USceneGraph.Unity"
+    "USceneGraph.Unity",
+    "USceneGraph.Navigation",
+    "USceneGraph.Streaming"
   ],
   "includePlatforms": [
     "Editor"

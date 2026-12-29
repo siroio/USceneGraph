@@ -3,6 +3,8 @@
   "rootNamespace": "USceneGraph.Fixtures",
   "references": [
     "USceneGraph.Core",
-    "USceneGraph.Unity"
+    "USceneGraph.Unity",
+    "USceneGraph.Navigation",
+    "USceneGraph.Streaming"
   ]
 }

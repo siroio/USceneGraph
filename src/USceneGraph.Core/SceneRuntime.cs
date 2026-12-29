@@ -26,6 +26,7 @@ namespace USceneGraph
             internal int Runs, Holds;
             internal bool Dirty;
             internal LinkedListNode<Node>? Queued;
+            internal long EnqueuedAt;
             internal ISceneInstance? Instance;
             internal Operation? Work;
             internal CancellationTokenSource? Lifetime;
@@ -60,7 +61,7 @@ namespace USceneGraph
         private readonly ISceneLoader _loader;
         private readonly int _maxLoads;
         private int _loads, _operations;
-        private long _lastScope, _lastLease, _lastRequest, _lastOperation;
+        private long _lastScope, _lastLease, _lastRequest, _lastOperation, _dispatchCount;
         private bool _pumping;
 
         public Guid RuntimeId { get; } = Guid.NewGuid();
@@ -174,8 +175,9 @@ namespace USceneGraph
             while (_loads < _maxLoads && _ready.First != null)
             {
                 var slot = _ready.First;
-                // Do not let unissued speculative Holds queue ahead of a foreground Run.
-                if (_preloads != null && _preloadLimits.Depth > 0)
+                // UI and streaming also issue Holds when catalog preloading is disabled.
+                // Bound priority bypass so a steady stream of foreground requests cannot starve a Hold.
+                if (slot.Value.Target == SceneMode.Hold && _dispatchCount - slot.Value.EnqueuedAt < 8)
                 {
                     var run = slot;
                     while (run != null && run.Value.Target != SceneMode.Run) run = run.Next;
@@ -184,6 +186,7 @@ namespace USceneGraph
                 var next = slot.Value;
                 _ready.Remove(slot);
                 next.Queued = null;
+                _dispatchCount++;
                 next.Id = NextId(next);
                 _loads++;
                 Begin(next, ScenePhase.Loading);
@@ -192,6 +195,9 @@ namespace USceneGraph
 
         private void Advance(Node node)
         {
+            if (node.Phase == ScenePhase.Absent && node.Target == SceneMode.None && node.Work == null)
+                _resident.Remove(node.Definition.Key);
+            else _resident.Add(node.Definition.Key);
             if (node.Work != null || node.Phase == ScenePhase.Quarantined) return;
             var target = node.Target;
             if (node.Phase == ScenePhase.Absent && target == SceneMode.None && _blocked.Remove(node))
@@ -204,7 +210,11 @@ namespace USceneGraph
                 case ScenePhase.Absent:
                     bool ready = target != SceneMode.None && !_blocked.Contains(node)
                         && node.Dependencies.All(dep => dep.Ready(target));
-                    if (ready && node.Queued == null) node.Queued = _ready.AddLast(node);
+                    if (ready && node.Queued == null)
+                    {
+                        node.EnqueuedAt = _dispatchCount;
+                        node.Queued = _ready.AddLast(node);
+                    }
                     else if (!ready && node.Queued != null)
                     {
                         _ready.Remove(node.Queued);

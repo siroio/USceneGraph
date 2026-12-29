@@ -1,0 +1,80 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2d43ee0ac9c3f9a4ea74d036a5e59f3c, type: 3}
+  m_Name: Navigation
+  m_EditorClassIdentifier: USceneGraph.Unity::USceneGraph.Unity.NavigationCatalogAsset
+  sessions:
+  - id: Lobby
+    parent: 
+    scenes: []
+    requiredServices:
+    - Sound
+  screens:
+  - id: Home
+    session: Lobby
+    arguments: System.Int32
+    result: 
+    root: 1
+    singleInstance: 1
+    dismissOnBack: 1
+    scenes: []
+    requiredServices: []
+    position: {x: 0, y: 0}
+    positioned: 0
+  - id: Party
+    session: Lobby
+    arguments: System.Int32
+    result: 
+    root: 0
+    singleInstance: 0
+    dismissOnBack: 1
+    scenes:
+    - Terrain
+    requiredServices: []
+    position: {x: 0, y: 0}
+    positioned: 0
+  - id: Battle
+    session: 
+    arguments: System.Int32
+    result: 
+    root: 0
+    singleInstance: 0
+    dismissOnBack: 1
+    scenes:
+    - B
+    requiredServices: []
+    position: {x: 0, y: 0}
+    positioned: 0
+  - id: Confirm
+    session: 
+    arguments: System.String
+    result: System.Boolean
+    root: 0
+    singleInstance: 0
+    dismissOnBack: 1
+    scenes: []
+    requiredServices: []
+    position: {x: 0, y: 0}
+    positioned: 0
+  routes:
+  - from: Home
+    to: Party
+    preload: 1
+    priority: 5
+  - from: Party
+    to: Battle
+    preload: 1
+    priority: 10
+  transition: 0
+  preloadDepth: 1
+  maxPreloads: 4
+  preloadBudgetMiB: 128

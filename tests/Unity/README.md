@@ -21,6 +21,12 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 
 # グラフの操作と描画を追加する
 ./tests/Unity/Verify.ps1 -CaptureGraphs
+
+# 生成・Roslyn・実ビルドの拒否と成功、Editor、Player の一括検証
+dotnet restore USceneGraph.sln --locked-mode
+dotnet test USceneGraph.sln -c Release --no-restore
+$dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
+./tests/Unity/Verify.ps1 -CaptureGraphs -WindowsPlayer -AnalyzerDll $dll
 ```
 
 [Verify.ps1](Verify.ps1) はリポジトリ配下の `artifacts/unity/reports-<UTC時刻>/` に NUnit XML とログを出力する。テスト実行が 0 件、失敗、スキップのいずれかであれば失敗とする。Windows 版はビルドサポートが必要。作成した Player を `-batchmode -nographics -usgSmoke` で起動し、終了コード 0 と `USG-TEST PASS` の両方を検査する。Player はテスト専用で、ゲーム側のパッケージに含めない。
@@ -30,6 +36,16 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 [WindowsTestDesktop.cs](WindowsTestDesktop.cs) は各プロセスに専用の [Windows デスクトップ](https://learn.microsoft.com/en-us/windows/win32/winstation/desktops) を割り当てる。入力中のデスクトップは切り替えない。作成や確認に失敗した場合は検証を停止する。Editor、PlayMode、Windows Player でも [デスクトップ名と入力状態](Assets/Fixtures/TestDesktop.cs) を照合する。各ログに `verified non-input desktop` が残る。デスクトップの分離は画面と入力を対象とする。CPU、メモリ、GPU は共有する。
 
 通常は `-nographics` を付け、描画可能な環境で手動実行したときもグラフ試験は UI ツリーを画面に接続しない。実ウィンドウでの操作試験は `-CaptureGraphs` を指定し、バッチ実行と入力を受け取らない専用デスクトップの両方を確認した場合だけ行う。検索は Unity の `ISearchWindowProvider` に選択を渡し、ポップアップの表示やキーボードフォーカスに依存しない。
+
+## 画面遷移とワールドを一緒に試す
+
+1. Bootstrap を単独で再生し **Tools → USceneGraph Demo → Journey → デモ開始**。**Scene Graph を開く** から右側の「画面」と「ワールド」を切り替える。画面は [JourneySession](Assets/Fixtures/JourneySession.cs) で UI Toolkit に結び付けている。
+2. **編成へ** で数値を変更し **出撃を確認**。確認を閉じる前に **西区画へ** を押す。画面の Confirm 行は保持元の Quest に、ワールドの B 行は実際のシーンへ移動する。**出撃 → 編成に戻る** で選択値を確認し、**終了して解放**。
+3. 編集モードで [Navigation](Assets/Scenes/Navigation.asset) を開く。ポートでの接続、先読みと優先度の編集、Undo を試せる。[World Map](Assets/Scenes/WorldMap.asset) を選ぶと Scene ビューで区画を編集できる。
+4. [Generation Profile](Assets/Fixtures/SceneGeneration.asset) が [ZoneDemo](Assets/Scenes/ZoneDemo.asset) を参照する。生成物は StandaloneWindows64 用。別ターゲットでは保存後に **生成**。バッチで `-PrepareDemo` を指定すると、不足したデモ用アセットの作成と生成処理をテスト前に行う。専用のコピーで使う。
+5. `-AnalyzerDll` は [専用の検査プロジェクト](AnalyzerProbe/Run.ps1) をレポート配下に作る。元のプロジェクトには DLL を導入しない。`-AnalyzerOnly` は解析の検証後に終了する。`-WindowsPlayer` と併用すると意図的に `SceneSources.json` のバイト列を変え、ビルドが USG009 で拒否されることも確かめる。
+
+[DebugOverlay](Assets/Scenes/DebugOverlay.unity) は Scene List に含めない。再生中にシーンを選んで **デバッグ追加** を押すと `EditorDebug` の保持が増える。**デバッグ解除** やウィンドウ終了で、その分だけが消える。[PreviewTests](Assets/Tests/Editor/PreviewTests.cs) はこの間もゲーム側の地形が同一世代のまま残ることを確認する。
 
 ## 作業セットで東西の区画を編集する
 
@@ -64,7 +80,7 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 | 4 Release Quest | Absent | HUD の監視を残して A と地形が解放される。Audio は Active |
 | 5 Stop | ホスト終了 | Audio も解放される |
 
-`-CaptureGraphs` はグラフィックスデバイスが必要。[グラフ試験](Assets/Tests/Editor/GraphWindowTests.cs) は Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。Windows の専用デスクトップではポートのドラッグ、インスペクターからの接続、再検査中の解除、`MiniMap` の切り替え、一覧の並べ替え、検索欄から一覧への移動と選択決定も試す。キーとポインターのイベントは試験用パネル内だけに送る。 [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,owners,origin,held,released,blocked,authoring,docked,docked-live,workset,workset-compact,list,list-compact,list-live,route,route-compact,preload,sources,tracking}.png` に出力する。`owners` は `Terrain` の保持経路、`origin` は保持の起点、`workset` は作業セットの切り替え前の差分。`list` は編集時の一覧、`list-live` は保持元と保持先、`route` は一つの要求に絞ったグラフ。`docked`、`docked-live`、`workset-compact`、`list-compact`、`route-compact` は幅 840 px の表示。画像保存用のパネルでは Editor 専用のミニマップを無効にしている。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
+`-CaptureGraphs` はグラフィックスデバイスが必要。[グラフ試験](Assets/Tests/Editor/GraphWindowTests.cs) は Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。Windows の専用デスクトップではポートのドラッグ、インスペクターからの接続、再検査中の解除、`MiniMap` の切り替え、一覧の並べ替え、検索欄から一覧への移動と選択決定も試す。キーとポインターのイベントは試験用パネル内だけに送る。 [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,owners,origin,held,released,blocked,authoring,docked,docked-live,workset,workset-compact,list,list-compact,list-live,route,route-compact,preload,sources,tracking,navigation,stack,stream}.png` に出力する。`owners` は `Terrain` の保持経路、`origin` は保持の起点、`workset` は作業セットの切り替え前の差分。`list` は編集時の一覧、`list-live` は保持元と保持先、`route` は一つの要求に絞ったグラフ。`docked`、`docked-live`、`workset-compact`、`list-compact`、`route-compact` は幅 840 px の表示。画像保存用のパネルでは Editor 専用のミニマップを無効にしている。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
 
 ## 実際に読み込むシーン
 
@@ -109,4 +125,4 @@ A の所有者は 3 件でも、Terrain に対する A の要求は 1 件。A �
 | 保持理由 | [実ホストの切替](Assets/Tests/Editor/LiveGraphTests.cs) で予約、保持経路、監視、隔離、回収後の消滅を確認。グラフ表示による追加取得がないことを確認 |
 | Windows Player | [PlayerSmoke](Assets/Fixtures/PlayerSmoke.cs) で実ビルドの Hold、同名区画の同時稼働、共有参照、最後の返却を検査。その後、テスト用 Bootstrap を意図的に外し、最後のシーンの解放拒否、隔離、Bootstrap 復元、同世代の再試行を確認 |
 
-これらは小規模な実シーンでの機能試験。実ゲーム負荷でのピークメモリ、フレーム時間、実端末の性能、Addressables、UI 遷移と組み合わせた長時間試験は含まない。
+[JourneySmoke](Assets/Fixtures/JourneySmoke.cs) で共有地形と常駐音、画面の復元、転送の競合と予算超過を検査する。[PlayerSoak](Assets/Fixtures/PlayerSoak.cs) は 100 周の遷移と転送、各周の保持・回収、最初の 10 周分の弱参照、フレーム時間とメモリの参考値を記録する。小規模な実シーンを使う描画なしの Windows Player での機能試験。実ゲームの負荷、GPU、対象端末の性能や長時間の安定性は別に評価する。

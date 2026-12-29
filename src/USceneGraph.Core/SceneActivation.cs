@@ -51,6 +51,9 @@ namespace USceneGraph
         /// <summary>Withdraw a staged or published object when the host detects its destruction.</summary>
         public Task<bool> WithdrawAsync(string id) => Runtime.WithdrawAsync(this, id);
 
+        public SceneHandle<T> Require<T>(SceneRef<T> reference) where T : class =>
+            Require<T>(reference.Key, reference.ExportId);
+
         public SceneHandle<T> Require<T>(SceneKey key, string id) where T : class =>
             Runtime.Dependency<T>(this, key, id);
     }

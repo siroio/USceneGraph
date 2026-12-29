@@ -141,6 +141,18 @@
       },
       "uscenegraph.core": {
         "type": "Project"
+      },
+      "uscenegraph.navigation": {
+        "type": "Project",
+        "dependencies": {
+          "USceneGraph.Core": "[1.0.0, )"
+        }
+      },
+      "uscenegraph.streaming": {
+        "type": "Project",
+        "dependencies": {
+          "USceneGraph.Core": "[1.0.0, )"
+        }
       }
     }
   }

@@ -1,0 +1,119 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+
+namespace USceneGraph.Unity.Editor
+{
+    // Only verified CLR types and escaped string literals are emitted into the generated file.
+    internal sealed class SceneBindingSource
+    {
+        private readonly string _namespace;
+        private readonly HashSet<string> _identifiers = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Type> _types = new(StringComparer.Ordinal);
+        private readonly StringBuilder _members = new(), _scenes = new(), _services = new();
+
+        internal SceneBindingSource(string name)
+        {
+            if (string.IsNullOrEmpty(name)) throw new ArgumentException("名前空間が空です。");
+            _namespace = Qualified(name);
+        }
+
+        private static bool Letter(char c) => c == '_' || char.IsLetter(c);
+        private static bool Valid(char c) => Letter(c) || char.IsDigit(c);
+        private static string Qualified(string name)
+        {
+            var parts = name.Split('.');
+            if (parts.Any(s => s.Length == 0 || !Letter(s[0]) || !s.All(Valid)))
+                throw new ArgumentException("使用できない名前空間または型名です。 " + name);
+            return string.Join(".", parts.Select(part => "@" + part));
+        }
+
+        private string TypeName(string name, bool reference = false)
+        {
+            if (!_types.TryGetValue(name, out var type))
+            {
+                var matches = AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic)
+                    .Select(a => a.GetType(name, false)).Where(t => t != null).Distinct().ToArray();
+                if (matches.Length != 1) throw new ArgumentException("型を一意に解決できません。 " + name);
+                _types.Add(name, type = matches[0]);
+            }
+            if (!type.IsVisible || type == typeof(void) || type.IsGenericType || type.IsByRef || type.IsPointer ||
+                (type.IsAbstract && type.IsSealed) || reference && type.IsValueType)
+                throw new ArgumentException("生成対象には公開された具象型または契約型を指定してください。 " + name);
+            if (type.IsArray && type.GetArrayRank() == 1) return TypeName(type.GetElementType().FullName) + "[]";
+            return "global::" + Qualified(type.FullName.Replace('+', '.'));
+        }
+
+        private string Symbol(string prefix, string id)
+        {
+            string member = prefix + "_" + new string(id.Select(c => Valid(c) ? c : '_').ToArray());
+            if (!_identifiers.Add(member)) throw new ArgumentException("生成する識別子が重複します。 " + member);
+            return member;
+        }
+
+        private static string Literal(string value)
+        {
+            var result = new StringBuilder("\"");
+            foreach (char c in value)
+                if (c is '"' or '\\') result.Append('\\').Append(c);
+                else if (char.IsControl(c) || c is '\u2028' or '\u2029' || char.IsSurrogate(c))
+                    result.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                else result.Append(c);
+            return result.Append('"').ToString();
+        }
+
+        private static string Keys(IEnumerable<SceneKey> keys) =>
+            "new global::USceneGraph.SceneKey[] { " + string.Join(", ", keys.Select(k => Literal(k.Value))) + " }";
+
+        internal void Scene(SceneDefinition item)
+        {
+            string key = Symbol("Scene", item.Key.Value);
+            _members.AppendLine($"        public static readonly global::USceneGraph.SceneKey {key} = new global::USceneGraph.SceneKey({Literal(item.Key.Value)});");
+            _scenes.AppendLine($"                    global::USceneGraph.SceneDefinition.ForAsset({key}, {Literal(item.AssetId)}, {Keys(item.Requires)})" +
+                FormattableString.Invariant($".WithPreload({item.EstimatedMiB}, {item.PreloadPriority}, {Keys(item.PreloadTargets)}),"));
+        }
+
+        internal void Export(string scene, string export, string contract) =>
+            Reference(Symbol("Export", scene + "_" + export), scene, export, contract);
+
+        private void Reference(string name, string scene, string export, string contract)
+        {
+            var type = "global::USceneGraph.SceneRef<" + TypeName(contract, true) + ">";
+            _members.AppendLine($"        public static readonly {type} {name} = new {type}({Literal(scene)}, {Literal(export)});");
+        }
+
+        internal void Service(SceneService service)
+        {
+            Reference(Symbol("Service", service.Name), service.Provider.Value, service.ExportId, service.Contract);
+            _services.AppendLine($"                    new global::USceneGraph.SceneService({Literal(service.Name)}, " +
+                $"{Literal(service.Provider.Value)}, {Literal(service.ExportId)}, {Literal(service.Contract)}, {Keys(service.RequiredBy)}),");
+        }
+
+        internal void Screen(NavigationCatalogAsset.ScreenSpec spec)
+        {
+            var type = spec.Modal ? "Dialog" : "Screen";
+            var symbol = Symbol(type, spec.id);
+            var kind = type + "<" + TypeName(spec.arguments) + (spec.Modal ? ", " + TypeName(spec.result) : "") + ">";
+            _members.AppendLine($"        public static global::USceneGraph.Navigation.{kind} {symbol}(global::USceneGraph.Unity.NavigationProgram program) =>" +
+                $" program.{kind}({Literal(spec.id)});");
+        }
+
+        internal string Build(SceneCatalog catalog)
+        {
+            var limits = catalog.PreloadLimits;
+            return new StringBuilder("// <auto-generated/>\n")
+                .AppendLine("namespace " + _namespace).AppendLine("{")
+                .AppendLine("    public static class SceneBindings").AppendLine("    {")
+                .Append(_members).AppendLine()
+                .AppendLine("        public static global::USceneGraph.SceneCatalog CreateCatalog() =>")
+                .AppendLine("            new global::USceneGraph.SceneCatalog(new global::USceneGraph.SceneDefinition[]")
+                .AppendLine("                {").Append(_scenes).AppendLine("                },")
+                .AppendLine(FormattableString.Invariant($"                new global::USceneGraph.ScenePreloadLimits({limits.Depth}, {limits.MaxScenes}, {limits.BudgetMiB}),"))
+                .AppendLine("                new global::USceneGraph.SceneService[]")
+                .AppendLine("                {").Append(_services).AppendLine("                });")
+                .AppendLine("    }").AppendLine("}").ToString();
+        }
+    }
+}

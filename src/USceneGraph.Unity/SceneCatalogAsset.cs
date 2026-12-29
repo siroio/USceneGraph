@@ -12,6 +12,7 @@ namespace USceneGraph.Unity
         public sealed class Entry
         {
             public string key = "";
+            [Tooltip("通常の Player 向けカタログから除外します。")] public bool debugOnly;
             [ScenePath] public string assetPath = "";
             public string[] requires = Array.Empty<string>();
             public string[] preloadTargets = Array.Empty<string>();
@@ -32,7 +33,20 @@ namespace USceneGraph.Unity
             }
         }
 
+        [Serializable]
+        public sealed class Service
+        {
+            public string name = "";
+            public string provider = "";
+            public string exportId = "";
+            [Tooltip("公開する契約型の完全名")] public string contract = "";
+            [Tooltip("このサービスを必須とするシーンのキー")] public string[] requiredBy = Array.Empty<string>();
+        }
+
+        public Service[] services = Array.Empty<Service>();
         public Entry[] scenes = Array.Empty<Entry>();
+        public NavigationCatalogAsset? navigation;
+        public WorldMapAsset? world;
         [Min(0), Tooltip("0 で自動先読みを無効にします。")] public int preloadDepth;
         [Min(0)] public int maxPreloads = 4;
         [Min(0)] public int preloadBudgetMiB = 128;
@@ -53,31 +67,63 @@ namespace USceneGraph.Unity
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SceneCatalog,
             Dictionary<SceneKey, NodeLayout>> Layouts = new();
 
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SceneCatalog,
+            HashSet<SceneKey>> DebugScenes = new();
+
+        internal static bool AllowsDebug(SceneCatalog catalog, SceneKey key) =>
+            DebugScenes.TryGetValue(catalog, out var keys) && keys.Contains(key);
+
         public static NodeLayout GetLayout(SceneCatalog catalog, SceneKey key) =>
             Layouts.TryGetValue(catalog, out var nodes) && nodes.TryGetValue(key, out var layout) ? layout : default;
 #endif
 
         /// <summary>Changing the asset later does not mutate a running host.</summary>
-        public SceneCatalog Build()
+        public SceneCatalog Build() => Build(Application.isEditor || Debug.isDebugBuild);
+
+        public SceneCatalog Build(bool includeDebug)
         {
             if (scenes == null) throw new ArgumentException("Missing catalog entries.");
             var definitions = new List<SceneDefinition>(scenes.Length);
+            var excluded = new HashSet<string>(StringComparer.Ordinal);
             foreach (var entry in scenes)
             {
                 if (entry == null) throw new ArgumentException("Missing catalog entry.");
+                if (!includeDebug && entry.debugOnly)
+                {
+                    excluded.Add(entry.key);
+                    continue;
+                }
                 var required = Array.ConvertAll(entry.requires ?? Array.Empty<string>(), key => new SceneKey(key));
                 var targets = Array.ConvertAll(entry.preloadTargets ?? Array.Empty<string>(), key => new SceneKey(key));
                 definitions.Add(SceneDefinition.ForAsset(entry.key, entry.assetPath, required)
                     .WithPreload(entry.estimatedMiB, entry.preloadPriority, targets));
             }
-            var catalog = new SceneCatalog(definitions, new ScenePreloadLimits(preloadDepth, maxPreloads, preloadBudgetMiB));
+            var contracts = new List<SceneService>();
+            foreach (var service in services)
+            {
+                var owners = new List<SceneKey>();
+                foreach (var key in service.requiredBy)
+                    if (!excluded.Contains(key)) owners.Add(key);
+                if (excluded.Contains(service.provider) && owners.Count == 0) continue;
+                contracts.Add(new SceneService(service.name, service.provider, service.exportId, service.contract, owners.ToArray()));
+            }
+            var catalog = new SceneCatalog(definitions, new ScenePreloadLimits(preloadDepth, maxPreloads, preloadBudgetMiB), contracts);
 #if UNITY_EDITOR
             var layouts = new Dictionary<SceneKey, NodeLayout>();
             foreach (var entry in scenes)
                 if (entry.layout.positioned || !string.IsNullOrWhiteSpace(entry.layout.group))
                     layouts.Add(entry.key, entry.layout);
             if (layouts.Count > 0) Layouts.Add(catalog, layouts);
+            if (includeDebug)
+            {
+                var keys = new HashSet<SceneKey>();
+                foreach (var entry in scenes)
+                    if (entry.debugOnly) keys.Add(entry.key);
+                if (keys.Count != 0) DebugScenes.Add(catalog, keys);
+            }
 #endif
+            if (navigation) navigation!.Validate(catalog);
+            if (world) world!.Validate(catalog);
             return catalog;
         }
     }

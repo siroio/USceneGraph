@@ -135,9 +135,34 @@ namespace USceneGraph.Unity.Editor
                 if (keys == null) return;
                 for (int i = 0; i < keys.Length; i++) if (keys[i] == key) keys[i] = name;
             }
+            var nav = _asset.navigation;
+            var world = _asset.world;
+            var navKeys = nav ? nav.screens.Select(s => s.scenes).Concat(nav.sessions.Select(s => s.scenes))
+                .Where(list => list.Contains(key)).ToArray() : Array.Empty<string[]>();
+            bool mapChanged = world && world.areas.Any(a => a.key == key);
+            if (navKeys.Length > 0 && !CanEdit(nav) || mapChanged && !CanEdit(world))
+                throw new InvalidOperationException("関連する画面またはマップが読み取り専用です。");
             Change("Rename", () =>
             {
                 entry.key = name;
+                foreach (var service in _asset.services)
+                {
+                    if (service.provider == key) service.provider = name;
+                    Replace(service.requiredBy);
+                }
+                if (navKeys.Length != 0)
+                {
+                    Undo.RecordObject(nav, "Scene Graph Rename");
+                    foreach (var list in navKeys) Replace(list);
+                    EditorUtility.SetDirty(nav);
+                }
+                if (mapChanged)
+                {
+                    Undo.RecordObject(world, "Scene Graph Rename");
+                    foreach (var area in world.areas)
+                        if (area.key == key) area.key = name;
+                    EditorUtility.SetDirty(world);
+                }
                 foreach (var item in Entries)
                 {
                     Replace(item?.requires);
@@ -146,11 +171,20 @@ namespace USceneGraph.Unity.Editor
             });
         }
 
+        private static bool CanEdit(UnityEngine.Object item) =>
+            !EditorUtility.IsPersistent(item) || AssetDatabase.IsOpenForEdit(item);
+
         public void RemoveScenes(IEnumerable<string> keys)
         {
             var removed = new HashSet<string>(keys);
             if (removed.Count == 0) return;
             foreach (var key in removed) Find(key);
+            var nav = _asset.navigation;
+            if ((_asset.world && _asset.world.areas.Any(a => removed.Contains(a.key))) ||
+                (nav && nav.screens.Select(s => s.scenes).Concat(nav.sessions.Select(s => s.scenes))
+                    .Any(row => row.Any(removed.Contains))) ||
+                _asset.services.Any(s => removed.Contains(s.provider) || s.requiredBy.Any(removed.Contains)))
+                throw new InvalidOperationException("先に画面、マップ、サービスから該当シーンの指定を外してください。");
             string[] Keep(string[] list) => (list ?? Array.Empty<string>()).Where(k => !removed.Contains(k)).ToArray();
             Change("Remove", () =>
             {
@@ -188,7 +222,10 @@ namespace USceneGraph.Unity.Editor
             foreach (var entry in Entries)
             {
                 if (string.IsNullOrWhiteSpace(entry?.key)) continue;
-                foreach (var other in Links(entry, kind))
+                IEnumerable<string> links = Links(entry, kind);
+                if (kind == SceneLink.Required)
+                    links = links.Concat(_asset.services.Where(s => s.requiredBy.Contains(entry.key)).Select(s => s.provider));
+                foreach (var other in links)
                 {
                     if (string.IsNullOrWhiteSpace(other)) continue;
                     var from = output ? entry.key : other;
@@ -225,6 +262,8 @@ namespace USceneGraph.Unity.Editor
         public void Disconnect(string source, string target, SceneLink kind)
         {
             var entry = Find(source);
+            if (kind == SceneLink.Required && _asset.services.Any(s => s.provider == target && s.requiredBy.Contains(source)))
+                throw new InvalidOperationException("必須サービスを使用中です。カタログの Services を確認してください。");
             var links = Links(entry, kind);
             if (links.Contains(target)) SetLinks(entry, kind, links.Where(k => k != target).ToArray());
         }
@@ -270,6 +309,12 @@ namespace USceneGraph.Unity.Editor
             {
                 foreach (var entry in moved) entry.layout.group = group;
             });
+        }
+
+        public void SetDebugOnly(string key, bool enabled)
+        {
+            var entry = Find(key);
+            if (entry.debugOnly != enabled) Change("Debug Only", () => entry.debugOnly = enabled);
         }
 
         public void SetEstimate(string key, int estimatedMiB, int priority)

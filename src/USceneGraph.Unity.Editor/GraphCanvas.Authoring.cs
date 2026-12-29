@@ -117,13 +117,13 @@ namespace USceneGraph.Unity.Editor
                     if (deleted.Count > 0) group.RemoveElementsWithoutNotification(deleted);
                 }
             }
-            foreach (var edge in removed.OfType<Edge>())
+            foreach (var edge in removed.OfType<Edge>().ToArray())
             {
                 if (edge.output?.userData is not SceneLink kind || edge.input == null) continue;
                 var source = Model(edge.output.node).Key;
                 var target = Model(edge.input.node).Key;
-                if (!keys.Contains(source) && !keys.Contains(target))
-                    TryEdit(edit => edit.Disconnect(source, target, kind));
+                if (!keys.Contains(source) && !keys.Contains(target) &&
+                    !TryEdit(edit => edit.Disconnect(source, target, kind))) removed.Remove(edge);
             }
             return change;
         }

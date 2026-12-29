@@ -19,8 +19,15 @@ namespace USceneGraph.Tests
             var names = CompilationPipeline.GetAssemblies(AssembliesType.Player).Select(a => a.name).ToArray();
             Assert.That(names, Does.Contain("USceneGraph.Core"));
             Assert.That(names, Does.Contain("USceneGraph.Unity"));
+            Assert.That(names, Does.Contain("USceneGraph.Navigation"));
+            Assert.That(names, Does.Contain("USceneGraph.Streaming"));
+            foreach (var assembly in new[] { typeof(Navigation.NavigationHost).Assembly, typeof(Streaming.WorldStream).Assembly })
+            {
+                Assert.That(PackageInfo.FindForAssembly(assembly).resolvedPath, Is.EqualTo(package.resolvedPath));
+                Assert.That(assembly.GetReferencedAssemblies().Any(name => name.Name.StartsWith("Unity")), Is.False);
+            }
             Assert.That(names, Does.Not.Contain("USceneGraph.Unity.Editor"));
-            Debug.Log($"USG-TEST UPM {package.name}@{package.version}");
+            Debug.Log($"USG-TEST UPM {package.name}@{package.version} source={package.source}");
         }
 
         [Test]

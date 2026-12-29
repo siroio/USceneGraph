@@ -1,0 +1,91 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: df11dda7f8b518e4fa4d243a97e6510e, type: 3}
+  m_Name: ZoneDemo
+  m_EditorClassIdentifier: USceneGraph.Unity::USceneGraph.Unity.SceneCatalogAsset
+  services:
+  - name: Ground
+    provider: Terrain
+    exportId: Service
+    contract: USceneGraph.Fixtures.ITerrain
+    requiredBy:
+    - A
+    - B
+  - name: Sound
+    provider: Audio
+    exportId: Mixer
+    contract: UnityEngine.AudioSource
+    requiredBy: []
+  scenes:
+  - key: A
+    debugOnly: 0
+    assetPath: Assets/Scenes/East/Area.unity
+    requires:
+    - Terrain
+    preloadTargets: []
+    estimatedMiB: 8
+    preloadPriority: 0
+    layout:
+      positioned: 0
+      position: {x: 0, y: 0}
+      group: 
+  - key: B
+    debugOnly: 0
+    assetPath: Assets/Scenes/West/Area.unity
+    requires: []
+    preloadTargets: []
+    estimatedMiB: 8
+    preloadPriority: 0
+    layout:
+      positioned: 0
+      position: {x: 0, y: 0}
+      group: 
+  - key: Terrain
+    debugOnly: 0
+    assetPath: Assets/Scenes/Terrain.unity
+    requires: []
+    preloadTargets: []
+    estimatedMiB: 16
+    preloadPriority: 0
+    layout:
+      positioned: 0
+      position: {x: 0, y: 0}
+      group: 
+  - key: Audio
+    debugOnly: 0
+    assetPath: Assets/Scenes/Audio.unity
+    requires: []
+    preloadTargets: []
+    estimatedMiB: 8
+    preloadPriority: 0
+    layout:
+      positioned: 0
+      position: {x: 0, y: 0}
+      group: 
+  - key: DebugOverlay
+    debugOnly: 1
+    assetPath: Assets/Scenes/DebugOverlay.unity
+    requires:
+    - Terrain
+    preloadTargets: []
+    estimatedMiB: 0
+    preloadPriority: 0
+    layout:
+      positioned: 0
+      position: {x: 0, y: 0}
+      group: 
+  navigation: {fileID: 11400000, guid: cbb0f91fbd601f7448b64e8f183f0e34, type: 2}
+  world: {fileID: 11400000, guid: 083550fd44c77814f857400f61d2c395, type: 2}
+  preloadDepth: 0
+  maxPreloads: 4
+  preloadBudgetMiB: 128
+  testStartScene: {fileID: 102900000, guid: 942efa20edf2d23409a911a6c903a302, type: 3}

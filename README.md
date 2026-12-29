@@ -2,7 +2,7 @@
 
 複数のシーンが同じ地形や音声を安全に共有するための管理基盤です。[USceneGraph.Core](src/USceneGraph.Core/README.md) は **Unity に依存しない .NET Standard 2.1 ライブラリ** です。ローダーを渡すと、所有者別の取得と返却、必須依存の検査、型付き参照の失効、障害時の回収を実行できます。
 
-[Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。Unity Editor の [Scene Graph](src/README.md) から必須依存と自動先読みを編集し、再生中の参照や保持理由を追跡できます。UI スタック、座標ベースのワールドストリーミング、配布用 Roslyn Analyzer は今後の実装範囲です。
+[Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。Unity Editor の [Scene Graph](src/README.md) から必須依存と自動先読みを編集し、再生中の参照や保持理由を追跡できます。**1.0.0-rc.1** では、同じランタイムの上で [画面遷移](src/USceneGraph.Navigation)、[区画のストリーミング](src/USceneGraph.Streaming)、[型付きキー生成と Roslyn 検査](tools/USceneGraph.Analyzers/README.md) を使えます。
 
 ## Unity で動かす
 
@@ -12,6 +12,22 @@
 東西の区画が共通の地形を利用し、常駐の音声も読み込む試験では、起動シーンを含めて 5 シーンが同時に存在します。西区画、東区画、地形を返却しても音声は使用できます。セッション終了後は起動シーンだけが残ります。
 
 ほかのプロジェクト向けにローカル配布用のアーカイブを作る場合は、リポジトリのルートで `npm pack ./src --offline --ignore-scripts` を実行し、生成された `.tgz` を Package Manager の **Install package from tarball** で指定します。
+
+## まず一周試す
+
+[Bootstrap.unity](tests/Unity/Assets/Scenes/Bootstrap.unity) だけを開いて再生し、**Tools → USceneGraph Demo → Journey** で **デモ開始** を押します。**Scene Graph を開く** でグラフを横に置きます。ゲームに組み込む場合のコードは [導入ガイド](src/Documentation~/index.md) にあります。
+
+| 操作 | 確認すること |
+|---|---|
+| ホーム → 編成へ | 共通セッション `Lobby` が音声を保持します。西区画 `B` はバトルの候補として先読みされます。 |
+| 編成番号を変え、出撃を確認 | 「画面」タブの `Confirm` が入力先です。行を押すと所有スコープをグラフで確認できます。 |
+| 確認を開いたまま「西区画へ」 | 「ワールド」タブから `B` の保持元に移れます。東区画 `A` はクエストの `Hold` で残り、共通地形 `Terrain` は一つです。 |
+| 出撃 → 編成に戻る | 編成番号が復元されます。バトルを閉じても現在地 `B` は稼働中です。 |
+| 終了して解放 | クエストと常駐音を含めて保持を返し、Bootstrap だけに戻ります。 |
+
+Journey の再生中に `DebugOverlay` ノードを選ぶと、**デバッグ追加** と **デバッグ解除** で検証用シーンを開閉できます。Build Profiles の Scene List には登録していません。`EditorDebug` の要求を返しても、ゲーム側が使用中の地形は残ります。
+
+編集時は [Navigation.asset](tests/Unity/Assets/Scenes/Navigation.asset) をダブルクリックして遷移と先読みを編集できます。[WorldMap.asset](tests/Unity/Assets/Scenes/WorldMap.asset) を選ぶと、Scene ビューで区画の移動・サイズ変更、周辺の作業セット作成ができます。[生成プロファイル](tests/Unity/Assets/Fixtures/SceneGeneration.asset) を有効にしている場合は、変更を保存したら Inspector の **生成** で更新してください。
 
 ## 一覧から目的のシーンを探す
 
@@ -67,6 +83,10 @@ release home | Audio Absent |
 ```
 
 ホームが画面用の `Run` と復帰用の `Hold` を持っていても、音声側ではホーム1件と数えます。バトルを終了すると音声は停止し、最後の `Hold` を返すと解放されます。監視だけの利用者は音声を保持しません。
+
+## 配布前の検査
+
+[検証スクリプト](tools/VerifyRelease.ps1) は Windows でコミット済みのソースを別フォルダーに展開し、UPM の tarball と Analyzer の ZIP を作成して、その配布物を Unity で検査します。[手順と 19 条件の対応表](docs/release-verification.md) を参照してください。
 
 ## 実装と設計資料
 

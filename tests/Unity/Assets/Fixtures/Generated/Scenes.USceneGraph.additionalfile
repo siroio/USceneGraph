@@ -1,0 +1,14 @@
+version 1
+scene A
+asset A 2 Assets%2FScenes%2FEast%2FArea.unity
+requires A Terrain
+observe A B
+scene Audio
+asset Audio 4 Assets%2FScenes%2FAudio.unity
+scene B
+asset B 3 Assets%2FScenes%2FWest%2FArea.unity
+requires B Terrain
+scene Terrain
+asset Terrain 1 Assets%2FScenes%2FTerrain.unity
+service A Terrain
+service B Terrain

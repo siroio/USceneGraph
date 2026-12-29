@@ -3,7 +3,10 @@
 param(
     [string]$UnityCli = 'unity',
     [switch]$WindowsPlayer,
-    [switch]$CaptureGraphs
+    [switch]$PrepareDemo,
+    [switch]$CaptureGraphs,
+    [string]$AnalyzerDll,
+    [switch]$AnalyzerOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,6 +45,23 @@ $reports = Join-Path $output ('reports-' + [DateTime]::UtcNow.ToString('yyyyMMdd
 New-Item -ItemType Directory -Path $reports -Force | Out-Null
 Write-Output "Reports in $reports"
 
+if ($PrepareDemo) {
+    $log = Join-Path $reports 'Fixtures.log'
+    $options = @('run', $project, '--timeout', '420', '--', '-nographics', '-executeMethod',
+        'USceneGraph.Tests.FixtureBuilder.CreateJourney', '-logFile', $log)
+    $exitCode = Invoke-UnityVerificationProcess $cli $options $project 480 -CheckDesktop
+    if ($exitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '^USG-TEST Prepared journey' -Quiet)) {
+        throw "Cannot prepare fixtures. See $log"
+    }
+}
+
+if ($AnalyzerDll) {
+    & "$project/AnalyzerProbe/Run.ps1" -Library $AnalyzerDll -ProjectPath $project -ReportsPath $reports -CliPath $cli -CheckBuild:$WindowsPlayer
+} elseif ($AnalyzerOnly) {
+    throw '-AnalyzerOnly requires -AnalyzerDll.'
+}
+if ($AnalyzerOnly) { return }
+
 foreach ($mode in @('EditMode', 'PlayMode')) {
     $xml = Join-Path $reports "$mode.xml"
     $log = Join-Path $reports "$mode.log"
@@ -72,7 +92,7 @@ foreach ($mode in @('EditMode', 'PlayMode')) {
     }
     Select-String -LiteralPath $log -Pattern '^USG-TEST' | ForEach-Object Line
     if ($CaptureGraphs -and $mode -eq 'EditMode') {
-        foreach ($view in @('edit', 'live', 'owners', 'origin', 'held', 'released', 'blocked', 'authoring', 'docked', 'docked-live', 'workset', 'workset-compact', 'list', 'list-compact', 'list-live', 'route', 'route-compact', 'preload', 'sources', 'tracking')) {
+        foreach ($view in @('edit', 'live', 'owners', 'origin', 'held', 'released', 'blocked', 'authoring', 'docked', 'docked-live', 'workset', 'workset-compact', 'list', 'list-compact', 'list-live', 'route', 'route-compact', 'preload', 'sources', 'tracking', 'stack', 'stream', 'navigation')) {
             $file = Get-Item -LiteralPath (Join-Path $output "graph-$view.png")
             if ($file.Length -eq 0 -or $file.LastWriteTimeUtc -lt $started) { throw "Missing graph capture for $view" }
             Write-Output $file.FullName
@@ -99,6 +119,10 @@ $playerExit = Invoke-UnityVerificationProcess $exe $arguments $directory 95 -Che
 Select-String -LiteralPath $playerLog -Pattern '^USG-TEST' | ForEach-Object Line
 if ($playerExit -ne 0 -or
     !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Windows Player verified non-input desktop' -Quiet) -or
+    !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Journey trips=12 .*leaks=0' -Quiet) -or
+    !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST DebugOverlay absent from Player' -Quiet) -or
+    !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST GC sampled=90 alive50=0 alive100=0' -Quiet) -or
+    !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Soak cycles=100 .*leaks=0' -Quiet) -or
     !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST PASS' -Quiet)) {
     throw "Player failed with exit code $playerExit. See $playerLog"
 }

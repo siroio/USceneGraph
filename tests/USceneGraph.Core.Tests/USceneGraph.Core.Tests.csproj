@@ -10,6 +10,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/USceneGraph.Core/USceneGraph.Core.csproj" />
+    <ProjectReference Include="../../src/USceneGraph.Navigation/USceneGraph.Navigation.csproj" />
+    <ProjectReference Include="../../src/USceneGraph.Streaming/USceneGraph.Streaming.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="NUnit" Version="3.14.0" />
     <PackageReference Include="NUnit3TestAdapter" Version="5.0.0" />

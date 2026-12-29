@@ -1,0 +1,8 @@
+{
+  "name": "USceneGraph.Navigation",
+  "rootNamespace": "USceneGraph.Navigation",
+  "references": [
+    "USceneGraph.Core"
+  ],
+  "noEngineReferences": true
+}

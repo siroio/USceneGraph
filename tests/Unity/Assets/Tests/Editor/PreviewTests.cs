@@ -8,6 +8,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using USceneGraph.Fixtures;
 using USceneGraph.Unity;
 using USceneGraph.Unity.Editor;
@@ -22,6 +23,66 @@ namespace USceneGraph.Tests
             while (!task.IsCompleted && EditorApplication.timeSinceStartup < until) yield return null;
             Assert.That(task.IsCompleted, Is.True, "Graph preview timed out");
             task.GetAwaiter().GetResult();
+        }
+
+        [UnityTest]
+        public IEnumerator OverlayOutsideTheBuildListBorrowsTheLiveHostAndOnlyReturnsItsOwnDemand()
+        {
+            yield return new EnterPlayMode();
+            yield return ExerciseDebugScene();
+            yield return new ExitPlayMode();
+        }
+
+        private static IEnumerator ExerciseDebugScene()
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.JourneyCatalog);
+            var debug = "DebugOverlay";
+            Assert.That(SceneUtility.GetBuildIndexByScenePath(Paths.Debug), Is.LessThan(0));
+            Assert.That(asset.Build(false).Contains(debug), Is.False);
+            Assert.That(USceneGraph.Fixtures.Generated.SceneBindings.CreateCatalog().Contains(debug), Is.False);
+            var game = new UnitySceneHost(asset.Build());
+            var live = new LiveGraph();
+            var panel = new GraphPanel(_ => { }, _ => { }, () => { });
+            panel.Mode(true, asset);
+            try
+            {
+                var run = game.Runtime.Root.AcquireAsync("A", SceneMode.Run, "Walking");
+                yield return Await(run);
+                var initial = SceneManager.sceneCount;
+                var terrain = game.Runtime.Explain("Terrain").InstanceId;
+                live.Poll(game.Runtime.RuntimeId);
+                panel.Display(live.Document, true);
+                panel.Select("scene/A");
+                Assert.That(panel.Q<Button>("debug-scene"), Is.Null, "game-owned scene");
+                panel.Select("scene/" + debug);
+                Assert.That(panel.Q<Button>("debug-scene")?.text, Is.EqualTo("デバッグ追加"));
+                Assert.That(game.Runtime.Explain(debug).Owners, Is.Empty, "inspection cannot load");
+                yield return Await(panel.Preview.ToggleDebugAsync(live.Document.Sample.RuntimeId, debug));
+                Assert.That(SceneManager.GetSceneByPath(Paths.Debug).isLoaded);
+                Assert.That(SceneManager.sceneCount, Is.EqualTo(initial + 1));
+                Assert.That(game.Runtime.Explain("Terrain").Owners.Count, Is.EqualTo(2));
+                live.Poll();
+                panel.Display(live.Document, false);
+                Assert.That(panel.Q<Button>("debug-scene")?.text, Is.EqualTo("デバッグ解除"));
+                Assert.That(live.Document.Scenes[debug].Reasons.Any(r => r.Origin.Key == "EditorDebug"));
+                yield return Await(panel.Preview.ToggleDebugAsync(game.Runtime.RuntimeId, debug));
+                Assert.That(SceneManager.sceneCount, Is.EqualTo(initial));
+                Assert.That(game.Runtime.Explain("Terrain").InstanceId, Is.EqualTo(terrain));
+                Assert.That(run.Result.IsValid);
+                yield return Await(panel.Preview.ToggleDebugAsync(game.Runtime.RuntimeId, debug));
+                yield return Await(panel.Preview.StopAsync());
+                Assert.That(game.Runtime.Explain(debug).Owners, Is.Empty);
+                Assert.That(run.Result.IsValid);
+                Assert.That(game.Runtime.Root.IsOpen);
+                Assert.That(SceneManager.sceneCount, Is.EqualTo(initial));
+                Debug.Log("USG-TEST off-list Editor scene opened twice, release and window close preserved game and Terrain");
+            }
+            finally
+            {
+                _ = panel.Preview.StopAsync();
+                _ = game.DisposeAsync();
+            }
+            yield return Await(game.DisposeAsync().AsTask());
         }
 
         [UnityTest]

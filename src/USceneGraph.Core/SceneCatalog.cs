@@ -38,6 +38,10 @@ namespace USceneGraph
         public SceneCatalog(IEnumerable<SceneDefinition> definitions) : this(definitions, ScenePreloadLimits.Disabled) { }
 
         public SceneCatalog(IEnumerable<SceneDefinition> definitions, ScenePreloadLimits preloadLimits)
+            : this(definitions, preloadLimits, Array.Empty<SceneService>()) { }
+
+        public SceneCatalog(IEnumerable<SceneDefinition> definitions, ScenePreloadLimits preloadLimits,
+            IEnumerable<SceneService> services)
         {
             PreloadLimits = preloadLimits ?? throw new ArgumentNullException(nameof(preloadLimits));
             if (definitions == null) throw new ArgumentNullException(nameof(definitions));
@@ -52,8 +56,8 @@ namespace USceneGraph
             }
             if (_items.Count == 0) issues.Add(new SceneCatalogIssue("USG009"));
 
+            ResolveServices(services ?? throw new ArgumentNullException(nameof(services)));
             var keys = _items.Keys.OrderBy(key => key).ToArray();
-            var parents = keys.ToDictionary(key => key, _ => new List<SceneKey>());
             var children = keys.ToDictionary(key => key, _ => new List<SceneKey>());
             foreach (var key in keys)
             {
@@ -72,68 +76,15 @@ namespace USceneGraph
                     if (child == previous) issues.Add(new SceneCatalogIssue("USG009", key, child));
                     else if (child == key) issues.Add(new SceneCatalogIssue("USG002", key, child));
                     else if (!Contains(child)) issues.Add(new SceneCatalogIssue("USG003", key, child));
-                    else
-                    {
-                        children[key].Add(child);
-                        parents[child].Add(key);
-                    }
+                    else children[key].Add(child);
                     previous = child;
                 }
             }
 
-            var order = Postorder(keys, children);
-            // Second pass of Kosaraju. For a DAG, the first pass already gives the load order.
-            var seen = new HashSet<SceneKey>();
-            var component = new HashSet<SceneKey>();
-            var stack = new Stack<SceneKey>();
-            var cycles = new List<SceneCatalogIssue>();
-            for (int i = order.Count - 1; i >= 0; i--)
-            {
-                if (!seen.Add(order[i])) continue;
-                component.Clear();
-                stack.Push(order[i]);
-                while (stack.Count > 0)
-                {
-                    var key = stack.Pop();
-                    component.Add(key);
-                    foreach (var parent in parents[key])
-                        if (seen.Add(parent)) stack.Push(parent);
-                }
-                if (component.Count < 2) continue;
-                var first = component.Min();
-                var next = children[first].First(component.Contains);
-                var path = GraphPath.Find(next, first, key => children[key].Where(component.Contains))!;
-                path.Insert(0, first);
-                cycles.Add(new SceneCatalogIssue("USG001", path.ToArray()));
-            }
-            issues.AddRange(cycles.OrderBy(issue => issue.Path[0]));
+            var order = DependencyOrder.Compute(keys, children, Comparer<SceneKey>.Default,
+                cycle => issues.Add(new SceneCatalogIssue("USG001", cycle)));
             if (issues.Count != 0) throw new SceneCatalogException(issues);
             LoadOrder = order.AsReadOnly();
-        }
-
-        private static List<SceneKey> Postorder(SceneKey[] keys, Dictionary<SceneKey, List<SceneKey>> children)
-        {
-            var order = new List<SceneKey>(keys.Length);
-            var seen = new HashSet<SceneKey>();
-            var stack = new Stack<(SceneKey Key, bool Exit)>();
-            foreach (var key in keys)
-            {
-                stack.Push((key, false));
-                while (stack.Count > 0)
-                {
-                    var visit = stack.Pop();
-                    if (visit.Exit)
-                    {
-                        order.Add(visit.Key);
-                        continue;
-                    }
-                    if (!seen.Add(visit.Key)) continue;
-                    stack.Push((visit.Key, true));
-                    var edges = children[visit.Key];
-                    for (int i = edges.Count - 1; i >= 0; i--) stack.Push((edges[i], false));
-                }
-            }
-            return order;
         }
     }
 }

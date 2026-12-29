@@ -6,7 +6,9 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace USceneGraph.Specs;
 
-public sealed class AnalyzerTests
+[TestFixture(false)]
+[TestFixture(true)]
+public sealed class AnalyzerTests(bool product)
 {
     private sealed class Input(string path, string content) : AdditionalText
     {
@@ -24,7 +26,7 @@ public sealed class AnalyzerTests
         }
         """;
 
-    private static async Task<ImmutableArray<Diagnostic>> Run(string source, params AdditionalText[] inputs)
+    private async Task<ImmutableArray<Diagnostic>> Run(string source, params AdditionalText[] inputs)
     {
         var compilation = CSharpCompilation.Create("Game",
             [CSharpSyntaxTree.ParseText(Api, path: "Contract.cs"), CSharpSyntaxTree.ParseText(source, path: "Game.cs")],
@@ -32,7 +34,8 @@ public sealed class AnalyzerTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.That(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error), Is.Empty);
         var options = new AnalyzerOptions(inputs.ToImmutableArray());
-        var diagnostics = await compilation.WithAnalyzers([new ReviewAnalyzer()], options).GetAnalyzerDiagnosticsAsync();
+        DiagnosticAnalyzer analyzer = product ? new Analyzers.SceneGraphAnalyzer() : new ReviewAnalyzer();
+        var diagnostics = await compilation.WithAnalyzers([analyzer], options).GetAnalyzerDiagnosticsAsync();
         Assert.That(diagnostics.Select(d => d.Id), Does.Not.Contain("AD0001"));
         return diagnostics;
     }

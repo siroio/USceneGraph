@@ -4,7 +4,7 @@
 
 **合意した方針**　Additive シーンの共有・解放と参照管理を共通化する。UI スタックとワールドの読み込みは、それぞれ独立して動かす。
 
-**設計の基準**　同一キーの実体は一つ、利用権は取得ごとに発行し、要求の強さを Hold と Run に分ける。UI の変更窓口は実行環境ごとに一つとする。[Unity 非依存の Core](../../../src/USceneGraph.Core/README.md) で所有権、依存、公開参照、回収処理を実装した。[Unity Adapter](../../../src/README.md) が Additive の実体、ゲーム側の起動・停止、参照の生存確認を担当する。[Editor グラフ](../../../src/README.md) は依存・参照・保持理由の表示と関連シーンの追加読み込みを担当する。Navigation、Streaming は今後の実装範囲。
+**設計の基準**　同一キーの実体は一つ、利用権は取得ごとに発行し、要求の強さを Hold と Run に分ける。UI の変更窓口は実行環境ごとに一つとする。[Unity 非依存の Core](../../../src/USceneGraph.Core/README.md) で所有権、依存、公開参照、回収処理を実装した。[Unity Adapter](../../../src/README.md) が Additive の実体、ゲーム側の起動・停止、参照の生存確認を担当する。[Editor グラフ](../../../src/README.md) は依存・参照・保持理由の表示と関連シーンの追加読み込みを担当する。[Navigation](../../../src/USceneGraph.Navigation) と [Streaming](../../../src/USceneGraph.Streaming) が同じ Core を利用する。現在提供する機能と設定は [導入ガイド](../../../src/Documentation~/index.md)、自動検証の範囲は [Unity 結合試験](../../../tests/Unity/README.md) を参照。以下は将来の検討を含む設計目標。
 
 - [Core の所有権と障害復旧](2026-12-28-core-ownership-design.md) に権利の発行時点、解放順、競合時の優先順と失敗時の処置を定める。
 - [画面遷移と依存検証](2026-12-28-navigation-validation-design.md) に遷移の確定点、先読み、生成物と原本、Roslyn と実行時検出の分担を定める。
@@ -285,7 +285,7 @@ Ticket は要求元のスコープに属し、画面の実体と入力先はホ�
 
 ### 実装済みの範囲
 
-[Scene Graph](../../../src/USceneGraph.Unity.Editor/SceneGraphWindow.cs) は Unity 標準の EditorWindow、UI Toolkit、GraphView を使う。ポート名で保持・依存・参照を区別する。編集時はカタログ、SceneEntry と保存参照を調べ、再生中はホストの一貫した診断データから保持経路を表示する。[検証用プロジェクト](../../../tests/Unity/README.md) に操作できる例を同梱した。「編集」で必須依存・先読み・位置・グループを変更できる。「テスト再生」ではカタログのテスト起点を一回だけ使用できる。未指定なら通常の起動設定を使う。選択したシーンは専用ホストから取得する。保存した作業セット同士の切り替え、スポーン地点指定、UI 遷移と待機トークンの表示は将来の設計に含む。
+[Scene Graph](../../../src/USceneGraph.Unity.Editor/SceneGraphWindow.cs) は Unity 標準の EditorWindow、UI Toolkit、GraphView を使う。ポート名で保持・依存・参照を区別する。編集時はカタログ、SceneEntry と保存参照を調べ、再生中はホストの一貫した診断データから保持経路を表示する。[検証用プロジェクト](../../../tests/Unity/README.md) に操作できる例を同梱した。「編集」で必須依存・先読み・位置・グループを変更できる。「テスト再生」ではカタログのテスト起点を一回だけ使用できる。未指定なら通常の起動設定を使う。選択したシーンは専用ホストから取得する。Navigation Graph は遷移と先読み、Scene Graph の「画面」「ワールド」は入力先、遷移段階、区画の所有者と解放待ちを表示する。保存済みの作業セット同士の直接切り替え、スポーン地点指定、個々の待機トークンの図示は将来の検討に含む。
 
 ### グラフビューの画面案（設計時の例）
 

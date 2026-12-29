@@ -239,7 +239,7 @@ namespace USceneGraph.Tests
         {
             var audio = await App.AcquireAsync("Audio", SceneMode.Run, "session");
             Assert.That(audio.Require<GameObject>("Door").TryGet(out var foreign), Is.True);
-            await App.AcquireAsync("A", SceneMode.Hold, "quest");
+            await using var quest = await App.AcquireAsync("A", SceneMode.Hold, "quest");
             var controller = Controller("A");
             controller.Extra = foreign;
             var failure = await Throws<SceneOperationException>(App.AcquireAsync("A", SceneMode.Run, "bad export"));

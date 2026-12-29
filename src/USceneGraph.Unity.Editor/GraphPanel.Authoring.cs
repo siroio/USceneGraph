@@ -91,13 +91,14 @@ namespace USceneGraph.Unity.Editor
         private void EditControls(VisualElement fields, VisualElement parent, GraphNode model)
         {
             var asset = AssetDatabase.LoadAssetAtPath<SceneAsset>(model.Path);
-            if (fields.childCount == 0) CreateFields(fields, model.Key, asset, model.EstimatedMiB, model.Priority);
+            if (fields.childCount == 0) CreateFields(fields, model.Key, asset, model.EstimatedMiB, model.Priority, model.DebugOnly);
             else
             {
                 // Keep focus and uncommitted delayed text when adjacent fields refresh or Undo fires.
                 Sync(fields.Q<ObjectField>("asset"), (UnityEngine.Object)asset);
                 Sync(fields.Q<IntegerField>("estimate"), model.EstimatedMiB);
                 Sync(fields.Q<IntegerField>("priority"), model.Priority);
+                Sync(fields.Q<Toggle>("debug-only"), model.DebugOnly);
             }
             LinkList(parent, model, SceneLink.Required);
             LinkList(parent, model, SceneLink.Preload);
@@ -108,7 +109,7 @@ namespace USceneGraph.Unity.Editor
             if (!Equals(field.value, value)) field.SetValueWithoutNotify(value);
         }
 
-        private void CreateFields(VisualElement body, string sceneKey, SceneAsset asset, int estimatedMiB, int preloadPriority)
+        private void CreateFields(VisualElement body, string sceneKey, SceneAsset asset, int estimatedMiB, int preloadPriority, bool debugOnly)
         {
             var key = body.Append(new TextField("キー")
             {
@@ -128,6 +129,16 @@ namespace USceneGraph.Unity.Editor
             scene.RegisterValueChangedCallback(e =>
             {
                 if (!_canvas.TryEdit(edit => edit.SetScene(sceneKey, (SceneAsset)e.newValue))) scene.SetValueWithoutNotify(e.previousValue);
+            });
+            var debug = body.Append(new Toggle("デバッグ専用")
+            {
+                name = "debug-only", value = debugOnly,
+                tooltip = "通常の Player 用カタログから除外します。Editor では Scene List への登録は不要です。"
+            });
+            debug.RegisterValueChangedCallback(e =>
+            {
+                if (!_canvas.TryEdit(edit => edit.SetDebugOnly(sceneKey, e.newValue)))
+                    debug.SetValueWithoutNotify(e.previousValue);
             });
             var estimate = body.Append(new IntegerField("見積もり (MiB)")
             {
@@ -167,6 +178,11 @@ namespace USceneGraph.Unity.Editor
             {
                 var row = block.Part("row");
                 row.Action(edge.To.Key, () => Navigate(edge.To.Id), edge.To.Path).AddToClassList("link-target");
+                if (!string.IsNullOrEmpty(edge.Service))
+                {
+                    row.Action(edge.Service, () => Selection.activeObject = _asset, "必須サービスを Inspector で確認します。");
+                    continue;
+                }
                 row.Action("解除", () => _canvas.TryEdit(edit => edit.Disconnect(model.Key, edge.To.Key, kind)),
                     "この接続だけを解除します。").name = "remove-" + id + "-" + edge.To.Key;
             }

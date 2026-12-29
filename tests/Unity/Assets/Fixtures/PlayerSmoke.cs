@@ -25,7 +25,7 @@ namespace USceneGraph.Fixtures
                     Debug.Log("USG-TEST Windows Player verified non-input desktop");
                 }
                 var run = VerifyAsync();
-                if (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(45))) != run)
+                if (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(75))) != run)
                     throw new TimeoutException("Scene cycle did not finish");
                 await run;
                 Debug.Log($"USG-TEST PASS Unity {Application.unityVersion} {Application.platform}");
@@ -42,6 +42,9 @@ namespace USceneGraph.Fixtures
         {
             var bootstrap = SceneManager.GetActiveScene();
             Check(bootstrap.path == Paths.Bootstrap && SceneManager.sceneCount == 1, "Bootstrap");
+            Check(SceneUtility.GetBuildIndexByScenePath(Paths.Debug) < 0 &&
+                !Generated.SceneBindings.CreateCatalog().Contains("DebugOverlay"), "Debug scene leaked into the build");
+            Debug.Log("USG-TEST DebugOverlay absent from Player scene list and generated catalog");
             await using var host = new UnitySceneHost(Paths.Catalog());
             var app = host.Runtime.Root;
             var world = app.CreateChild("World");
@@ -88,6 +91,9 @@ namespace USceneGraph.Fixtures
             Check(SceneManager.GetActiveScene() == bootstrap && SceneManager.sceneCount == 1, "No scene leaks");
             Debug.Log($"USG-TEST Released scenes={SceneManager.sceneCount} active={bootstrap.path}");
             await PreloadAsync();
+            await using (var journey = new UnitySceneHost(Paths.Catalog()))
+                await JourneySmoke.RunAsync(journey, 12);
+            await PlayerSoak.RunAsync();
             await LastSceneAsync(bootstrap);
         }
 

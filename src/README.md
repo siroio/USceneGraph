@@ -2,10 +2,12 @@
 
 複数の利用者が必要とするシーンを Additive で一度だけ読み込み、最後の利用者が返すまで維持する。`USceneGraph.Core` が所有権と依存関係を決め、[UnitySceneHost](USceneGraph.Unity/UnitySceneHost.cs) が Unity の実体と結び付ける。対象は Unity 6000.3。標準の Build Scene List と `SceneManager` を使う。
 
+[画面・ワールド・サービス・コード生成の導入ガイド](Documentation~/index.md) に、UI Toolkit への接続、モーダルの待ち方、ワープの安全確認、生成と照合の手順をまとめた。
+
 ## プロジェクトへの導入
 
-1. Package Manager の **Install package from disk** で、このフォルダーの [package.json](package.json) を選ぶ。パッケージ名は `com.siroio.uscenegraph`。
-2. ゲーム側で Assembly Definition を使う場合は `USceneGraph.Core` と `USceneGraph.Unity` を参照する。ビルド処理を含む `USceneGraph.Unity.Editor` は Editor 専用。
+1. Package Manager の **Install package from disk** で、このフォルダーの [package.json](package.json) を選ぶ。配布された `.tgz` を使う場合は **Install package from tarball** で指定する。パッケージ名は `com.siroio.uscenegraph`。
+2. ゲーム側で Assembly Definition を使う場合は `USceneGraph.Core` と `USceneGraph.Unity` を参照する。画面遷移を使うコードは `USceneGraph.Navigation`、ワールド制御を使うコードは `USceneGraph.Streaming` も追加する。ビルド処理を含む `USceneGraph.Unity.Editor` は Editor 専用。
 3. Bootstrap を起動シーンにして、管理対象のシーンも Build Profiles の Scene List で有効にする。Bootstrap は通常の利用権の対象外に置き、最後まで残す。
 4. Enter Play Mode の **Reload Scene** を有効にする。**Reload Domain** は無効でもよい。シーンリロードを無効にした状態では、ホスト生成時に例外で設定を案内する。
 
@@ -235,10 +237,10 @@ public sealed class AudioController : SceneController
 ## 運用上の境界
 
 - ホストの作成と Unity オブジェクトの参照は Play 中のメインスレッドで行う。通常の取得・返却はワーカーからも依頼できる。Unity のスレッドで `.Wait()` や `.Result` による同期ブロックを行わない。
-- アセット ID は拡張子と大文字小文字を含めた有効なビルドパス。別システムのロード済み・ロード中シーンは引き取らない。独自のローダーと同じパスを同時に管理しない。Active Scene は切り替えず、返却時は保持した `Scene` の実体を指定する。
+- アセット ID は拡張子と大文字小文字を含めた有効なビルドパス。Editor で Scene Catalog の「デバッグ専用」を指定した場合だけ、Scene List に含めない検証用アセットを再生中に読み込める。別システムのロード済み・ロード中シーンは引き取らない。独自のローダーと同じパスを同時に管理しない。Active Scene は切り替えず、返却時は保持した `Scene` の実体を指定する。
 - 要求元のキャンセルはその要求だけを取り消す。Unity に提出済みのロードを最後まで追跡し、残る要求がゼロなら公開せずに解放する。`WhenIdleAsync()` で進行中の操作の収束を待てる。
 - `Runtime.Explain(key)` で保持者、待機者、失敗理由、回収可否を調べる。`host.TryGetScene(instanceId, out var scene)` は診断用で、権利を追加しない。外部アンロード時は `lease.Loss.Path` に依存経路が残る。復旧後は新しい権利を取得する。
 - 解放できない場合は `SceneCleanupException` を受け取る。最後のシーンを解放しようとした場合など、原因を取り除き `CanRetryCleanup` と対象世代を確認してから `await host.Runtime.RetryCleanupAsync(id)` を呼ぶ。
 - 通常終了時には `await host.DisposeAsync()` で回収を待つ。再生停止時にも古い所有権を閉じるが、終了時の非同期フックの完了には明示的な終了処理が必要。
 
-Navigation、ストリーミング範囲の決定、Addressables はこのパッケージの現時点の範囲外。
+Addressables、同じシーンの複製配置、独立した物理ワールドの分離は対象外。配布用 Roslyn Analyzer は任意導入で、パッケージ本体には DLL を格納しない。

@@ -1,6 +1,8 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using USceneGraph.Navigation;
+using USceneGraph.Streaming;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -12,6 +14,20 @@ namespace USceneGraph.Unity
         private readonly UnitySceneLoader _loader;
 
         public SceneRuntime Runtime { get; }
+        public NavigationHost? Navigation => NavigationHost.Find(Runtime);
+        public WorldStream? World => WorldStream.Find(Runtime);
+
+        public NavigationHost StartNavigation(NavigationMap map, NavigationOptions? options = null)
+        {
+            UnitySceneLoader.CheckThread();
+            return new NavigationHost(Runtime, map, options);
+        }
+
+        public WorldStream StartWorld(WorldIndex index, WorldOptions? options = null)
+        {
+            UnitySceneLoader.CheckThread();
+            return new WorldStream(Runtime, index, options);
+        }
 
         public UnitySceneHost(SceneCatalog catalog, SceneRuntimeOptions? options = null)
         {
@@ -47,6 +63,14 @@ namespace USceneGraph.Unity
         /// <summary>Inspect a physical scene on the main thread. This does not acquire a lease.</summary>
         public bool TryGetScene(SceneInstanceId id, out Scene scene) => _loader.TryGetScene(id, out scene);
 
-        public ValueTask DisposeAsync() => Runtime.DisposeAsync();
+        public async ValueTask DisposeAsync()
+        {
+            var navigation = Navigation;
+            var stream = World;
+            if (navigation != null || stream != null)
+                await Task.WhenAll(navigation?.DisposeAsync().AsTask() ?? Task.CompletedTask,
+                    stream?.DisposeAsync().AsTask() ?? Task.CompletedTask);
+            await Runtime.DisposeAsync();
+        }
     }
 }

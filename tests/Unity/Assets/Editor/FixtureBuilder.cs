@@ -37,6 +37,102 @@ namespace USceneGraph.Tests
             EditorSceneManager.OpenScene(Paths.Bootstrap);
         }
 
+        public static void CreateJourney()
+        {
+            if (!Application.isBatchMode || (Application.platform == RuntimePlatform.WindowsEditor && !TestDesktop.IsolatedRun()))
+                throw new System.InvalidOperationException("Run through Verify.ps1 -PrepareDemo.");
+            if (!File.Exists(Paths.Navigation))
+            {
+                var nav = ScriptableObject.CreateInstance<NavigationCatalogAsset>();
+                nav.sessions = new[]
+                {
+                    new NavigationCatalogAsset.SessionSpec { id = "Lobby", scenes = new[] { "Audio" } }
+                };
+                nav.screens = new[]
+                {
+                    new NavigationCatalogAsset.ScreenSpec { id = "Home", session = "Lobby", root = true, singleInstance = true },
+                    new NavigationCatalogAsset.ScreenSpec { id = "Party", session = "Lobby", scenes = new[] { "Terrain" } },
+                    new NavigationCatalogAsset.ScreenSpec { id = "Battle", scenes = new[] { "B" } },
+                    new NavigationCatalogAsset.ScreenSpec { id = "Confirm", arguments = "System.String", result = "System.Boolean" }
+                };
+                nav.routes = new[]
+                {
+                    new NavigationCatalogAsset.Link { from = "Home", to = "Party", preload = true, priority = 5 },
+                    new NavigationCatalogAsset.Link { from = "Party", to = "Battle", preload = true, priority = 10 }
+                };
+                nav.preloadDepth = 1;
+                AssetDatabase.CreateAsset(nav, Paths.Navigation);
+            }
+            if (!File.Exists(Paths.WorldMap))
+            {
+                var map = ScriptableObject.CreateInstance<WorldMapAsset>();
+                map.areas = new[]
+                {
+                    new WorldMapAsset.Area { key = "A", bounds = new Rect(0, -50, 100, 100) },
+                    new WorldMapAsset.Area { key = "B", bounds = new Rect(-100, -50, 100, 100) }
+                };
+                map.enterRadius = 10;
+                map.exitRadius = 20;
+                map.exitGraceSeconds = 2;
+                AssetDatabase.CreateAsset(map, Paths.WorldMap);
+            }
+            if (!File.Exists(Paths.JourneyCatalog))
+            {
+                var asset = Object.Instantiate(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.GraphCatalog));
+                asset.testStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(Paths.Bootstrap);
+                asset.navigation = AssetDatabase.LoadAssetAtPath<NavigationCatalogAsset>(Paths.Navigation);
+                asset.world = AssetDatabase.LoadAssetAtPath<WorldMapAsset>(Paths.WorldMap);
+                foreach (var entry in asset.scenes) entry.estimatedMiB = entry.key == "Terrain" ? 16 : 8;
+                asset.navigation.Validate(asset.Build());
+                AssetDatabase.CreateAsset(asset, Paths.JourneyCatalog);
+            }
+            var demo = AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.JourneyCatalog);
+            if (!File.Exists(Paths.Debug) && !AssetDatabase.CopyAsset(Paths.Plain, Paths.Debug))
+                throw new System.InvalidOperationException("Cannot create the editor-only scene.");
+            if (demo.scenes.All(s => s.key != "DebugOverlay"))
+            {
+                demo.scenes = demo.scenes.Append(new SceneCatalogAsset.Entry("DebugOverlay", Paths.Debug, "Terrain")
+                    { debugOnly = true }).ToArray();
+                EditorUtility.SetDirty(demo);
+            }
+            if (demo.services.Length == 0)
+            {
+                demo.services = new[]
+                {
+                    new SceneCatalogAsset.Service
+                    {
+                        name = "Ground", provider = "Terrain", exportId = "Service",
+                        contract = typeof(ITerrain).FullName, requiredBy = new[] { "A", "B" }
+                    },
+                    new SceneCatalogAsset.Service
+                    {
+                        name = "Sound", provider = "Audio", exportId = "Mixer", contract = typeof(AudioSource).FullName
+                    }
+                };
+                var lobby = demo.navigation.sessions.Single(s => s.id == "Lobby");
+                lobby.scenes = System.Array.Empty<string>();
+                lobby.requiredServices = new[] { "Sound" };
+                demo.scenes.Single(s => s.key == "B").requires = System.Array.Empty<string>();
+                demo.Build(false);
+                EditorUtility.SetDirty(demo);
+                EditorUtility.SetDirty(demo.navigation);
+            }
+            AssetDatabase.SaveAssets();
+            if (!File.Exists(Paths.Profile))
+            {
+                var profile = ScriptableObject.CreateInstance<SceneGenerationProfile>();
+                profile.catalog = demo;
+                profile.targetNamespace = "USceneGraph.Fixtures.Generated";
+                profile.assemblies = new[] { "USceneGraph.Fixtures", "USceneGraph.PlayMode.Tests", "USceneGraph.EditMode.Tests" };
+                AssetDatabase.CreateAsset(profile, Paths.Profile);
+                AssetDatabase.SaveAssetIfDirty(profile);
+            }
+            var generation = AssetDatabase.LoadAssetAtPath<SceneGenerationProfile>(Paths.Profile);
+            SceneGraphGenerator.Generate(generation);
+            SceneGraphGenerator.Verify(generation, EditorUserBuildSettings.activeBuildTarget, false);
+            Debug.Log("USG-TEST Prepared journey");
+        }
+
         public static void CreateGraphAssets()
         {
             if (!Application.isBatchMode) throw new System.InvalidOperationException("Use a clean batch Editor.");

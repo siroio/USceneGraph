@@ -26,7 +26,7 @@ namespace USceneGraph.Tests
             SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
 
         internal static IEnumerator Save(GraphDocument graph, string id, string name, SceneCatalogAsset catalog = null,
-            Action<string> startTest = null)
+            Action<string> startTest = null, LiveGraph activity = null)
         {
             if (!Requested) yield break;
             Assert.That(SystemInfo.graphicsDeviceType, Is.Not.EqualTo(GraphicsDeviceType.Null));
@@ -83,6 +83,13 @@ namespace USceneGraph.Tests
                 if (name is "authoring" or "docked" or "workset" or "workset-compact" or "list" or "list-compact") panel.Edit(true);
                 if (name == "docked") panel.Q<UnityEditor.UIElements.ToolbarToggle>("settings").value = true;
                 panel.Select(id);
+                if (activity != null)
+                {
+                    panel.ShowActivities(activity.Navigation, activity.World);
+                    var page = panel.Q<Tab>(name + "-tab");
+                    panel.Q<TabView>("detail-tabs").activeTab = page;
+                    panel.SetView(GraphArea.Owners);
+                }
                 if (listing)
                 {
                     panel.Browse(true);
@@ -144,6 +151,13 @@ namespace USceneGraph.Tests
                     Assert.That(pane.Q<Button>("workset-test").enabledSelf, Is.True);
                     Assert.That(pane.Q("workset-restore").worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
                 }
+                if (activity != null)
+                {
+                    var list = panel.Q<ListView>(name + "-list");
+                    Assert.That(list.worldBound.height, Is.GreaterThan(180));
+                    Assert.That(list.Query<Button>().ToList().Any(b =>
+                        b.text.Contains(name == "stack" ? "Confirm" : "利用可能")), Is.True);
+                }
                 var restore = RenderTexture.active;
                 try
                 {
@@ -156,6 +170,44 @@ namespace USceneGraph.Tests
                 Directory.CreateDirectory(folder);
                 File.WriteAllBytes(Path.Combine(folder, "graph-" + name + ".png"), screen.EncodeToPNG());
                 Assert.That(screen.GetPixels32().Distinct().Take(129).Count(), Is.GreaterThan(128));
+                if (activity != null)
+                {
+                    var button = panel.Q<ListView>(name + "-list").Query<Button>().ToList()
+                        .First(b => b.text.Contains(name == "stack" ? "Confirm" : "利用可能"));
+                    // Confirm has no scene claims of its own. The row must lead to the quest that owns the modal.
+                    var expected = name == "stack" ? "scope/" + activity.Navigation.Entries.Single(e => e.HasInput).OwnerScopeId : "scene/B";
+                    Assert.That(graph.Find(expected).Key, Is.EqualTo(name == "stack" ? "Quest" : "B"));
+                    var center = button.worldBound.center;
+                    yield return GraphWindowTests.Drag(button, center, center);
+                    Assert.That(panel.SelectionId, Is.EqualTo(expected));
+                    Assert.That(panel.Q<TabView>("detail-tabs").activeTab.label, Is.EqualTo("選択シーン"));
+                    Debug.Log($"USG-TEST {name} row opened {expected}");
+                }
+                if (name == "stack")
+                {
+                    root.Clear();
+                    var navigation = AssetDatabase.LoadAssetAtPath<NavigationCatalogAsset>(Paths.Navigation);
+                    var routes = new NavigationCanvas(navigation, message => { if (!string.IsNullOrEmpty(message)) Assert.Fail(message); });
+                    root.Add(routes);
+                    routes.SelectScreen("Confirm");
+                    for (int i = 0; i < 6; i++) yield return null;
+                    Assert.That(routes.nodes.ToList().Count, Is.EqualTo(4));
+                    Assert.That(routes.edges.ToList().Count, Is.EqualTo(2));
+                    Assert.That(routes.graphElements.ToList().OfType<Group>().Count(), Is.EqualTo(1));
+                    foreach (var node in routes.nodes.ToList())
+                    {
+                        Assert.That(node.worldBound.height, Is.GreaterThan(80), node.name);
+                        Assert.That(routes.worldBound.Contains(node.worldBound.max), Is.True, node.name);
+                    }
+                    try
+                    {
+                        RenderTexture.active = target;
+                        screen.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                        screen.Apply();
+                    }
+                    finally { RenderTexture.active = restore; }
+                    File.WriteAllBytes(Path.Combine(folder, "graph-navigation.png"), screen.EncodeToPNG());
+                }
                 if (name == "live") yield return PointerInteraction(panel);
                 if (compact)
                 {

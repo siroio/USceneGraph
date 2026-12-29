@@ -5,7 +5,9 @@
     "USceneGraph.Core",
     "USceneGraph.Unity",
     "USceneGraph.Unity.Editor",
-    "USceneGraph.Fixtures"
+    "USceneGraph.Fixtures",
+    "USceneGraph.Navigation",
+    "USceneGraph.Streaming"
   ],
   "includePlatforms": [
     "Editor"

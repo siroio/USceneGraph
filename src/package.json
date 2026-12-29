@@ -1,7 +1,10 @@
 {
   "name": "com.siroio.uscenegraph",
   "displayName": "USceneGraph",
-  "version": "0.5.0",
+  "version": "1.0.0-rc.1",
   "unity": "6000.3",
-  "description": "Edit multi-scene worksets, share additive scenes, preload nearby scenes and trace live owners in Unity."
+  "description": "Share additive scenes, navigate UI Toolkit screens, stream world areas and inspect ownership in the Unity Editor.",
+  "dependencies": {
+    "com.unity.modules.uielements": "1.0.0"
+  }
 }

@@ -9,6 +9,7 @@ namespace USceneGraph
     public sealed partial class SceneScope : IAsyncDisposable
     {
         internal readonly SceneRuntime Runtime;
+        internal readonly CancellationTokenSource End = new();
         internal readonly SceneScope? Parent;
         internal readonly HashSet<SceneScope> Children = new();
         internal readonly HashSet<SceneLease> Leases = new();
@@ -24,11 +25,14 @@ namespace USceneGraph
         internal SceneScope(SceneRuntime runtime, SceneScope? parent, string name, long id)
         {
             Runtime = runtime;
+            Lifetime = End.Token;
             Parent = parent;
             Path = parent == null ? name : parent.Path + "/" + name;
             ScopeId = id;
         }
 
+        /// <summary>Signalled as closing begins, before awaiting children or physical unload.</summary>
+        public CancellationToken Lifetime { get; }
         public string Path { get; }
         public long ScopeId { get; }
         public Guid RuntimeId => Runtime.RuntimeId;

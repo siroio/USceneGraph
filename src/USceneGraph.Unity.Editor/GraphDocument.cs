@@ -16,6 +16,7 @@ namespace USceneGraph.Unity.Editor
         internal bool Pending;
         internal bool Invalid;
         internal bool Unverified;
+        internal string Service;
         internal string ExportId;
         internal string Contract;
         internal SceneLocation Location;
@@ -23,7 +24,7 @@ namespace USceneGraph.Unity.Editor
         internal bool IsReference => Kind == Relation.Serialized || Kind == Relation.Observe || Kind == Relation.Read;
         internal bool IsDirectRun => Kind == Relation.Lease && !Pending && Demand.Mode == SceneMode.Run;
         internal string Label => Demand != null ? (Pending ? "予約 " : "") + Demand.Mode :
-            Kind == Relation.Dependency ? "必須" : Kind == Relation.Preload ? "先読み" : Kind == Relation.Observe ? "監視  " + ExportId : ExportId;
+            Kind == Relation.Dependency ? (string.IsNullOrEmpty(Service) ? "必須" : "必須　" + Service) : Kind == Relation.Preload ? "先読み" : Kind == Relation.Observe ? "監視  " + ExportId : ExportId;
     }
 
     internal sealed class GraphNode
@@ -34,6 +35,7 @@ namespace USceneGraph.Unity.Editor
         internal bool Missing;
         internal IndexedScene Index;
         internal SceneCatalogAsset.NodeLayout Layout;
+        internal bool DebugOnly;
         internal int EstimatedMiB;
         internal int Priority;
         internal SceneSnapshot State;
@@ -142,7 +144,7 @@ namespace USceneGraph.Unity.Editor
             if (_issueSet.Add(message)) Issues.Add(message);
         }
 
-        internal static GraphDocument Authoring(SceneCatalogAsset asset, IReadOnlyDictionary<string, IndexedScene> index)
+        internal static GraphDocument Authoring(SceneCatalogAsset asset, IReadOnlyDictionary<string, IndexedScene> index, bool includeDebug = true)
         {
             var doc = new GraphDocument();
             if (!asset) return doc;
@@ -157,6 +159,7 @@ namespace USceneGraph.Unity.Editor
                     doc.Problem(null, $"USG009  scenes[{i}] のキーが空です");
                     continue;
                 }
+                if (!includeDebug && entry.debugOnly) continue;
                 var node = doc.Scene(entry.key);
                 if (!node.Missing)
                 {
@@ -166,18 +169,25 @@ namespace USceneGraph.Unity.Editor
                 node.Missing = false;
                 node.Path = entry.assetPath ?? "";
                 node.Layout = entry.layout;
+                node.DebugOnly = entry.debugOnly;
                 node.EstimatedMiB = entry.estimatedMiB;
                 node.Priority = entry.preloadPriority;
                 foreach (var target in entry.preloadTargets ?? Array.Empty<string>())
                     doc.Connect(node, doc.Scene(target), Relation.Preload);
                 var buildIndex = node.Path.Length > 0 ? SceneUtility.GetBuildIndexByScenePath(node.Path) : -1;
-                if (buildIndex < 0 || SceneUtility.GetScenePathByBuildIndex(buildIndex) != node.Path)
+                if ((buildIndex < 0 || SceneUtility.GetScenePathByBuildIndex(buildIndex) != node.Path) &&
+                    !(entry.debugOnly && UnitySceneLoader.IsEditorScene(node.Path)))
                     doc.Problem(node, $"{node.Key}  Scene List に未登録  {node.Path}");
                 foreach (var key in entry.requires ?? Array.Empty<string>())
                     doc.Connect(node, doc.Scene(key), Relation.Dependency);
             }
 
-            try { doc.Catalog = asset.Build(); }
+            foreach (var service in asset.services)
+                foreach (var consumer in service.requiredBy)
+                    if (!string.IsNullOrWhiteSpace(consumer) && !string.IsNullOrWhiteSpace(service.provider) &&
+                        (includeDebug || doc.Scenes.ContainsKey(consumer)))
+                        doc.ServiceLink(consumer, service.provider, service.name);
+            try { doc.Catalog = asset.Build(includeDebug); }
             catch (SceneCatalogException error)
             {
                 foreach (var issue in error.Issues)
@@ -212,6 +222,7 @@ namespace USceneGraph.Unity.Editor
                 node.Path = definition.AssetId;
                 node.State = sample.Scenes[key];
                 node.Layout = SceneCatalogAsset.GetLayout(sample.Catalog, key);
+                node.DebugOnly = SceneCatalogAsset.AllowsDebug(sample.Catalog, key);
                 node.EstimatedMiB = definition.EstimatedMiB;
                 node.Priority = definition.PreloadPriority;
                 foreach (var target in definition.PreloadTargets)
@@ -219,6 +230,9 @@ namespace USceneGraph.Unity.Editor
                 foreach (var child in definition.Requires)
                     doc.Connect(node, doc.Scene(child.Value), Relation.Dependency);
             }
+            foreach (var service in sample.Catalog.Services)
+                foreach (var consumer in service.RequiredBy)
+                    doc.ServiceLink(consumer.Value, service.Provider.Value, service.Name);
             foreach (var export in sample.Exports)
                 doc.Scene(export.InstanceId.Key.Value).Exports.Add(export);
 
@@ -242,6 +256,15 @@ namespace USceneGraph.Unity.Editor
             }
             doc.AttachIndex(index);
             return doc;
+        }
+
+        private void ServiceLink(string from, string provider, string service)
+        {
+            var source = Scene(from);
+            var target = Scene(provider);
+            var edge = source.Outgoing.FirstOrDefault(e => e.To == target && e.Kind == Relation.Dependency)
+                ?? Connect(source, target, Relation.Dependency);
+            edge.Service = string.IsNullOrEmpty(edge.Service) ? service : edge.Service + ", " + service;
         }
 
         private void AddDemand(GraphNode node, SceneDemand demand, bool pending)
@@ -280,7 +303,8 @@ namespace USceneGraph.Unity.Editor
                     string error = null;
                     var saved = target.Index?.Exports.Find(e => e.Id == link.Id);
                     var active = target.Exports.Find(e => e.ExportId == link.Id);
-                    var declaredType = active?.Contract.FullName ?? saved?.Contract;
+                    var declaredType = active?.Contract.FullName ?? saved?.Contract ??
+                        Catalog?.Services.FirstOrDefault(s => s.Provider == link.Key && s.ExportId == link.Id)?.Contract;
                     if (target.Missing || string.IsNullOrWhiteSpace(link.Id)) error = "参照先が不明です";
                     else if (declaredType != null && declaredType != link.Contract)
                         error = $"型が異なります  {link.Contract} / {declaredType}";

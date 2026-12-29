@@ -1,0 +1,116 @@
+{
+    "rows": [
+        {
+            "line": 1,
+            "key": "",
+            "asset": "Assets/Scenes/ZoneDemo.asset",
+            "field": "schema",
+            "destination": "",
+            "guid": "32e1247498f0195498de094c5c767b3c"
+        },
+        {
+            "line": 2,
+            "key": "A",
+            "asset": "Assets/Scenes/ZoneDemo.asset",
+            "field": "scenes[A]",
+            "destination": "",
+            "guid": "32e1247498f0195498de094c5c767b3c"
+        },
+        {
+            "line": 3,
+            "key": "A",
+            "asset": "Assets/Scenes/East/Area.unity",
+            "field": "scenes[A].assetPath",
+            "destination": "",
+            "guid": "3bb0f80f8151825468a3fce5d5c5fb6d"
+        },
+        {
+            "line": 4,
+            "key": "A",
+            "asset": "Assets/Scenes/ZoneDemo.asset",
+            "field": "scenes[A].requires",
+            "destination": "Terrain",
+            "guid": "32e1247498f0195498de094c5c767b3c"
+        },
+        {
+            "line": 5,
+            "key": "A",
+            "asset": "Assets/Scenes/East/Area.unity",
+            "field": "Entry/Content/Door/DoorLink.destination",
+            "destination": "B",
+            "guid": "3bb0f80f8151825468a3fce5d5c5fb6d"
+        },
+        {
+            "line": 6,
+            "key": "Audio",
+            "asset": "Assets/Scenes/ZoneDemo.asset",
+            "field": "scenes[Audio]",
+            "destination": "",
+            "guid": "32e1247498f0195498de094c5c767b3c"
+        },
+        {
+            "line": 7,
+            "key": "Audio",
+            "asset": "Assets/Scenes/Audio.unity",
+            "field": "scenes[Audio].assetPath",
+            "destination": "",
+            "guid": "dba99ff85bf9ce340ae8f25aad9b4257"
+        },
+        {
+            "line": 8,
+            "key": "B",
+            "asset": "Assets/Scenes/ZoneDemo.asset",
+            "field": "scenes[B]",
+            "destination": "",
+            "guid": "32e1247498f0195498de094c5c767b3c"
+        },
+        {
+            "line": 9,
+            "key": "B",
+            "asset": "Assets/Scenes/West/Area.unity",
+            "field": "scenes[B].assetPath",
+            "destination": "",
+            "guid": "e6f03ad698998514887c33df6367699c"
+        },
+        {
+            "line": 10,
+            "key": "B",
+            "asset": "Assets/Scenes/ZoneDemo.asset",
+            "field": "scenes[B].requires",
+            "destination": "Terrain",
+            "guid": "32e1247498f0195498de094c5c767b3c"
+        },
+        {
+            "line": 11,
+            "key": "Terrain",
+            "asset": "Assets/Scenes/ZoneDemo.asset",
+            "field": "scenes[Terrain]",
+            "destination": "",
+            "guid": "32e1247498f0195498de094c5c767b3c"
+        },
+        {
+            "line": 12,
+            "key": "Terrain",
+            "asset": "Assets/Scenes/Terrain.unity",
+            "field": "scenes[Terrain].assetPath",
+            "destination": "",
+            "guid": "c3fef3a010ce6e046b3c3751e7e653a0"
+        },
+        {
+            "line": 13,
+            "key": "A",
+            "asset": "Assets/Scenes/ZoneDemo.asset",
+            "field": "services[Ground].requiredBy",
+            "destination": "Terrain",
+            "guid": "32e1247498f0195498de094c5c767b3c"
+        },
+        {
+            "line": 14,
+            "key": "B",
+            "asset": "Assets/Scenes/ZoneDemo.asset",
+            "field": "services[Ground].requiredBy",
+            "destination": "Terrain",
+            "guid": "32e1247498f0195498de094c5c767b3c"
+        }
+    ]
+}

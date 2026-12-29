@@ -4,7 +4,9 @@
   "references": [
     "USceneGraph.Core",
     "USceneGraph.Unity",
-    "USceneGraph.Fixtures"
+    "USceneGraph.Fixtures",
+    "USceneGraph.Navigation",
+    "USceneGraph.Streaming"
   ],
   "optionalUnityReferences": [
     "TestAssemblies"

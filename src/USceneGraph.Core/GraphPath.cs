@@ -25,7 +25,11 @@ namespace USceneGraph
                     return path;
                 }
                 foreach (var next in edges(current))
-                    if (visited.TryAdd(next, current)) queue.Enqueue(next);
+                {
+                    if (visited.ContainsKey(next)) continue;
+                    visited.Add(next, current);
+                    queue.Enqueue(next);
+                }
             }
             return null;
         }

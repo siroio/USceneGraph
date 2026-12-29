@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using UnityEditor;
+using USceneGraph.Navigation;
+using USceneGraph.Streaming;
 
 namespace USceneGraph.Unity.Editor
 {
@@ -15,6 +17,8 @@ namespace USceneGraph.Unity.Editor
         private readonly Dictionary<string, SceneInstanceId> _inspected = new();
         internal IReadOnlyList<Guid> RuntimeIds => _ids;
         internal GraphDocument Document { get; private set; }
+        internal NavigationSnapshot Navigation { get; private set; }
+        internal WorldSnapshot World { get; private set; }
         internal double CapturedAt { get; private set; }
 
         internal bool Poll(Guid preferred = default, bool refresh = false)
@@ -35,6 +39,10 @@ namespace USceneGraph.Unity.Editor
                     _ids.Clear();
                     foreach (var host in _hosts) _ids.Add(host.Runtime.RuntimeId);
                 }
+                // A modal with no scene requirements and an observer in its grace period can
+                // change state even when the scene ledger itself has no new revision.
+                Navigation = selected?.Navigation?.Inspect();
+                World = selected?.World?.Inspect();
                 if (selected == null)
                 {
                     Document = null;

@@ -13,7 +13,7 @@ namespace USceneGraph.Unity.Editor
         private ToolbarToggle _edit, _track, _details;
         private ToolbarButton _save, _follow, _addScene;
         private ToolbarToggle _settings;
-        private ToolbarMenu _groups;
+        private ToolbarMenu _groups, _related;
         private Toolbar _authoring;
         private IntegerField _depth, _limit, _budget;
         private ObjectField _testStart;
@@ -48,6 +48,12 @@ namespace USceneGraph.Unity.Editor
             _settings = bar.Append(new ToolbarToggle { text = "設定", name = "settings",
                 tooltip = "このカタログのテスト起点と自動先読みの上限を変更します。" });
             _settings.RegisterValueChangedCallback(_ => ShowTools());
+            _related = bar.Append(new ToolbarMenu { name = "linked-assets", text = "関連" });
+            _related.menu.AppendAction("画面遷移グラフ", _ => NavigationGraphWindow.Open(_asset.navigation),
+                _ => _asset && _asset.navigation ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            _related.menu.AppendAction("ワールドを編集", _ => Selection.activeObject = _asset.world,
+                _ => _asset && _asset.world ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
+            _related.menu.AppendAction("カタログの Inspector", _ => Selection.activeObject = _asset);
             _track = bar.Append(new ToolbarToggle { name = "tracking", text = "追跡", value = true,
                 tooltip = "最後に直接 Run を取得した有効なシーンに追従します。別のノードを選ぶと解除します。" });
             _track.RegisterValueChangedCallback(e =>
@@ -107,10 +113,21 @@ namespace USceneGraph.Unity.Editor
                 start.SetEnabled(Document?.Catalog != null && StartTest != null);
                 return;
             }
-            if (!OwnsPreview) return;
+            if (Document?.Sample == null || (!OwnsPreview && !node.DebugOnly)) return;
             if (Frozen)
             {
                 actions.Line("表示を固定中。解除すると操作できます。");
+                return;
+            }
+            if (node.DebugOnly)
+            {
+                var runtime = Document.Sample.RuntimeId;
+                var active = _preview.Debugging(runtime, node.Key);
+                var button = actions.Action(active ? "デバッグ解除" : "デバッグ追加",
+                    () => TestAction(() => _preview.ToggleDebugAsync(runtime, node.Key)),
+                    "選択したホストに、このウィンドウ専用の Run を追加または返却します。");
+                button.name = "debug-scene";
+                button.SetEnabled(!_busy);
                 return;
             }
             actions.Action("ここへ移動", () =>
@@ -182,6 +199,8 @@ namespace USceneGraph.Unity.Editor
                 _canvas.SetAuthoring(null);
                 _asset = asset;
             }
+            _related.style.display = !play && asset && (asset.navigation || asset.world) ?
+                DisplayStyle.Flex : DisplayStyle.None;
             _edit.style.display = play ? DisplayStyle.None : DisplayStyle.Flex;
             bool writable = asset && (!EditorUtility.IsPersistent(asset) || AssetDatabase.IsOpenForEdit(asset));
             _edit.SetEnabled(writable && !play);

@@ -2,7 +2,7 @@
 
 Unity を起動せずに、シーンの保持数、状態遷移、依存エラー、画面の切り替え条件を確認するための .NET 9 / NUnit プロジェクト。ローダーの完了順や失敗をテスト側で指定できる。Unity 用パッケージへの参照や Unity のプロジェクト設定変更は不要。
 
-ここでは設計上の規則を独立したモデルで試す。[USceneGraph.Core のライブラリ](../src/USceneGraph.Core/README.md) と [ライブラリに対するテスト](../tests/USceneGraph.Core.Tests) は別に用意している。両方の試験は [ルートの手順](../README.md) で実行できる。
+ここでは設計上の規則を独立したモデルで試す。加えて [ProductAnalyzerTests](USceneGraph.Specs/ProductAnalyzerTests.cs) から [配布用 Analyzer](../tools/USceneGraph.Analyzers/README.md) を実行し、シンボル、定数、生成した追加ファイルの診断を検査する。[USceneGraph.Core のライブラリ](../src/USceneGraph.Core/README.md) と [ライブラリに対するテスト](../tests/USceneGraph.Core.Tests) は別に用意している。両方の試験は [ルートの手順](../README.md) で実行できる。
 
 ## 実行方法
 

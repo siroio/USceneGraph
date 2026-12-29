@@ -3,3 +3,8 @@ src/**/*.meta text eol=lf whitespace=-blank-at-eol
 tests/Unity/Assets/**/*.meta text eol=lf whitespace=-blank-at-eol
 tests/Unity/Assets/**/*.unity text eol=lf whitespace=-blank-at-eol
 tests/Unity/Assets/**/*.asset text eol=lf whitespace=-blank-at-eol
+
+# The Unity build check compares the exact generated UTF-8 / LF bytes.
+tests/Unity/Assets/Fixtures/Generated/*.cs text eol=lf
+tests/Unity/Assets/Fixtures/Generated/*.json text eol=lf
+tests/Unity/Assets/Fixtures/Generated/*.additionalfile text eol=lf

@@ -1,0 +1,8 @@
+{
+  "name": "USceneGraph.Streaming",
+  "rootNamespace": "USceneGraph.Streaming",
+  "references": [
+    "USceneGraph.Core"
+  ],
+  "noEngineReferences": true
+}

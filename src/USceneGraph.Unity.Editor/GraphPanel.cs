@@ -219,12 +219,21 @@ namespace USceneGraph.Unity.Editor
                 _preloads.SetValueWithoutNotify(_query.Preloads = !play);
                 _references.SetValueWithoutNotify(_query.References = !play);
                 _claims.SetValueWithoutNotify(_query.Claims = true);
-                _inspector.RemoveFromHierarchy();
-                if (play) _sidebar.Add(_inspector);
-                else _selectionTab.Add(_inspector);
-                _tabs.style.display = play ? DisplayStyle.None : DisplayStyle.Flex;
+                _play = play;
+                if (play)
+                {
+                    _tabs.activeTab = _selectionTab;
+                    _worksetTab.RemoveFromHierarchy();
+                    SetActivityTabs(false, false);
+                }
+                else
+                {
+                    SetActivityTabs(false, false);
+                    _tabs.Add(_worksetTab);
+                    _selectionTab.Add(_inspector);
+                    _tabs.style.display = DisplayStyle.Flex;
+                }
             }
-            _play = play;
             if (!play)
             {
                 _workset.UseCatalog(asset);
@@ -250,6 +259,7 @@ namespace USceneGraph.Unity.Editor
             {
                 _ids.Clear();
                 _ids.AddRange(ids);
+                _preview.ForgetRetiredHosts();
                 _hosts.choices = ids.Select((id, i) => $"Host {i + 1}   ·   {id.ToString("N").Substring(0, 8)}").ToList();
             }
             int index = _ids.IndexOf(current);

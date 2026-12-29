@@ -2,6 +2,8 @@
   "name": "USceneGraph.Unity",
   "rootNamespace": "USceneGraph.Unity",
   "references": [
-    "USceneGraph.Core"
+    "USceneGraph.Core",
+    "USceneGraph.Navigation",
+    "USceneGraph.Streaming"
   ]
 }

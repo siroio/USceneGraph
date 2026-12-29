@@ -89,6 +89,15 @@ namespace USceneGraph.Unity
             return false;
         }
 
+#if UNITY_EDITOR
+        internal static bool IsEditorScene(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".unity", StringComparison.Ordinal)) return false;
+            var scene = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEditor.SceneAsset>(path);
+            return scene && UnityEditor.AssetDatabase.GetAssetPath(scene) == path;
+        }
+#endif
+
         public async Task<ISceneInstance> LoadAsync(SceneLoadRequest request, CancellationToken token)
         {
             CheckThread();
@@ -97,8 +106,13 @@ namespace USceneGraph.Unity
 
             var path = request.Definition.AssetId;
             int index = SceneUtility.GetBuildIndexByScenePath(path);
-            if (index < 0 || SceneUtility.GetScenePathByBuildIndex(index) != path)
-                throw new ArgumentException("Expected an enabled full scene path in the build list: " + path);
+            bool valid = index >= 0 && SceneUtility.GetScenePathByBuildIndex(index) == path;
+#if UNITY_EDITOR
+            bool editorScene = !valid && SceneCatalogAsset.AllowsDebug(_host.Runtime.Catalog, request.InstanceId.Key) &&
+                IsEditorScene(path);
+            valid |= editorScene;
+#endif
+            if (!valid) throw new ArgumentException("Expected an enabled full scene path in the build list: " + path);
             if (Loading.ContainsKey(path) || SceneManager.GetSceneByPath(path).IsValid())
                 throw new InvalidOperationException("The scene is already loaded or loading outside this request: " + path);
 
@@ -108,7 +122,12 @@ namespace USceneGraph.Unity
             {
                 // A submitted native operation cannot be abandoned when the last waiter cancels.
                 // Core observes the result and decides whether to reuse it or immediately unload.
-                var operation = SceneManager.LoadSceneAsync(index, LoadSceneMode.Additive);
+                var operation =
+#if UNITY_EDITOR
+                    editorScene ? UnityEditor.SceneManagement.EditorSceneManager.LoadSceneAsyncInPlayMode(path,
+                        new LoadSceneParameters(LoadSceneMode.Additive)) :
+#endif
+                    SceneManager.LoadSceneAsync(index, LoadSceneMode.Additive);
                 await WaitAsync(operation);
                 if (!instance.IsLoaded)
                     throw new InvalidOperationException("No matching additive scene arrived for " + path);

@@ -45,7 +45,9 @@ namespace USceneGraph.Tests
 
         private async Task ForeignFirst()
         {
+#pragma warning disable USG005 // Deliberately simulate a load by an unmanaged system.
             var external = SceneManager.LoadSceneAsync(Paths.Terrain, LoadSceneMode.Additive);
+#pragma warning restore USG005
             try
             {
                 var pending = SceneManager.GetSceneByPath(Paths.Terrain);
@@ -77,7 +79,9 @@ namespace USceneGraph.Tests
         {
             var managed = await App.AcquireAsync("Terrain", SceneMode.Run, "owned copy");
             var own = Loaded("Terrain");
+#pragma warning disable USG005 // This duplicate native instance must never be mistaken for our own.
             await Native(SceneManager.LoadSceneAsync(Paths.Terrain, LoadSceneMode.Additive));
+#pragma warning restore USG005
             var foreign = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt)
                 .Single(s => s.path == Paths.Terrain && s != own);
             try

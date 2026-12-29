@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <AssemblyName>USceneGraph</AssemblyName>
+    <RootNamespace>USceneGraph.Analyzers</RootNamespace>
+    <Version>1.0.0-rc.1</Version>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.3.1" PrivateAssets="all" />
+    <Compile Include="../../src/USceneGraph.Core/DependencyOrder.cs" Link="Core/DependencyOrder.cs" />
+    <Compile Include="../../src/USceneGraph.Core/GraphPath.cs" Link="Core/GraphPath.cs" />
+  </ItemGroup>
+</Project>

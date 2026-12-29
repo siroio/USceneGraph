@@ -1,0 +1,17 @@
+{
+    "schema": "USceneGraph/1",
+    "profile": "f271a8c34e5a16f449ce69df81b31577",
+    "catalog": "32e1247498f0195498de094c5c767b3c",
+    "target": "StandaloneWindows64",
+    "inputs": "4a76a564ba6ed96b13e311ed9265c332a729989c8eca2458f5f9d8096196879b",
+    "files": [
+        "SceneBindings.g.cs",
+        "SceneSources.json",
+        "Scenes.USceneGraph.additionalfile"
+    ],
+    "hashes": [
+        "5fc6f3be116b637070cf6573be8a94d22253b6b62c6f838860c174ed60e7471b",
+        "36d2edfe8fa43aa5e402042e12928a706743b19267ff8fd0ee21f85c7f04902b",
+        "c6b92993e98c52dc989bf556258322d35bc3880cf54fa7db7967b527fbe763a0"
+    ]
+}

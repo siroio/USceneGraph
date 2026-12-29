@@ -1,0 +1,134 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace USceneGraph.Navigation
+{
+    public enum TransitionMode { Sequential, Parallel, Immediate }
+    public enum NavigationAction { Push, Replace, Reset, Back, SelectTab, Present, Resolve, Recover, Shutdown, Replan }
+    public enum NavigationStatus
+    {
+        Success, Busy, Blocked, Unhandled, Stale, InvalidRoute, NeedsConfirmation, BudgetExceeded,
+        Cancelled, OwnerEnded, DependencyLost, Failed, Timeout, Emergency, Disposed
+    }
+    public enum ModalEnd { Answered, Dismissed, OwnerEnded, DependencyLost }
+
+    public readonly struct NavigationStamp
+    {
+        public Guid RuntimeId { get; }
+        public long EntryId { get; }
+        public long Revision { get; }
+        public long HostScopeId { get; }
+        internal NavigationStamp(Guid runtime, long scope, long entry, long revision)
+        {
+            RuntimeId = runtime;
+            HostScopeId = scope;
+            EntryId = entry;
+            Revision = revision;
+        }
+    }
+
+    public readonly struct NavigationResult
+    {
+        public NavigationStatus Status { get; }
+        public bool Succeeded => Status == NavigationStatus.Success;
+        public long TransitionId { get; }
+        public NavigationStamp Stamp { get; }
+        public Exception? Error { get; }
+        internal NavigationResult(NavigationStatus status, long transitionId, NavigationStamp stamp, Exception? error)
+        {
+            Status = status;
+            TransitionId = transitionId;
+            Stamp = stamp;
+            Error = error;
+        }
+        public override string ToString() => Error == null ? Status.ToString() : $"{Status} ({Error.Message})";
+    }
+
+    public readonly struct ModalResult<TResult>
+    {
+        public ModalEnd End { get; }
+        public TResult Value { get; }
+        internal ModalResult(ModalEnd end, TResult value) { End = end; Value = value; }
+    }
+
+    internal interface IReply
+    {
+        long EntryId { get; set; }
+        void Complete(ModalEnd end, object? value);
+    }
+
+    public sealed class ModalTicket<TResult> : IReply
+    {
+        private readonly TaskCompletionSource<ModalResult<TResult>> _task =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly NavigationHost _host;
+        internal ModalTicket(NavigationHost host) => _host = host;
+        public long EntryId { get; internal set; }
+        long IReply.EntryId { get => EntryId; set => EntryId = value; }
+        public Task<ModalResult<TResult>> Result => _task.Task;
+        public Task<NavigationResult> ResolveAsync(TResult answer, CancellationToken token = default) =>
+            _host.ResolveAsync(this, answer, token);
+
+        void IReply.Complete(ModalEnd end, object? value) =>
+            _task.TrySetResult(new ModalResult<TResult>(end, end == ModalEnd.Answered ? (TResult)value! : default!));
+    }
+
+    public readonly struct Presentation<TResult>
+    {
+        public NavigationResult Change { get; }
+        public ModalTicket<TResult>? Ticket { get; }
+        internal Presentation(NavigationResult change, ModalTicket<TResult> ticket)
+        {
+            Change = change;
+            Ticket = change.Succeeded ? ticket : null;
+        }
+    }
+
+    public sealed class NavigationIntent
+    {
+        internal NavigationIntent(NavigationAction action, ScreenDefinition? from, ScreenDefinition to,
+            object? arguments, bool confirmed)
+        {
+            Action = action;
+            From = from;
+            To = to;
+            Arguments = arguments;
+            Confirmed = confirmed;
+        }
+        public NavigationAction Action { get; }
+        public ScreenDefinition? From { get; }
+        public ScreenDefinition To { get; }
+        public object? Arguments { get; }
+        public bool Confirmed { get; }
+    }
+
+    public sealed class NavigationOptions
+    {
+        public TransitionMode Mode { get; set; } = TransitionMode.Sequential;
+        public TimeSpan EffectTimeout { get; set; } = TimeSpan.FromSeconds(10);
+        public long MaxResidentMiB { get; set; } = long.MaxValue;
+        public ScenePreloadLimits Preloads { get; set; } = ScenePreloadLimits.Disabled;
+        public Func<NavigationIntent, NavigationStatus>? Guard { get; set; }
+        public Action<bool>? EmergencyDisplay { get; set; }
+        public int HistoryCapacity { get; set; } = 96;
+    }
+
+    public interface INavigation
+    {
+        Task<NavigationResult> PushAsync<T>(Screen<T> screen, T arguments, CancellationToken token = default,
+            NavigationStamp? confirmation = null);
+        Task<NavigationResult> ReplaceAsync<T>(Screen<T> screen, T arguments, CancellationToken token = default,
+            NavigationStamp? confirmation = null);
+        Task<NavigationResult> ResetAsync<T>(Screen<T> root, T arguments, string tab = "Main",
+            CancellationToken token = default, NavigationStamp? confirmation = null);
+        Task<NavigationResult> SelectTabAsync<T>(string tab, Screen<T> root, T arguments,
+            CancellationToken token = default, NavigationStamp? confirmation = null);
+        Task<NavigationResult> BackAsync(CancellationToken token = default, object? returnValue = null,
+            NavigationStamp? confirmation = null);
+        Task<Presentation<TResult>> PresentAsync<T, TResult>(SceneScope owner, Dialog<T, TResult> dialog,
+            T arguments, CancellationToken token = default);
+        NavigationSnapshot Inspect();
+    }
+}

@@ -68,6 +68,28 @@ namespace USceneGraph.Unity.Editor
             return window;
         }
 
+        internal static void Reveal(SceneCatalogAsset asset, string key)
+        {
+            var window = ShowCatalog(asset);
+            window.editSelection = "scene/" + key;
+            window._panel?.Select(window.editSelection);
+            window._reset = true;
+            window.Invalidate();
+        }
+
+        internal static void ShowAreas(SceneCatalogAsset source, SceneAsset[] scenes)
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || scenes.Length == 0) return;
+            var window = ShowCatalog(source);
+            window.workset.UseCatalog(source);
+            // Stage into the window's scratch selection, never silently edit a saved workset.
+            window.workset.Load(null);
+            window.workset.Set(window.workset.Scenes.Concat(scenes), scenes[0]);
+            window.workset.visible = true;
+            window._panel?.ShowWorkset();
+            window._panel?.RefreshWorkset();
+        }
+
         internal void UseWorkset(SceneWorkset set)
         {
             UseCatalog(set.catalog);
@@ -167,6 +189,7 @@ namespace USceneGraph.Unity.Editor
 
         public void CreateGUI()
         {
+            _panel?.EndTest();
             rootVisualElement.Clear();
             _panel = new GraphPanel(UseCatalog, id =>
             {
@@ -276,6 +299,7 @@ namespace USceneGraph.Unity.Editor
                     _preferred = id;
                     _dirty = _force = _reset = false;
                 }
+                _panel.ShowActivities(_live.Navigation, _live.World);
                 _panel.Tick(now - _live.CapturedAt);
                 return;
             }
