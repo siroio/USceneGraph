@@ -62,8 +62,11 @@ namespace USceneGraph.Streaming
             {
                 if (area == null || !_areas.TryAdd(area.Key, area))
                     throw new ArgumentException("Duplicate or missing area " + area?.Key, nameof(areas));
-                foreach (var cell in Cells(area.Min, area.Max))
+                var (left, right, bottom, top) = Cells(area.Min, area.Max);
+                for (long x = left; x <= right; x++)
+                for (long z = bottom; z <= top; z++)
                 {
+                    var cell = ((int)x, (int)z);
                     if (!_grid.TryGetValue(cell, out var list)) _grid[cell] = list = new List<WorldArea>();
                     list.Add(area);
                 }
@@ -71,33 +74,43 @@ namespace USceneGraph.Streaming
             Areas = Array.AsReadOnly(_areas.Values.ToArray());
         }
 
-        private IEnumerable<(int X, int Z)> Cells(WorldPoint min, WorldPoint max)
+        private int Cell(double value) => checked((int)Math.Floor(value / _cell));
+
+        private (int, int, int, int) Cells(WorldPoint min, WorldPoint max)
         {
-            int Cell(double value) => checked((int)Math.Floor(value / _cell));
             int left = Cell(min.X), right = Cell(max.X), bottom = Cell(min.Z), top = Cell(max.Z);
             if (((double)right - left + 1) * ((double)top - bottom + 1) > 1_000_000)
                 throw new ArgumentOutOfRangeException(nameof(max), "The grid is too fine for this query.");
-            for (long x = left; x <= right; x++)
-                for (long z = bottom; z <= top; z++)
-                    yield return ((int)x, (int)z);
+            return (left, right, bottom, top);
         }
 
-        public IReadOnlyList<WorldArea> Around(WorldPoint point, double radius) => Query(point, radius, out _);
+        // The immutable grid stores an area at most once per bucket. Point readiness only
+        // needs this bucket and the half-open bounds check, even at negative coordinates.
+        internal IReadOnlyList<WorldArea> At(WorldPoint point) =>
+            _grid.TryGetValue((Cell(point.X), Cell(point.Z)), out var bucket) ? bucket : Array.Empty<WorldArea>();
 
-        internal List<WorldArea> Query(WorldPoint point, double radius, out int inspected)
+        public IReadOnlyList<WorldArea> Around(WorldPoint point, double radius)
+        {
+            var result = new List<WorldArea>();
+            Query(point, radius, result, new HashSet<SceneKey>());
+            return result;
+        }
+
+        internal int Query(WorldPoint point, double radius, List<WorldArea> result, HashSet<SceneKey> seen)
         {
             if (!WorldPoint.Finite(radius) || radius < 0) throw new ArgumentOutOfRangeException(nameof(radius));
             var min = new WorldPoint(point.X - radius, point.Z - radius);
             var max = new WorldPoint(point.X + radius, point.Z + radius);
-            var seen = new HashSet<SceneKey>();
-            var result = new List<WorldArea>();
-            foreach (var cell in Cells(min, max))
-                if (_grid.TryGetValue(cell, out var list))
+            var (left, right, bottom, top) = Cells(min, max);
+            result.Clear();
+            seen.Clear();
+            for (long x = left; x <= right; x++)
+            for (long z = bottom; z <= top; z++)
+                if (_grid.TryGetValue(((int)x, (int)z), out var list))
                     foreach (var area in list)
                         if (seen.Add(area.Key) && area.DistanceSquared(point) <= radius * radius)
                             result.Add(area);
-            inspected = seen.Count;
-            return result;
+            return seen.Count;
         }
 
         public bool Contains(SceneKey key) => _areas.ContainsKey(key);

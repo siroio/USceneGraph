@@ -41,7 +41,7 @@ namespace USceneGraph.Streaming
             var targets = Index.Around(destination, safetyRadius).OrderByDescending(a => a.Contains(destination))
                 .ThenByDescending(a => a.Priority).ThenBy(a => a.Key).ToArray();
             // Validate the observer lookup before handing movement to the game.
-            Index.Query(destination, Math.Max(_options.ExitRadius, _options.PreloadRadius), out _);
+            Index.Around(destination, Math.Max(_options.ExitRadius, _options.PreloadRadius));
             Transfer request;
             Transfer? prior;
             lock (_gate)

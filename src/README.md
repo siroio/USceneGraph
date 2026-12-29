@@ -1,6 +1,6 @@
 # USceneGraph for Unity
 
-複数の利用者が必要とするシーンを Additive で一度だけ読み込み、最後の利用者が返すまで維持する。`USceneGraph.Core` が所有権と依存関係を決め、[UnitySceneHost](USceneGraph.Unity/UnitySceneHost.cs) が Unity の実体と結び付ける。対象は Unity 6000.3。標準の Build Scene List と `SceneManager` を使う。
+複数の利用者が必要とするシーンを Additive で一度だけ読み込み、最後の利用者が返すまで維持する。`USceneGraph.Core` が所有権と依存関係を決め、[UnitySceneHost](USceneGraph.Unity/UnitySceneHost.cs) が Unity の実体と結び付ける。対象は Unity 6000.3。Build Profiles の Scene List と Unity 標準の Addressables を同じカタログで使える。Addressables の導入は任意。
 
 [画面・ワールド・サービス・コード生成の導入ガイド](Documentation~/index.md) に、UI Toolkit への接続、モーダルの待ち方、ワープの安全確認、生成と照合の手順をまとめた。
 
@@ -8,7 +8,7 @@
 
 1. Package Manager の **Install package from disk** で、このフォルダーの [package.json](package.json) を選ぶ。配布された `.tgz` を使う場合は **Install package from tarball** で指定する。パッケージ名は `com.siroio.uscenegraph`。
 2. ゲーム側で Assembly Definition を使う場合は `USceneGraph.Core` と `USceneGraph.Unity` を参照する。画面遷移を使うコードは `USceneGraph.Navigation`、ワールド制御を使うコードは `USceneGraph.Streaming` も追加する。ビルド処理を含む `USceneGraph.Unity.Editor` は Editor 専用。
-3. Bootstrap を起動シーンにして、管理対象のシーンも Build Profiles の Scene List で有効にする。Bootstrap は通常の利用権の対象外に置き、最後まで残す。
+3. Bootstrap を起動シーンにして、直接組み込むシーンを Build Profiles の Scene List で有効にする。Addressables で配信するシーンは Scene List から外す。Bootstrap は通常の利用権の対象外に置き、最後まで残す。
 4. Enter Play Mode の **Reload Scene** を有効にする。**Reload Domain** は無効でもよい。シーンリロードを無効にした状態では、ホスト生成時に例外で設定を案内する。
 
 ### 管理対象シーンの構造
@@ -25,6 +25,18 @@ Entry                  有効な唯一のルート。SceneEntry と必要に応�
 - 最初の `Hold` を発行する前に、入口、ルート構造、公開設定、欠落スクリプト、Content 内の `MonoBehaviour.didAwake` を検査する。すでに走った `Awake` の副作用は取り消せない。Entry 自体の `Awake` や `OnEnable` にはゲーム処理を置かない。
 - `Hold` はゲーム用ルートを止めてシーンを保持する。Unity のロードは最後まで進め、`allowSceneActivation` を保留しない。シーン全体のライティング設定などへの影響はプロジェクト側で確認する。
 
+## Addressables のシーンを使う
+
+1. 使用するプロジェクトで Package Manager から `com.unity.addressables` を導入する。連携を有効にする範囲は 2.9.1 以上 3.0.0 未満。検証版は 2.9.1。ゲーム側に追加の asmdef 参照や初期化コードは不要。
+2. **Window → Asset Management → Addressables → Groups** で対象シーンをグループに登録する。グループの **Include In Build** と **Include GUIDs in Catalog** を有効にする。カタログにアドレス文字列も含める場合は **Include Addresses in Catalog** を有効にする。
+3. Scene Graph の「編集」でシーンを追加すると GUID が入る。既存ノードには右側の **Addressables** をオンにする。「関連操作 → Addressables Groups を開く」で登録先に移れる。チェックはカタログの読み込み方法だけを変える。グループや Scene List からアセットを自動削除しない。
+4. Scene Catalog を保存し、Generation Profile がある場合は再生成する。編集時はグループ名・アドレス・GUID で検索できる。二重登録、グループの設定不足、GUID 不一致はノードの警告を確認する。デバッグ専用シーンは通常配布するグループから外す。
+5. Player 向けには Addressables のコンテンツをビルドする。今回の検証では **Build Addressables on Player Build** を有効にし、ローカルグループの実ファイルを使った。旧バージョンの Bundle を使い回す場合は、Content の停止処理を反映するため一度クリーンビルドする。
+
+たとえば東西の `Area.unity` を別グループまたは別アドレスに置き、両方から Scene List の `Terrain` を必須にする。東を先読みしてから東西を開くときも `AcquireAsync` を使う。東の `Hold` と `Run` はシーンを一つ共有し、`Run` がなくなると Content だけが停止する。東の最後の要求を返すと東のシーンが解放され、西が使う地形は残る。共有 Bundle が解放される時点は Addressables 側の参照数とグループのパック方法にもよる。
+
+[AddressableDelivery](USceneGraph.Addressables/AddressableDelivery.cs) が Unity の [LoadSceneAsync](https://docs.unity3d.com/Packages/com.unity.addressables@2.9/manual/LoadingScenes.html) で Additive ロードし、返却された `Scene` と元のフルパスを照合する。シーンの activation は完了させ、`SceneEntry` で Content の起動を制御する。`Hold` は Bundle のダウンロードだけを行う処理ではない。シーン単位のハンドルは Adapter に任せ、ゲームから手動で `Addressables.Release` しない。
+
 ## Unity Editor の Scene Graph
 
 **Window → USceneGraph → Scene Graph** を開く。編集時はプロジェクトの宣言を表示し、再生中は実際の `UnitySceneHost` ごとに状態を表示する。通常の表示と追跡は取得・返却を行わない。明示的な「テスト再生」だけが専用ホストを作る。
@@ -32,7 +44,7 @@ Entry                  有効な唯一のルート。SceneEntry と必要に応�
 ### 編集時の準備
 
 1. **Assets → Create → USceneGraph → Scene Catalog** で [SceneCatalogAsset](USceneGraph.Unity/SceneCatalogAsset.cs) を作る。グラフの「新規」からも作成できる。
-2. カタログをダブルクリックすると、書き込み可能な場合は編集状態で開く。**＋ シーン** で名前やフォルダーを検索するか、Project からシーンをドロップする。キーは一意にする。シーンを移動した場合はアセットを再指定し、Build Scene List と照合する。
+2. カタログをダブルクリックすると、書き込み可能な場合は編集状態で開く。**＋ シーン** で名前やフォルダーを検索するか、Project からシーンをドロップする。キーは一意にする。シーンを移動した場合はアセットを再指定し、Scene List または Addressables Groups と照合して再生成する。
 3. 別のカタログに切り替えるときは左上のアセット欄で選ぶ。シーンが開かれていなくても [プレビューシーン](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/SceneManagement.EditorSceneManager.OpenPreviewScene.html) を使って順に検査する。編集中のシーンでは未保存の内容を使う。検査はシーンを保存しない。`ExecuteAlways` などの独自処理はプレビュー環境でも副作用が出ないようにする。
 4. ゲーム側から `new UnitySceneHost(catalog.Build())` に同じアセットを渡す。コードで `SceneCatalog` を作る構成でも、再生中のグラフは利用できる。実行中のホストには作成時の定義が使われる。
 
@@ -237,10 +249,10 @@ public sealed class AudioController : SceneController
 ## 運用上の境界
 
 - ホストの作成と Unity オブジェクトの参照は Play 中のメインスレッドで行う。通常の取得・返却はワーカーからも依頼できる。Unity のスレッドで `.Wait()` や `.Result` による同期ブロックを行わない。
-- アセット ID は拡張子と大文字小文字を含めた有効なビルドパス。Editor で Scene Catalog の「デバッグ専用」を指定した場合だけ、Scene List に含めない検証用アセットを再生中に読み込める。別システムのロード済み・ロード中シーンは引き取らない。独自のローダーと同じパスを同時に管理しない。Active Scene は切り替えず、返却時は保持した `Scene` の実体を指定する。
+- アセット ID は拡張子と大文字小文字を含めたフルパス。Addressables の場合もパスと GUID の両方が必要。Editor の「デバッグ専用」は配信グループにも Scene List にもない検証用アセットを再生中に読み込める。別システムのロード済み・ロード中シーンは引き取らない。独自のローダーと同じパスを同時に管理しない。Active Scene は切り替えず、返却時は保持した `Scene` の実体を指定する。
 - 要求元のキャンセルはその要求だけを取り消す。Unity に提出済みのロードを最後まで追跡し、残る要求がゼロなら公開せずに解放する。`WhenIdleAsync()` で進行中の操作の収束を待てる。
 - `Runtime.Explain(key)` で保持者、待機者、失敗理由、回収可否を調べる。`host.TryGetScene(instanceId, out var scene)` は診断用で、権利を追加しない。外部アンロード時は `lease.Loss.Path` に依存経路が残る。復旧後は新しい権利を取得する。
 - 解放できない場合は `SceneCleanupException` を受け取る。最後のシーンを解放しようとした場合など、原因を取り除き `CanRetryCleanup` と対象世代を確認してから `await host.Runtime.RetryCleanupAsync(id)` を呼ぶ。
 - 通常終了時には `await host.DisposeAsync()` で回収を待つ。再生停止時にも古い所有権を閉じるが、終了時の非同期フックの完了には明示的な終了処理が必要。
 
-Addressables、同じシーンの複製配置、独立した物理ワールドの分離は対象外。配布用 Roslyn Analyzer は任意導入で、パッケージ本体には DLL を格納しない。
+リモートカタログの更新方針、同じシーンの複製配置、独立した物理ワールドの分離は対象外。配布用 Roslyn Analyzer は任意導入で、パッケージ本体には DLL を格納しない。

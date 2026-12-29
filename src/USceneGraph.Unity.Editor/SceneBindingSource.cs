@@ -71,7 +71,9 @@ namespace USceneGraph.Unity.Editor
         {
             string key = Symbol("Scene", item.Key.Value);
             _members.AppendLine($"        public static readonly global::USceneGraph.SceneKey {key} = new global::USceneGraph.SceneKey({Literal(item.Key.Value)});");
-            _scenes.AppendLine($"                    global::USceneGraph.SceneDefinition.ForAsset({key}, {Literal(item.AssetId)}, {Keys(item.Requires)})" +
+            string locator = item.LocationKey == null ? $"ForAsset({key}, {Literal(item.AssetId)}" :
+                $"ForLocation({key}, {Literal(item.AssetId)}, {Literal(item.LocationKey)}";
+            _scenes.AppendLine($"                    global::USceneGraph.SceneDefinition.{locator}, {Keys(item.Requires)})" +
                 FormattableString.Invariant($".WithPreload({item.EstimatedMiB}, {item.PreloadPriority}, {Keys(item.PreloadTargets)}),"));
         }
 

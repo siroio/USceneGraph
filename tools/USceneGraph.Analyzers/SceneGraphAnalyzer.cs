@@ -71,7 +71,8 @@ namespace USceneGraph.Analyzers
             var instance = compilation.GetTypeByMetadataName("USceneGraph.ISceneInstance");
             var loader = compilation.GetTypeByMetadataName("USceneGraph.ISceneLoader");
             var manager = compilation.GetTypeByMetadataName("UnityEngine.SceneManagement.SceneManager");
-            if (scope == null && manager == null) return;
+            var addresses = compilation.GetTypeByMetadataName("UnityEngine.AddressableAssets.Addressables");
+            if (scope == null && manager == null && addresses == null) return;
 
             bool Implements(IMethodSymbol method, INamedTypeSymbol? contract)
             {
@@ -101,11 +102,18 @@ namespace USceneGraph.Analyzers
                     else if (Ignored(call))
                         op.ReportDiagnostic(Diagnostic.Create(Discarded, call.Syntax.GetLocation(), method.Name));
                 }
-                if (graph == null || manager == null ||
+                if (graph == null) return;
+                var byAddress = addresses != null && method.Name == "LoadSceneAsync" &&
+                    SymbolEqualityComparer.Default.Equals(addresses, method.ContainingType);
+                if (!byAddress && (manager == null ||
                     method.Name is not ("LoadScene" or "LoadSceneAsync" or "UnloadScene" or "UnloadSceneAsync") ||
-                    !SymbolEqualityComparer.Default.Equals(manager, method.ContainingType)) return;
+                    !SymbolEqualityComparer.Default.Equals(manager, method.ContainingType))) return;
                 var target = call.Arguments.FirstOrDefault(arg => arg.Parameter?.Ordinal == 0)?.Value;
-                if (target?.ConstantValue.HasValue != true || !graph.IsManaged(target.ConstantValue.Value)) return;
+                // Addressables takes object keys. Unwrap the implicit reference conversion to a constant string.
+                if (byAddress && target is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion)
+                    target = conversion.Operand;
+                if (target?.ConstantValue.HasValue != true) return;
+                if (!(byAddress ? graph.IsLocation(target.ConstantValue.Value) : graph.IsManaged(target.ConstantValue.Value))) return;
                 if (op.ContainingSymbol is IMethodSymbol caller && (Implements(caller, loader) || Implements(caller, instance))) return;
                 op.ReportDiagnostic(Diagnostic.Create(Direct, target.Syntax.GetLocation(), target.ConstantValue.Value));
             }, OperationKind.Invocation);

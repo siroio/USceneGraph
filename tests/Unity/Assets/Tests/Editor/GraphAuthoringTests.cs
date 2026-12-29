@@ -36,6 +36,58 @@ namespace USceneGraph.Tests
         }
 
         [Test]
+        public void AddressableBindingSearchesByGroupAddressAndGuidAndSupportsUndo()
+        {
+            var original = SceneDelivery.Lookup;
+            string id = AssetDatabase.AssetPathToGUID(Paths.Debug);
+            try
+            {
+                SceneDelivery.Lookup = guid => guid == id ?
+                    new SceneDelivery.Info(id, "world east", "Chapter 1", true, null) : default;
+                _edit.AddScene(Scene(Paths.Debug), Vector2.zero, "Town");
+                var node = Document().Scenes["Town"];
+                Assert.That(node.AddressableGuid, Is.EqualTo(id));
+                Assert.That(node.Matches("CHAPTER 1") && node.Matches("world east") && node.Matches(id));
+                Assert.That(_asset.Build()["Town"].LocationKey, Is.EqualTo(id));
+                Assert.Throws<ArgumentException>(() => _edit.SetDebugOnly("Town", true));
+
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                _edit.SetAddressable("Town", false);
+                Undo.FlushUndoRecordObjects();
+                Assert.That(Document().Issues.Any(i => i.Contains("Addressables を有効")));
+                Undo.PerformUndo();
+                Assert.That(_asset.Build()["Town"].LocationKey, Is.EqualTo(id));
+
+                _asset.scenes.Single(e => e.key == "Town").addressableGuid = Guid.NewGuid().ToString("N");
+                Assert.That(Document().Issues.Any(i => i.Contains("GUID が一致しません")));
+                _edit.SetScene("Town", Scene(Paths.Debug));
+                Assert.That(_asset.Build()["Town"].LocationKey, Is.EqualTo(id));
+                SceneDelivery.Lookup = null;
+                Assert.That(Document().Issues.Any(i => i.Contains("互換パッケージ")));
+            }
+            finally { SceneDelivery.Lookup = original; }
+        }
+
+        [Test]
+        public void AGroupAndSceneListConflictIsVisibleEvenBeforeEnablingAddressables()
+        {
+            var original = SceneDelivery.Lookup;
+            var id = AssetDatabase.AssetPathToGUID(Paths.East);
+            try
+            {
+                SceneDelivery.Lookup = guid => guid == id ?
+                    new SceneDelivery.Info(id, null, "Chapter", true, null) : default;
+                Assert.That(Document().Issues.Any(i => i.Contains("二重登録")));
+                Assert.Throws<ArgumentException>(() => _edit.SetAddressable("A", true));
+                SceneDelivery.Lookup = _ => default;
+                Assert.Throws<ArgumentException>(() => _edit.SetAddressable("A", true));
+                Assert.That(Document().Issues, Is.Empty);
+            }
+            finally { SceneDelivery.Lookup = original; }
+        }
+
+        [Test]
         public void HardCyclesAreRejectedAndForwardPreloadLoopsRemainNonOwning()
         {
             _edit.Connect("A", "B", SceneLink.Required);

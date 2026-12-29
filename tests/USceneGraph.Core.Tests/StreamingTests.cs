@@ -303,6 +303,35 @@ public sealed class StreamingTests
     }
 
     [Test]
+    public async Task StationaryObserversYieldOptionalHoldsWhenAnExternalOwnerUsesTheBudget()
+    {
+        var loader = new TestLoader();
+        var catalog = new SceneCatalog(new[]
+        {
+            new SceneDefinition("A").WithPreload(2), new SceneDefinition("B").WithPreload(2),
+            new SceneDefinition("UI").WithPreload(2)
+        });
+        await using var runtime = new SceneRuntime(catalog, loader);
+        var options = Options(warm: 50);
+        options.MaxResidentMiB = 4;
+        await using var world = new WorldStream(runtime, Areas, options);
+        await world.UpdateAsync([East], 0);
+        Assert.That(runtime.Explain("B").Phase, Is.EqualTo(ScenePhase.Held));
+
+        var other = await runtime.Root.AcquireAsync("UI", SceneMode.Run, "Overlay");
+        await world.UpdateAsync([East], .1);
+        Assert.That(other.IsValid && world.IsAreaReady(East));
+        Assert.That(runtime.Explain("B").Phase, Is.EqualTo(ScenePhase.Absent));
+        Assert.That(world.Inspect().Areas.Single(a => a.Key == "B").State, Is.EqualTo(AreaState.BudgetExceeded));
+        await other.DisposeAsync();
+
+        await world.UpdateAsync([East], .8);
+        Assert.That(runtime.Explain("B").Phase, Is.EqualTo(ScenePhase.Absent), "keep retry backoff");
+        await world.UpdateAsync([East], 1.2);
+        Assert.That(runtime.Explain("B").Phase, Is.EqualTo(ScenePhase.Held));
+    }
+
+    [Test]
     public async Task FixedGridDoesNotScanTenThousandDistantScenesForEachMovement()
     {
         var areas = Enumerable.Range(-5000, 10000)

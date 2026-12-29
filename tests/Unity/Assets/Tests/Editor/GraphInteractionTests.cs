@@ -42,6 +42,26 @@ namespace USceneGraph.Tests
         }
 
         [Test]
+        public void DeliveryControlsAreOptionalAndUseTheNativeGroupsMenu()
+        {
+            var original = SceneDelivery.Lookup;
+            try
+            {
+                SceneDelivery.Lookup = null;
+                _panel.Edit(true);
+                _panel.Select("scene/A");
+                Assert.That(_panel.Q<Toggle>("debug-only"), Is.Not.Null);
+                Assert.That(_panel.Q<Toggle>("addressable"), Is.Null);
+                SceneDelivery.Lookup = _ => default;
+                _panel.Select("scene/B");
+                Assert.That(_panel.Q<Toggle>("addressable"), Is.Not.Null);
+                var actions = _panel.Q<ToolbarMenu>("related").menu.MenuItems().OfType<DropdownMenuAction>();
+                Assert.That(actions.Any(a => a.name.Contains("Addressables Groups")));
+            }
+            finally { SceneDelivery.Lookup = original; }
+        }
+
+        [Test]
         public void SceneListFindsSameNamedAssetsWithoutNeighborsAndRevealsTheChosenOne()
         {
             _panel.Browse(true);

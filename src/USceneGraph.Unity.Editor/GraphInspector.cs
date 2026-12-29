@@ -79,6 +79,13 @@ namespace USceneGraph.Unity.Editor
             if (_state != null)
                 heading.Line(GraphElements.Status(_state), "status").name = "phase";
             _header.Line(node.IsScope ? $"Scope #{node.ScopeId}   {node.Path}" : node.Path, "asset-path");
+            if (node.Addressable)
+            {
+                var label = string.IsNullOrEmpty(node.Delivery.Group) ? "Addressables" :
+                    $"Addressables   {node.Delivery.Group}";
+                _header.Line(label, "asset-path").tooltip = node.AddressableGuid;
+                if (!string.IsNullOrEmpty(node.Delivery.Address)) _header.Line(node.Delivery.Address, "asset-path");
+            }
             if (node.Index?.Unsaved == true) _header.Line("編集中のシーンに未保存の変更があります。");
             foreach (var issue in node.Problems.Take(5))
                 _warnings.Add(new HelpBox(issue, HelpBoxMessageType.Warning));
@@ -95,6 +102,8 @@ namespace USceneGraph.Unity.Editor
                         more.menu.AppendAction("必須依存も開く", _ => OpenRequired(node));
                     if (!string.IsNullOrWhiteSpace(node.Layout.group))
                         more.menu.AppendAction($"グループを開く ({node.Layout.group})", _ => OpenGroup(doc, node.Layout.group));
+                    if (SceneDelivery.Lookup != null)
+                        more.menu.AppendAction("Addressables Groups を開く", _ => SceneDelivery.OpenGroups());
                     more.menu.AppendAction("Project で選択", _ => Ping(node.Path));
                     EditControls?.Invoke(_fields, _body, node);
                 }

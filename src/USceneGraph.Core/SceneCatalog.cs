@@ -47,12 +47,15 @@ namespace USceneGraph
             if (definitions == null) throw new ArgumentNullException(nameof(definitions));
             var issues = new List<SceneCatalogIssue>();
             var assets = new Dictionary<string, SceneKey>(StringComparer.Ordinal);
+            var locations = new Dictionary<string, SceneKey>(StringComparer.Ordinal);
             foreach (var item in definitions)
             {
                 if (item == null) throw new ArgumentException("Null scene definition.", nameof(definitions));
                 if (!_items.TryAdd(item.Key, item)) issues.Add(new SceneCatalogIssue("USG009", item.Key));
                 else if (!assets.TryAdd(item.AssetId, item.Key))
                     issues.Add(new SceneCatalogIssue("USG009", assets[item.AssetId], item.Key));
+                else if (item.LocationKey != null && !locations.TryAdd(item.LocationKey, item.Key))
+                    issues.Add(new SceneCatalogIssue("USG009", locations[item.LocationKey], item.Key));
             }
             if (_items.Count == 0) issues.Add(new SceneCatalogIssue("USG009"));
 

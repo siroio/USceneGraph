@@ -13,6 +13,8 @@ namespace USceneGraph.Analyzers
     {
         internal readonly List<(string Code, string Detail, int[] Lines)> Issues = new();
         private readonly HashSet<string> _assets = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _locations = new(StringComparer.Ordinal);
+        internal bool IsLocation(object? asset) => asset is string key && _locations.Contains(key);
         private readonly HashSet<int> _buildIndices = new();
 
         internal bool IsManaged(object? asset) =>
@@ -25,6 +27,7 @@ namespace USceneGraph.Analyzers
             var lines = new Dictionary<(string From, string To), int>();
             var links = new List<(string Kind, string From, string To, int Line)>();
             var assets = new HashSet<string>(StringComparer.Ordinal);
+            var guids = new HashSet<Guid>();
             void Error(string code, int line, string detail) => Issues.Add((code, detail, new[] { line }));
             if (text.Lines[0].ToString().Trim() != "version 1") Error("USG009", 0, "version");
             for (int i = 1; i < text.Lines.Count; i++)
@@ -40,11 +43,24 @@ namespace USceneGraph.Analyzers
                 }
                 else if (tokens.Length == 3 && tokens[0] is "requires" or "observe" or "route" or "service")
                     links.Add((tokens[0], tokens[1], tokens[2], i));
-                else if (tokens.Length == 4 && tokens[0] == "asset" &&
-                    int.TryParse(tokens[2], NumberStyles.None, CultureInfo.InvariantCulture, out int index))
+                else if ((tokens.Length == 4 && tokens[0] == "asset") ||
+                    (tokens.Length is 4 or 5 && tokens[0] == "addressable"))
                 {
+                    bool valid;
+                    if (tokens[0] == "asset")
+                        valid = int.TryParse(tokens[2], NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+                            && _buildIndices.Add(index);
+                    else
+                    {
+                        valid = Guid.TryParseExact(tokens[2], "N", out var guid) && guid != Guid.Empty && guids.Add(guid);
+                        if (valid)
+                        {
+                            _locations.Add(tokens[2]);
+                            if (tokens.Length == 5) _locations.Add(Uri.UnescapeDataString(tokens[4]));
+                        }
+                    }
                     string path = Uri.UnescapeDataString(tokens[3]);
-                    if (!assets.Add(tokens[1]) || !_buildIndices.Add(index) ||
+                    if (!valid || !assets.Add(tokens[1]) ||
                         !path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase) || !_assets.Add(path))
                     {
                         Error("USG009", i, row);

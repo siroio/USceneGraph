@@ -91,7 +91,7 @@ namespace USceneGraph.Unity.Editor
         private void EditControls(VisualElement fields, VisualElement parent, GraphNode model)
         {
             var asset = AssetDatabase.LoadAssetAtPath<SceneAsset>(model.Path);
-            if (fields.childCount == 0) CreateFields(fields, model.Key, asset, model.EstimatedMiB, model.Priority, model.DebugOnly);
+            if (fields.childCount == 0) CreateFields(fields, model.Key, asset, model.EstimatedMiB, model.Priority, model.DebugOnly, model.Addressable);
             else
             {
                 // Keep focus and uncommitted delayed text when adjacent fields refresh or Undo fires.
@@ -99,6 +99,7 @@ namespace USceneGraph.Unity.Editor
                 Sync(fields.Q<IntegerField>("estimate"), model.EstimatedMiB);
                 Sync(fields.Q<IntegerField>("priority"), model.Priority);
                 Sync(fields.Q<Toggle>("debug-only"), model.DebugOnly);
+                if (fields.Q<Toggle>("addressable") is Toggle toggle) Sync(toggle, model.Addressable);
             }
             LinkList(parent, model, SceneLink.Required);
             LinkList(parent, model, SceneLink.Preload);
@@ -109,7 +110,7 @@ namespace USceneGraph.Unity.Editor
             if (!Equals(field.value, value)) field.SetValueWithoutNotify(value);
         }
 
-        private void CreateFields(VisualElement body, string sceneKey, SceneAsset asset, int estimatedMiB, int preloadPriority, bool debugOnly)
+        private void CreateFields(VisualElement body, string sceneKey, SceneAsset asset, int estimatedMiB, int preloadPriority, bool debugOnly, bool addressable)
         {
             var key = body.Append(new TextField("キー")
             {
@@ -130,6 +131,19 @@ namespace USceneGraph.Unity.Editor
             {
                 if (!_canvas.TryEdit(edit => edit.SetScene(sceneKey, (SceneAsset)e.newValue))) scene.SetValueWithoutNotify(e.previousValue);
             });
+            if (SceneDelivery.Lookup != null || addressable)
+            {
+                var use = body.Append(new Toggle("Addressables")
+                {
+                    name = "addressable", value = addressable,
+                    tooltip = "Addressables Groups に登録済みのシーンを GUID で読み込みます。"
+                });
+                use.RegisterValueChangedCallback(e =>
+                {
+                    if (!_canvas.TryEdit(edit => edit.SetAddressable(sceneKey, e.newValue)))
+                        use.SetValueWithoutNotify(e.previousValue);
+                });
+            }
             var debug = body.Append(new Toggle("デバッグ専用")
             {
                 name = "debug-only", value = debugOnly,

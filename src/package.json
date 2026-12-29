@@ -1,9 +1,9 @@
 {
   "name": "com.siroio.uscenegraph",
   "displayName": "USceneGraph",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "unity": "6000.3",
-  "description": "Share additive scenes, navigate UI Toolkit screens, stream world areas and inspect ownership in the Unity Editor.",
+  "description": "Share additive scenes from the Scene List and optional Addressables groups, navigate UI Toolkit screens, stream world areas and inspect live ownership.",
   "dependencies": {
     "com.unity.modules.uielements": "1.0.0"
   }

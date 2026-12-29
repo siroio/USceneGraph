@@ -7,6 +7,8 @@ namespace USceneGraph.Unity
 {
     internal sealed class UnitySceneInstance : ISceneInstance
     {
+        private ILocatedScene? _delivery;
+        internal bool Located { get; }
         private SceneEntry? _entry;
         private SceneController? _controller;
         private SceneActivation? _activation;
@@ -21,14 +23,16 @@ namespace USceneGraph.Unity
         internal bool Releasing { get; private set; }
         internal bool IsLoaded => WasBound && UnitySceneLoader.Owns(this) && Scene.isLoaded;
 
-        internal UnitySceneInstance(UnitySceneLoader loader, SceneInstanceId id)
+        internal UnitySceneInstance(UnitySceneLoader loader, SceneInstanceId id, bool located)
         {
+            Located = located;
             Loader = loader;
             Id = id;
         }
 
-        internal void Bind(Scene scene)
+        internal void Bind(Scene scene, ILocatedScene? delivery)
         {
+            _delivery = delivery;
             Scene = scene;
             WasBound = true;
         }
@@ -37,6 +41,9 @@ namespace USceneGraph.Unity
         {
             UnitySceneLoader.CheckThread();
             if (!IsLoaded) throw new InvalidOperationException("Lost scene " + Id);
+            // Validate after binding so the runtime can roll back even a mismatched delivery.
+            if (Located && Scene.path != Loader.AssetPath(Id.Key))
+                throw new InvalidOperationException("Addressables returned a different asset for " + Id + ": " + Scene.path);
             var roots = Scene.GetRootGameObjects();
             if (roots.Length != 1 || !roots[0].TryGetComponent<SceneEntry>(out var entry))
                 throw new InvalidOperationException("Expected one SceneEntry root in " + Scene.path);
@@ -118,7 +125,8 @@ namespace USceneGraph.Unity
             Releasing = true;
             try
             {
-                await UnitySceneLoader.WaitAsync(SceneManager.UnloadSceneAsync(Scene));
+                if (_delivery != null) await _delivery.UnloadAsync();
+                else await UnitySceneLoader.WaitAsync(SceneManager.UnloadSceneAsync(Scene));
                 if (IsLoaded) throw new InvalidOperationException("Unity did not remove " + Id);
                 UnitySceneLoader.Forget(this);
             }

@@ -28,6 +28,13 @@ public sealed class ProductAnalyzerTests
                 public abstract void Input(SceneScope api);
             }
         }
+        namespace UnityEngine.AddressableAssets
+        {
+            public static class Addressables
+            {
+                public static object LoadSceneAsync(object key) => key;
+            }
+        }
         namespace UnityEngine.SceneManagement
         {
             public static class SceneManager
@@ -50,6 +57,32 @@ public sealed class ProductAnalyzerTests
             new AnalyzerOptions([new Snapshot(data)])).GetAnalyzerDiagnosticsAsync();
         Assert.That(result.Select(d => d.Id), Does.Not.Contain("AD0001"));
         return result;
+    }
+
+    [Test]
+    public async Task AddressableGuidAndAddressAreCheckedWithoutTreatingThemAsBuildIndices()
+    {
+        const string row = "addressable B 12345678123456781234567812345678 Assets/Test/West.unity world%20west\n";
+        var result = await Run("""
+            using A = UnityEngine.AddressableAssets.Addressables;
+            using UnityEngine.SceneManagement;
+            class Driver {
+                const string Target = "world west";
+                void Load(string dynamic) {
+                    A.LoadSceneAsync(Target);
+                    A.LoadSceneAsync("12345678123456781234567812345678");
+                    A.LoadSceneAsync("other");
+                    A.LoadSceneAsync(dynamic);
+                    SceneManager.LoadSceneAsync("West");
+                    SceneManager.UnloadSceneAsync(0);
+                }
+            }
+            """, Prefix + row, "Assets/Game.cs");
+        Assert.That(result.Select(x => x.Id), Is.EquivalentTo(new[] { "USG005", "USG005", "USG005" }));
+        var broken = await Run("", Prefix + row.Replace("12345678123456781234567812345678", "bad"));
+        Assert.That(broken.Select(x => x.Id), Is.EqualTo(new[] { "USG009" }));
+        var duplicate = await Run("", Prefix + row + "scene C\n" + row.Replace(" B ", " C ").Replace("West", "North"));
+        Assert.That(duplicate.Select(x => x.Id), Does.Contain("USG009"));
     }
 
     [Test]

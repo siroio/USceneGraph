@@ -38,6 +38,22 @@ namespace USceneGraph
                 if (ReferenceEquals(instance, Feature<T>())) _features.Remove(typeof(T));
         }
 
+        // Called on observation frames. Count the actual union without copying or boxing the set.
+        internal bool WithinResidentBudget(long budget)
+        {
+            if (budget == long.MaxValue) return true;
+            lock (_gate)
+            {
+                foreach (var key in _resident)
+                {
+                    int size = _catalog[key].EstimatedMiB;
+                    if (size < 1 || size > budget) return false;
+                    budget -= size;
+                }
+                return true;
+            }
+        }
+
         // Include pending and retiring generations until physical removal is observed.
         internal HashSet<SceneKey> ResidentKeys()
         {

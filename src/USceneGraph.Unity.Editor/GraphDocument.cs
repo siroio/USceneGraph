@@ -36,6 +36,9 @@ namespace USceneGraph.Unity.Editor
         internal IndexedScene Index;
         internal SceneCatalogAsset.NodeLayout Layout;
         internal bool DebugOnly;
+        internal string AddressableGuid;
+        internal SceneDelivery.Info Delivery;
+        internal bool Addressable => !string.IsNullOrEmpty(AddressableGuid);
         internal int EstimatedMiB;
         internal int Priority;
         internal SceneSnapshot State;
@@ -76,6 +79,7 @@ namespace USceneGraph.Unity.Editor
         {
             bool Contains(string text) => text?.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
             return string.IsNullOrEmpty(query) || Contains(Key) || Contains(Path) || Contains(Layout.group) ||
+                Contains(AddressableGuid) || Contains(Delivery.Group) || Contains(Delivery.Address) ||
                 IsScope && Contains("#" + ScopeId) || (IsScope || State != null) && Contains(Holdings) ||
                 Incoming.Concat(Outgoing).Any(e => Contains(e.Demand?.Reason) || Contains(e.ExportId) ||
                     e.Location != null && (Contains(e.Location.ObjectPath) || Contains(e.Location.Component) ||
@@ -170,12 +174,26 @@ namespace USceneGraph.Unity.Editor
                 node.Path = entry.assetPath ?? "";
                 node.Layout = entry.layout;
                 node.DebugOnly = entry.debugOnly;
+                node.AddressableGuid = entry.addressableGuid;
                 node.EstimatedMiB = entry.estimatedMiB;
                 node.Priority = entry.preloadPriority;
                 foreach (var target in entry.preloadTargets ?? Array.Empty<string>())
                     doc.Connect(node, doc.Scene(target), Relation.Preload);
                 var buildIndex = node.Path.Length > 0 ? SceneUtility.GetBuildIndexByScenePath(node.Path) : -1;
-                if ((buildIndex < 0 || SceneUtility.GetScenePathByBuildIndex(buildIndex) != node.Path) &&
+                node.Delivery = SceneDelivery.Find(node.Path);
+                if (node.Addressable)
+                {
+                    var issue = SceneDelivery.Check(node.Delivery, node.Path, node.AddressableGuid);
+                    if (issue != null) doc.Problem(node, $"{node.Key}  {issue}  {node.Path}");
+                }
+                else if (node.Delivery.Included)
+                {
+                    string issue = entry.debugOnly ? "デバッグ用シーンが Addressables のビルド対象です。" :
+                        buildIndex >= 0 ? "Scene List と Addressables への二重登録です。" :
+                        "グループに登録済みです。Addressables を有効にしてください。";
+                    doc.Problem(node, $"{node.Key}  {issue}  {node.Path}");
+                }
+                else if ((buildIndex < 0 || SceneUtility.GetScenePathByBuildIndex(buildIndex) != node.Path) &&
                     !(entry.debugOnly && UnitySceneLoader.IsEditorScene(node.Path)))
                     doc.Problem(node, $"{node.Key}  Scene List に未登録  {node.Path}");
                 foreach (var key in entry.requires ?? Array.Empty<string>())
@@ -223,6 +241,7 @@ namespace USceneGraph.Unity.Editor
                 node.State = sample.Scenes[key];
                 node.Layout = SceneCatalogAsset.GetLayout(sample.Catalog, key);
                 node.DebugOnly = SceneCatalogAsset.AllowsDebug(sample.Catalog, key);
+                node.AddressableGuid = definition.LocationKey;
                 node.EstimatedMiB = definition.EstimatedMiB;
                 node.Priority = definition.PreloadPriority;
                 foreach (var target in definition.PreloadTargets)

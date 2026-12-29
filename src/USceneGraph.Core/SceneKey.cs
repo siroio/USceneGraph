@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 
 namespace USceneGraph
@@ -26,6 +27,8 @@ namespace USceneGraph
     {
         public SceneKey Key { get; }
         public string AssetId { get; }
+        /// <summary>Optional provider key. AssetId remains the canonical identity and diagnostics path.</summary>
+        public string? LocationKey { get; }
         public IReadOnlyList<SceneKey> Requires { get; }
         public IReadOnlyList<SceneKey> PreloadTargets { get; } = Array.Empty<SceneKey>();
         public int EstimatedMiB { get; }
@@ -43,6 +46,7 @@ namespace USceneGraph
                 throw new ArgumentException("Invalid preload target.", nameof(targets));
             Key = item.Key;
             AssetId = item.AssetId;
+            LocationKey = item.LocationKey;
             Requires = item.Requires;
             EstimatedMiB = estimatedMiB;
             PreloadPriority = priority;
@@ -56,7 +60,17 @@ namespace USceneGraph
         public static SceneDefinition ForAsset(SceneKey key, string assetId, params SceneKey[] requires) =>
             new SceneDefinition(key, assetId, requires);
 
-        private SceneDefinition(SceneKey key, string assetId, SceneKey[] requires)
+        public static SceneDefinition ForLocation(SceneKey key, string assetId, string locationKey, params SceneKey[] requires)
+        {
+            if (string.IsNullOrWhiteSpace(locationKey)) throw new ArgumentException("Invalid location.", nameof(locationKey));
+            return new SceneDefinition(key, assetId, requires, locationKey);
+        }
+
+        internal SceneDefinition WithRequires(SceneKey[] requires) =>
+            new SceneDefinition(Key, AssetId, requires, LocationKey)
+                .WithPreload(EstimatedMiB, PreloadPriority, PreloadTargets.ToArray());
+
+        private SceneDefinition(SceneKey key, string assetId, SceneKey[] requires, string? locationKey = null)
         {
             if (key == default) throw new ArgumentException("Invalid scene key.", nameof(key));
             if (string.IsNullOrWhiteSpace(assetId)) throw new ArgumentException("Invalid asset ID.", nameof(assetId));
@@ -65,6 +79,7 @@ namespace USceneGraph
                 throw new ArgumentException("Invalid dependency key.", nameof(requires));
             Key = key;
             AssetId = assetId;
+            LocationKey = locationKey;
             var copy = (SceneKey[])requires.Clone();
             Array.Sort(copy);
             Requires = Array.AsReadOnly(copy);

@@ -14,6 +14,8 @@ namespace USceneGraph.Unity
             public string key = "";
             [Tooltip("通常の Player 向けカタログから除外します。")] public bool debugOnly;
             [ScenePath] public string assetPath = "";
+            [HideInInspector]
+            public string addressableGuid = "";
             public string[] requires = Array.Empty<string>();
             public string[] preloadTargets = Array.Empty<string>();
             [Min(0), Tooltip("追加メモリの見積もり。0 は未設定で、自動先読みの対象外です。")]
@@ -95,8 +97,16 @@ namespace USceneGraph.Unity
                 }
                 var required = Array.ConvertAll(entry.requires ?? Array.Empty<string>(), key => new SceneKey(key));
                 var targets = Array.ConvertAll(entry.preloadTargets ?? Array.Empty<string>(), key => new SceneKey(key));
-                definitions.Add(SceneDefinition.ForAsset(entry.key, entry.assetPath, required)
-                    .WithPreload(entry.estimatedMiB, entry.preloadPriority, targets));
+                SceneDefinition definition;
+                if (string.IsNullOrEmpty(entry.addressableGuid))
+                    definition = SceneDefinition.ForAsset(entry.key, entry.assetPath, required);
+                else
+                {
+                    if (entry.debugOnly || !Guid.TryParseExact(entry.addressableGuid, "N", out var guid) || guid == Guid.Empty)
+                        throw new ArgumentException("Invalid Addressables GUID or debug-only scene: " + entry.key);
+                    definition = SceneDefinition.ForLocation(entry.key, entry.assetPath, guid.ToString("N"), required);
+                }
+                definitions.Add(definition.WithPreload(entry.estimatedMiB, entry.preloadPriority, targets));
             }
             var contracts = new List<SceneService>();
             foreach (var service in services)

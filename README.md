@@ -2,7 +2,9 @@
 
 複数のシーンが同じ地形や音声を安全に共有するための管理基盤です。[USceneGraph.Core](src/USceneGraph.Core/README.md) は **Unity に依存しない .NET Standard 2.1 ライブラリ** です。ローダーを渡すと、所有者別の取得と返却、必須依存の検査、型付き参照の失効、障害時の回収を実行できます。
 
-[Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。Unity Editor の [Scene Graph](src/README.md) から必須依存と自動先読みを編集し、再生中の参照や保持理由を追跡できます。**1.0.0-rc.1** では、同じランタイムの上で [画面遷移](src/USceneGraph.Navigation)、[区画のストリーミング](src/USceneGraph.Streaming)、[型付きキー生成と Roslyn 検査](tools/USceneGraph.Analyzers/README.md) を使えます。
+[Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。Unity Editor の [Scene Graph](src/README.md) から必須依存と自動先読みを編集し、再生中の参照や保持理由を追跡できます。同じランタイムの上で [画面遷移](src/USceneGraph.Navigation)、[区画のストリーミング](src/USceneGraph.Streaming)、[型付きキー生成と Roslyn 検査](tools/USceneGraph.Analyzers/README.md) を使えます。
+
+**1.0.0-rc.2** では [Addressables](src/README.md#addressables-のシーンを使う) を任意で使えます。たとえば共通地形は Scene List、東西の区画は Addressables に登録し、同じカタログから取得できます。シーンの保持者や先読みの理由はどちらも Scene Graph で確認できます。既存の Scene List だけの構成もそのまま動きます。
 
 ## Unity で動かす
 

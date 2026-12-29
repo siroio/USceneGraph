@@ -101,7 +101,7 @@ namespace USceneGraph.Unity.Editor
                 string id = key ?? ObjectNames.GetUniqueName(names.ToArray(), scene.name);
                 if (string.IsNullOrWhiteSpace(id) || names.Contains(id))
                     throw new ArgumentException("空または重複したキーです  " + id);
-                var entry = new Entry(id, path);
+                var entry = new Entry(id, path) { addressableGuid = SceneDelivery.Find(path).Guid ?? "" };
                 // A list has no canvas coordinates. Let the graph lay out those new nodes.
                 if (position.HasValue)
                 {
@@ -118,9 +118,14 @@ namespace USceneGraph.Unity.Editor
         {
             var entry = Find(key);
             string path = ManagedScenePath(scene);
-            if (entry.assetPath == path) return;
-            if (Entries.Any(e => e?.assetPath == path)) throw new ArgumentException("登録済みです  " + path);
-            Change("Scene", () => entry.assetPath = path);
+            string guid = entry.debugOnly ? "" : SceneDelivery.Find(path).Guid ?? "";
+            if (entry.assetPath == path && (entry.addressableGuid ?? "") == guid) return;
+            if (Entries.Any(e => e != entry && e?.assetPath == path)) throw new ArgumentException("登録済みです  " + path);
+            Change("Scene", () =>
+            {
+                entry.assetPath = path;
+                entry.addressableGuid = guid;
+            });
         }
 
         /// <summary>Only catalog links are rewritten. External references in scenes and source code are left intact.</summary>
@@ -311,9 +316,19 @@ namespace USceneGraph.Unity.Editor
             });
         }
 
+        public void SetAddressable(string key, bool enabled)
+        {
+            var entry = Find(key);
+            if (enabled && entry.debugOnly) throw new ArgumentException("デバッグ専用を解除してください。");
+            var next = enabled ? SceneDelivery.Require(entry.assetPath) : "";
+            if (entry.addressableGuid != next) Change("Addressables", () => entry.addressableGuid = next);
+        }
+
         public void SetDebugOnly(string key, bool enabled)
         {
             var entry = Find(key);
+            if (enabled && !string.IsNullOrEmpty(entry.addressableGuid))
+                throw new ArgumentException("Addressables を解除してください。");
             if (entry.debugOnly != enabled) Change("Debug Only", () => entry.debugOnly = enabled);
         }
 

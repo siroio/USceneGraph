@@ -70,15 +70,19 @@ namespace USceneGraph.Unity.Editor
             var catalog = asset.Build(profile.includeDebug);
             if (!profile.includeDebug)
                 foreach (var debug in asset.scenes.Where(s => s.debugOnly))
+                {
                     if (SceneUtility.GetBuildIndexByScenePath(debug.assetPath) >= 0)
                         throw new ArgumentException("デバッグ用シーンが通常の Scene List に含まれます。 " + debug.assetPath);
+                    if (SceneDelivery.Find(debug.assetPath).Included)
+                        throw new ArgumentException("デバッグ用シーンが Addressables のビルド対象です。 " + debug.assetPath);
+                }
 
             var reader = new SceneIndex();
             var index = new Dictionary<string, IndexedScene>();
             foreach (var key in catalog.LoadOrder)
             {
                 var path = catalog[key].AssetId;
-                if (profile.includeDebug && SceneUtility.GetBuildIndexByScenePath(path) < 0)
+                if (profile.includeDebug && catalog[key].LocationKey == null && SceneUtility.GetBuildIndexByScenePath(path) < 0)
                     throw new InvalidOperationException("開発ビルドの Scene List に登録してください。 " + path);
                 var scene = reader.Read(path, true);
                 if (scene.Unsaved) throw new InvalidOperationException("シーンを保存してください。 " + path);
@@ -110,8 +114,17 @@ namespace USceneGraph.Unity.Editor
                 var id = Escape(key.Value);
                 var field = "scenes[" + key.Value + "]";
                 authoring.Add("scene " + id, key.Value, field);
-                authoring.Add($"asset {id} {SceneUtility.GetBuildIndexByScenePath(path)} {Escape(path)}",
-                    key.Value, field + ".assetPath", assetPath: path);
+                if (definition.LocationKey == null)
+                    authoring.Add($"asset {id} {SceneUtility.GetBuildIndexByScenePath(path)} {Escape(path)}",
+                        key.Value, field + ".assetPath", assetPath: path);
+                else
+                {
+                    var alias = SceneDelivery.Find(path).Address;
+                    var suffix = string.IsNullOrEmpty(alias) ? "" : " " + Escape(alias);
+                    authoring.Add($"addressable {id} {definition.LocationKey} {Escape(path)}{suffix}",
+                        key.Value, field + ".addressableGuid", assetPath: path);
+                    authoring.Input("addressable", definition.LocationKey, alias);
+                }
                 authoring.Input("scene", key.Value, AssetDatabase.AssetPathToGUID(path), definition.EstimatedMiB,
                     definition.PreloadPriority, info.HasController);
                 foreach (var next in definition.Requires)

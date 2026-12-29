@@ -66,8 +66,7 @@ namespace USceneGraph
                 var item = _items[pair.Key];
                 // Preserve duplicates in explicit input so the normal catalog validator can report them.
                 var merged = item.Requires.Concat(pair.Value.Except(item.Requires)).ToArray();
-                _items[item.Key] = SceneDefinition.ForAsset(item.Key, item.AssetId, merged)
-                    .WithPreload(item.EstimatedMiB, item.PreloadPriority, item.PreloadTargets.ToArray());
+                _items[item.Key] = item.WithRequires(merged);
             }
         }
     }

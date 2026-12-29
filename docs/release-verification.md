@@ -1,4 +1,4 @@
-# 1.0.0-rc.1 の検証範囲
+# 1.0.0-rc.2 の検証範囲
 
 ## 配布するファイルを使って検査する
 
@@ -13,7 +13,8 @@ Windows、PowerShell 7.2 以上、Git、.NET 9 ランタイムと対応 SDK、np
 1. ロックファイルを使って復元し、.NET の全テストを実行する。UPM 用に `src` をパックし、ファイル一覧を照合する。
 2. Analyzer DLL と使い方を ZIP にし、展開した DLL のハッシュを確認する。検証用 Unity プロジェクトの依存を作成した tarball に切り替える。
 3. [Unity テスト](../tests/Unity/README.md) でコンパイラ診断を再現して修正し、古い生成物によるビルド拒否を確認する。EditMode、PlayMode、GraphView の操作・描画、通常ビルド、Windows Player を実行する。Windows の Unity と Player は入力を受けない専用デスクトップのみで実行する。
-4. Editor が報告した UPM の供給元が `LocalTarball` であることを確認する。`package` 内に UPM、ソース ZIP、Roslyn ZIP がそろい、`verification-1.0.0-rc.1` に SHA256SUMS、検査ログの抜粋、テスト結果、グラフの画像が残る。外部への公開は行わない。
+4. 別の検証プロジェクトに Addressables 2.9.1 を導入する。生成、誤設定の拒否、実コンパイラでの直接ロード検査、Play Mode、ローカル Bundle を使う Windows Player の順に確認する。
+5. 両プロジェクトの Editor が報告した UPM の供給元が `LocalTarball` であることを確認する。`package` 内に UPM、ソース ZIP、Roslyn ZIP がそろい、`verification-1.0.0-rc.2` に SHA256SUMS、検査ログの抜粋、テスト結果、グラフの画像が残る。外部への公開は行わない。
 
 ## 受け入れ条件と確認箇所
 
@@ -31,6 +32,12 @@ Windows、PowerShell 7.2 以上、Git、.NET 9 ランタイムと対応 SDK、np
 | E3 | グラフ・カタログ・生成物とコンパイラの診断 | [グラフ](../tests/Unity/Assets/Tests/Editor/GraphDocumentTests.cs)、[生成](../tests/Unity/Assets/Tests/Editor/GenerationTests.cs)、[解析器](../verification/USceneGraph.Specs/ProductAnalyzerTests.cs) |
 | E4 | ビルド対象外のシーンを追加・解除、通常ビルドからの除外 | [デバッグ追加](../tests/Unity/Assets/Tests/Editor/PreviewTests.cs)、[ビルド内のシーン検査](../tests/Unity/Assets/Fixtures/PlayerSmoke.cs) |
 | E5 | 編集時の有効状態、Hold 中の起動抑制、Run で初回起動 | [Editor](../tests/Unity/Assets/Tests/Editor/AuthoringTests.cs)、[ロードの反復](../tests/Unity/Assets/Tests/PlayMode/RepeatedLoadsTests.cs) |
+
+## RC.2 で追加した検査
+
+- [1 万区画の回帰試験](../tests/USceneGraph.Core.Tests/WorldScaleTests.cs) は 2 人が反対方向に 388 回移動し、同じ区画で合流する。候補数、固定した区画と共有地形の世代、全世代の返却を検査する。ウォームアップ後の 1,000 回で、現在のスレッドの合計割り当てを 1 KiB 未満とする。
+- [Addressables 結合試験](../tests/Unity/README.md#addressables-と-scene-list-の混在) は 64 区画を個別にパックする。`Addressables-PlayMode.xml` と `verification.txt` に、各経路の検査結果が残る。ローカル Bundle のシーンと共通依存の返却を検査し、終了時の追加シーン数・追加 Bundle 数がともに 0 であることを要求する。
+- 検証用コンテンツはローカル配信である。リモートカタログ更新、CDN 障害、端末の永続キャッシュはこの検査に含まない。
 
 ## 対象端末で別途測定すること
 

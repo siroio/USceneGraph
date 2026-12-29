@@ -1,4 +1,4 @@
-# USceneGraph 1.0.0-rc.1  導入ガイド
+# USceneGraph 1.0.0-rc.2  導入ガイド
 
 Unity 6000.3 用。まず [シーンの準備と Scene Graph](../README.md) に沿って Bootstrap、Scene List、各シーンの SceneEntry を用意する。UI の表示先と転送中も残すプレイヤーは Bootstrap に置く。以下の例は `USceneGraph`、`USceneGraph.Navigation`、`USceneGraph.Streaming`、`USceneGraph.Unity`、`UnityEngine.UIElements` を参照する。
 
@@ -88,6 +88,28 @@ if (answer.End != ModalEnd.Answered || !answer.Value) return;
 - 復元失敗に備え、Bootstrap 上の `NavigationRecovery` に起点への Reset を渡し、起動前に `options.EmergencyDisplay = recovery.Show` とする。通常の単一インスタンス重複は拒否する。復旧時の Reset は破損した画面を先に破棄する。復旧表示は成功後に閉じる。
 - 再生中の Scene Graph の「画面」には入力先、処理段階・経過時間、タブ・履歴、先読み、隔離件数が出る。画面の行を押すと直接の保持スコープに移る。直接の保持がなければダイアログの所有者や対象シーンに移る。
 
+## Scene List と Addressables を併用する
+
+共通地形 `Terrain` を Scene List に置き、東西の区画 `East` と `West` を [Addressables Groups に登録](../README.md#addressables-のシーンを使う)する。グラフで両方から `Terrain` へ「必須」を張る。同名のシーンも、GUID とパスの組が違えば別の実体として扱う。次の例の `quest` と `player` は同じホストで作った別スコープ。
+
+```csharp
+await using (var west = await player.AcquireAsync("West", SceneMode.Run, "隣の区画"))
+{
+    await using (var pin = await quest.AcquireAsync("East", SceneMode.Hold, "帰り道"))
+    {
+        await using (var east = await player.AcquireAsync("East", SceneMode.Run, "現在地"))
+        {
+            UnityEngine.Debug.Assert(pin.InstanceId == east.InstanceId);
+            UnityEngine.Debug.Assert(host.Runtime.Explain("Terrain").Owners.Count == 2);
+        }
+        // クエストが東を保持する。ほかに Run がなければ東の Content は停止する。
+    }
+    // 東を解放。西と地形は引き続き稼働する。
+}
+```
+
+実際のワールドでは `WorldStream` が観測点に応じて取得と返却を行う。上の明示的な取得は共有を確かめるための例。ゲームが追加で残したい区画だけ `PinAsync` を使う。別々の所有者が同じ区画を開いても Addressables のロードハンドルは物理シーンにつき一つ。`Require` で得た参照の有効期間は取得元の利用権に従う。
+
 ## ワールドの読み込みとワープ
 
 **Assets → Create → USceneGraph → World Map** で作成し、Scene Catalog の World に指定する。Area の Key はシーンキー、Bounds は左下 X・Z と幅・奥行き。座標の判定は最小端を含み最大端を除く。範囲が重なる区画はすべて判定対象。Scene ビューでは点で区画を選択し、中央のハンドルで移動、辺のハンドルで拡縮できる。Inspector から周辺区画を作業セットの下書きに追加できる。開く前に依存先と編集先を確認する。
@@ -109,14 +131,15 @@ await pin.DisposeAsync();
 - `Bind(host, ready)` の ready で地形、衝突判定などの利用条件を渡せる。`IsAreaReady` は現在の状態を再評価する。診断表示は最後の結果を使い、ゲームの判定を実行しない。`IsVisible` は表示対象の判定。実際の描画や AI の切り替えはゲーム側で行う。
 - 転送は旧位置を維持したまま、移動先と安全半径内を Hold → Run にする。`TransferAsync` の check で追加の非同期検証を行える。確認後に足場を再検査し、成功時だけ Transform を移す。後の転送が先の要求を取り消す。保存や報酬は `Arrived` 後に行う。
 - 物理移動や独自ループには `WorldStream.UpdateAsync(points, timeSeconds)` と `TransferAsync` の tryMove を使う。時間は単調非減少、観測点の順序は固定。tryMove は同期的に移動を確定させる。失敗時は位置を変えず false を返す。Ready や移動確定中に自分の完了を待たない。
-- `MaxResidentMiB` は登録した見積もりと共有依存から行う受け入れ判定。World Map 上の 0 は制限なし。転送では新旧の同時保持を含める。別の要求元と予算枠を排他的に予約する機能はない。実際のメモリは対象端末で測定する。
+- 毎フレーム位置を送る場合は `WorldPoint[]` または `List<WorldPoint>` を再利用する。近傍探索の作業領域はストリーム内で再利用する。状態が変わらない区間でも `IsAreaReady` は呼び出しごとに Ready を再評価する。
+- `MaxResidentMiB` は登録した見積もりと共有依存から行う受け入れ判定。World Map 上の 0 は制限なし。転送では新旧の同時保持を含める。停止中に UI など別の利用者が予算を使うと、次の観測で先読みや猶予中の保持を返せる。別の要求元と予算枠を排他的に予約する機能はない。実際のメモリは対象端末で測定する。
 
 ## 再生中にデバッグシーンだけを追加する
 
-1. Scene Catalog に検証用シーンを登録し、Scene Graph の「編集」で **デバッグ専用** を有効にする。通常ビルドの Scene List には追加しない。依存先として通常の地形や音声などを指定できる。逆に通常シーンからデバッグ専用シーンへの必須依存は通常ビルドでエラーになる。
+1. Scene Catalog に検証用シーンを登録し、Scene Graph の「編集」で **デバッグ専用** を有効にする。通常ビルドの Scene List と Addressables のビルド対象から外す。依存先として通常の地形や音声などを指定できる。逆に通常シーンからデバッグ専用シーンへの必須依存は通常ビルドでエラーになる。
 2. Editor で `new UnitySceneHost(asset.Build())` を起動する。再生中に Scene Graph の対象ホストを選び、デバッグ専用ノードの **デバッグ追加** を押す。Scene List にない場合は EditorSceneManager.LoadSceneAsyncInPlayMode を使う。`EditorDebug` の Run が記録される。
 3. **デバッグ解除** かウィンドウを閉じる操作でそのウィンドウの要求を返す。他のウィンドウやゲーム側の要求は残る。観察だけで自動取得することはない。
-4. `Build(false)` または通常の生成物 `SceneBindings.CreateCatalog()` にはデバッグ専用シーンを含めない。生成プロファイルの Include Debug は開発ビルド用。開発用の Scene List にすべての対象シーンを登録して使う。通常ビルドではオフにし、デバッグ専用シーンを Scene List から外して再生成する。
+4. `Build(false)` または通常の生成物 `SceneBindings.CreateCatalog()` にはデバッグ専用シーンを含めない。生成プロファイルの Include Debug は開発ビルド用。デバッグ専用シーンは開発用の Scene List に登録して使う。通常ビルドではオフにし、デバッグ専用シーンを Scene List から外して再生成する。
 
 ## コード生成とビルド検査
 

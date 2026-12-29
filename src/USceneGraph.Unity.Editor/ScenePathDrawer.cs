@@ -14,7 +14,17 @@ namespace USceneGraph.Unity.Editor
             if (!value && !string.IsNullOrEmpty(path)) label = new GUIContent("Missing scene", path);
             EditorGUI.BeginChangeCheck();
             var next = EditorGUI.ObjectField(position, label, value, typeof(SceneAsset), false);
-            if (EditorGUI.EndChangeCheck()) property.stringValue = next ? AssetDatabase.GetAssetPath(next) : "";
+            if (EditorGUI.EndChangeCheck())
+            {
+                property.stringValue = next ? AssetDatabase.GetAssetPath(next) : "";
+                var owner = property.propertyPath.Substring(0, property.propertyPath.LastIndexOf('.') + 1);
+                var guid = property.serializedObject.FindProperty(owner + "addressableGuid");
+                if (guid != null)
+                {
+                    var debug = property.serializedObject.FindProperty(owner + "debugOnly");
+                    guid.stringValue = debug?.boolValue == true ? "" : SceneDelivery.Find(property.stringValue).Guid ?? "";
+                }
+            }
             EditorGUI.EndProperty();
         }
     }

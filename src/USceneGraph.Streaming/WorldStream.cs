@@ -9,16 +9,20 @@ namespace USceneGraph.Streaming
     /// <summary>Owns only the leases requested by observers. Time is monotonic, in seconds.</summary>
     public sealed partial class WorldStream : IAsyncDisposable
     {
-        private sealed class Need
+        private struct Need
         {
             internal readonly WorldArea Area;
             internal SceneKey Key => Area.Key;
-            internal double Distance = double.PositiveInfinity;
+            internal double Distance;
             internal double? Until;
             internal SceneMode Mode;
             internal int Observers;
             internal bool Underfoot;
-            internal Need(WorldArea area) => Area = area;
+            internal Need(WorldArea area) : this()
+            {
+                Area = area;
+                Distance = double.PositiveInfinity;
+            }
         }
 
         private sealed class Claim
@@ -40,6 +44,12 @@ namespace USceneGraph.Streaming
         private readonly Dictionary<SceneKey, (SceneMode Mode, CancellationTokenSource Abort)> _loading = new();
         private readonly Dictionary<SceneKey, (AreaState State, string Reason, double Retry)> _errors = new();
         private Dictionary<SceneKey, Need> _wanted = new();
+        // Used only under _gate. A running reconciliation has its own array of Need values.
+        private Dictionary<SceneKey, Need> _draft = new();
+        private readonly List<SceneKey> _keys = new();
+        private readonly List<WorldArea> _near = new();
+        private readonly HashSet<SceneKey> _seen = new();
+        private WorldPoint[] _buffer = Array.Empty<WorldPoint>();
         private WorldPoint[] _observers = Array.Empty<WorldPoint>();
         private TaskCompletionSource<bool>? _idle;
         private readonly TaskCompletionSource<bool> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -120,12 +130,13 @@ namespace USceneGraph.Streaming
                     _time = timeSeconds;
                     return _idle?.Task ?? Task.CompletedTask;
                 }
-                var points = new WorldPoint[source.Count];
+                var points = _buffer.Length == source.Count ? _buffer : new WorldPoint[source.Count];
                 for (int i = 0; i < points.Length; i++)
                     points[i] = _transfer?.Observer == i ? _observers[i] : source[i];
                 _time = timeSeconds;
                 // No more observations also means no future clock ticks are guaranteed (Unity OnDisable).
                 Plan(points, points.Length == 0);
+                if (Settled()) return Task.CompletedTask;
                 cancel = Superseded();
                 if (_transfer != null && _transfer.Observer >= points.Length)
                 {
@@ -148,14 +159,32 @@ namespace USceneGraph.Streaming
                 var point = source[i];
                 if (point.X != _observers[i].X || point.Z != _observers[i].Z) return false;
             }
-            foreach (var claim in _claims.Values)
-                if (!claim.Lease.IsValid) return false;
-            return true;
+            bool optional = false;
+            foreach (var pair in _claims)
+            {
+                if (!pair.Value.Lease.IsValid) return false;
+                if (pair.Value.Lease.Mode == SceneMode.Hold ||
+                    _wanted.TryGetValue(pair.Key, out var need) && need.Until.HasValue) optional = true;
+            }
+            // A different subsystem can acquire a large scene while all observers are stationary.
+            return _idle != null || !optional || _runtime.WithinResidentBudget(_options.MaxResidentMiB);
+        }
+
+        private bool Settled()
+        {
+            if (_idle != null || _transfer != null || _claims.Count != _wanted.Count || _errors.Count != 0)
+                return false;
+            foreach (var pair in _claims)
+                if (!pair.Value.Lease.IsValid || !_wanted.TryGetValue(pair.Key, out var need) ||
+                    pair.Value.Lease.Mode != need.Mode) return false;
+            return _runtime.WithinResidentBudget(_options.MaxResidentMiB);
         }
 
         private void Plan(WorldPoint[] points, bool relocated = false)
         {
-            var requested = new Dictionary<SceneKey, Need>();
+            var requested = _draft;
+            requested.Clear();
+            _keys.Clear();
             var enter = _options.EnterRadius * _options.EnterRadius;
             var exit = _options.ExitRadius * _options.ExitRadius;
             var warm = _options.PreloadRadius * _options.PreloadRadius;
@@ -163,45 +192,59 @@ namespace USceneGraph.Streaming
             int total = 0;
             foreach (var point in points)
             {
-                var near = Index.Query(point, radius, out int count);
-                total += count;
-                foreach (var area in near)
+                total += Index.Query(point, radius, _near, _seen);
+                foreach (var area in _near)
                 {
                     if (!requested.TryGetValue(area.Key, out var need))
-                        requested[area.Key] = need = new Need(area);
+                    {
+                        _keys.Add(area.Key);
+                        need = new Need(area);
+                    }
                     double distance = area.DistanceSquared(point);
                     need.Distance = Math.Min(distance, need.Distance);
                     if (distance <= enter) need.Observers++;
                     if (area.Contains(point)) need.Underfoot = true;
+                    requested[area.Key] = need;
                 }
             }
             // The only non-local visit is to previously active areas that might need exit grace.
             foreach (var old in _wanted.Values)
-                if (old.Mode == SceneMode.Run && !requested.ContainsKey(old.Key)) requested.Add(old.Key, new Need(old.Area));
+                if (old.Mode == SceneMode.Run && requested.TryAdd(old.Key, new Need(old.Area)))
+                    _keys.Add(old.Key);
 
             _nextReview = double.PositiveInfinity;
-            foreach (var need in requested.Values.ToArray())
+            foreach (var key in _keys)
             {
+                var need = requested[key];
                 bool active = _wanted.TryGetValue(need.Key, out var before) && before.Mode == SceneMode.Run;
                 if (need.Distance <= enter || active && need.Distance <= exit) need.Mode = SceneMode.Run;
                 else if (!relocated && active && _claims.TryGetValue(need.Key, out var claim) && claim.Lease.IsValid &&
-                    claim.Lease.Mode == SceneMode.Run && (before!.Until ?? _time + _options.ExitGraceSeconds) > _time)
+                    claim.Lease.Mode == SceneMode.Run && (before.Until ?? _time + _options.ExitGraceSeconds) > _time)
                 {
                     need.Mode = SceneMode.Run;
                     need.Until = before.Until ?? _time + _options.ExitGraceSeconds;
                     _nextReview = Math.Min(_nextReview, need.Until.Value);
                 }
                 else if (warm > 0 && need.Distance <= warm) need.Mode = SceneMode.Hold;
-                else requested.Remove(need.Key);
+                else
+                {
+                    requested.Remove(key);
+                    continue;
+                }
+                requested[key] = need;
             }
-            foreach (var key in _errors.Keys.ToArray())
+            _keys.Clear();
+            if (_errors.Count != 0) _keys.AddRange(_errors.Keys);
+            foreach (var key in _keys)
             {
                 if (!requested.TryGetValue(key, out var request) || _errors[key].Retry <= _time ||
                     !_wanted.TryGetValue(key, out var old) || request.Mode != old.Mode || request.Underfoot != old.Underfoot)
                     _errors.Remove(key);
                 else _nextReview = Math.Min(_nextReview, _errors[key].Retry);
             }
+            _draft = _wanted;
             _wanted = requested;
+            _buffer = _observers;
             _observers = points;
             _inspected = total;
             _revision++;
@@ -250,8 +293,10 @@ namespace USceneGraph.Streaming
         public bool IsAreaReady(WorldPoint point)
         {
             bool found = false;
-            foreach (var area in Index.Around(point, 0))
+            var bucket = Index.At(point);
+            for (int i = 0; i < bucket.Count; i++)
             {
+                var area = bucket[i];
                 if (!area.Contains(point)) continue;
                 found = true;
                 Claim claim;

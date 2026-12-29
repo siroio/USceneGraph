@@ -6,7 +6,9 @@ param(
     [switch]$PrepareDemo,
     [switch]$CaptureGraphs,
     [string]$AnalyzerDll,
-    [switch]$AnalyzerOnly
+    [switch]$AnalyzerOnly,
+    [switch]$Addressables,
+    [switch]$AddressablesOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,6 +24,7 @@ if (Test-Path -LiteralPath $projectLock) {
     }
 }
 $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+if (!$windows -and ($Addressables -or $AddressablesOnly)) { throw 'Addressables verification requires Windows.' }
 if (!$windows -and $WindowsPlayer) { throw 'The Windows Player check needs a Windows host.' }
 if ($windows -and !('USceneGraph.Verification.WindowsTestDesktop' -as [type])) {
     Add-Type -Path "$project/WindowsTestDesktop.cs", "$project/Assets/Fixtures/TestDesktop.cs"
@@ -44,6 +47,11 @@ $output = Join-Path $repo 'artifacts/unity'
 $reports = Join-Path $output ('reports-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $reports -Force | Out-Null
 Write-Output "Reports in $reports"
+
+if ($Addressables -or $AddressablesOnly) {
+    & "$project/AddressablesProbe/Run.ps1" -ProjectPath $project -ReportsPath $reports -CliPath $cli -Library $AnalyzerDll
+    if ($AddressablesOnly) { return }
+}
 
 if ($PrepareDemo) {
     $log = Join-Path $reports 'Fixtures.log'

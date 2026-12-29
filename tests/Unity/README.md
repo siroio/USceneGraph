@@ -22,11 +22,14 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 # グラフの操作と描画を追加する
 ./tests/Unity/Verify.ps1 -CaptureGraphs
 
+# 任意の Addressables 連携だけを検証する。Windows Player のビルドを含む
+./tests/Unity/Verify.ps1 -AddressablesOnly
+
 # 生成・Roslyn・実ビルドの拒否と成功、Editor、Player の一括検証
 dotnet restore USceneGraph.sln --locked-mode
 dotnet test USceneGraph.sln -c Release --no-restore
 $dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
-./tests/Unity/Verify.ps1 -CaptureGraphs -WindowsPlayer -AnalyzerDll $dll
+./tests/Unity/Verify.ps1 -CaptureGraphs -WindowsPlayer -Addressables -AnalyzerDll $dll
 ```
 
 [Verify.ps1](Verify.ps1) はリポジトリ配下の `artifacts/unity/reports-<UTC時刻>/` に NUnit XML とログを出力する。テスト実行が 0 件、失敗、スキップのいずれかであれば失敗とする。Windows 版はビルドサポートが必要。作成した Player を `-batchmode -nographics -usgSmoke` で起動し、終了コード 0 と `USG-TEST PASS` の両方を検査する。Player はテスト専用で、ゲーム側のパッケージに含めない。
@@ -36,6 +39,17 @@ $dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
 [WindowsTestDesktop.cs](WindowsTestDesktop.cs) は各プロセスに専用の [Windows デスクトップ](https://learn.microsoft.com/en-us/windows/win32/winstation/desktops) を割り当てる。入力中のデスクトップは切り替えない。作成や確認に失敗した場合は検証を停止する。Editor、PlayMode、Windows Player でも [デスクトップ名と入力状態](Assets/Fixtures/TestDesktop.cs) を照合する。各ログに `verified non-input desktop` が残る。デスクトップの分離は画面と入力を対象とする。CPU、メモリ、GPU は共有する。
 
 通常は `-nographics` を付け、描画可能な環境で手動実行したときもグラフ試験は UI ツリーを画面に接続しない。実ウィンドウでの操作試験は `-CaptureGraphs` を指定し、バッチ実行と入力を受け取らない専用デスクトップの両方を確認した場合だけ行う。検索は Unity の `ISearchWindowProvider` に選択を渡し、ポップアップの表示やキーボードフォーカスに依存しない。
+
+## Addressables と Scene List の混在
+
+`-Addressables` と `-AddressablesOnly` は Windows 用。[Run.ps1](AddressablesProbe/Run.ps1) が `artifacts/addr-xxxxxxxx` に検証プロジェクトを作る。テスト用の元プロジェクトに Addressables を追加しない。公式 UPM で `com.unity.addressables@2.9.1` を解決するため、キャッシュがなければパッケージ取得が必要になる。検証時も入力デスクトップは使用しない。
+
+1. [Builder](AddressablesProbe/Builder.cs) が Unity の AssetDatabase と Groups を使って同名の東西シーンと 8×8 の 64 区画を登録する。「Include GUIDs in Catalog」を外した状態と、デバッグ専用シーンが配布対象に残る状態で生成が止まることを確かめる。
+2. `-AnalyzerDll` がある場合は実際の生成データと [誤用例](AddressablesProbe/Bad.cs) をコンパイルする。管理対象の GUID とアドレスの 2 か所だけに USG005 を要求する。誤用を取り除いてから再コンパイルする。
+3. [Play Mode](AddressablesProbe/PlayMode.cs) で東西の区別、Hold から初回起動、地形の共有と解放を確認する。
+4. [Windows Player](AddressablesProbe/DeliveryPlayer.cs) では `Pack Separately` のローカル Bundle を読み込む。異なるアセットを返す誤った GUID の回収、2 人の移動、転送の競合、クエストの固定、外部アンロード、キャンセルを試す。シーン数と `AssetBundle.GetAllLoadedAssetBundles()` の件数を初期化後の基準と照合する。`maxSettledScenes` は各移動が収束した時点の追加シーン数の最大値。ロード途中のピークは含まない。
+
+[1 万区画の .NET 試験](../USceneGraph.Core.Tests/WorldScaleTests.cs) は 2 人の経路、共有、返却、近傍探索の候補数を調べる。Player と共通の割り当て計測は、ウォームアップ後にシーンの出入りがない範囲で `UpdateAsync` と `IsAreaReady` を 1,000 回実行した時の現在のスレッドの値。ゲーム側の描画や物理、シーン入れ替え時の割り当ては対象に含めない。
 
 ## 画面遷移とワールドを一緒に試す
 

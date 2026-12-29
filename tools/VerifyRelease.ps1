@@ -67,7 +67,7 @@ try {
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
     $manifest.dependencies.$name = "file:../../../../package/$tarName"
     $manifest | ConvertTo-Json -Depth 9 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-    & ./tests/Unity/Verify.ps1 -UnityCli $cli -WindowsPlayer -CaptureGraphs -AnalyzerDll $analyzer
+    & ./tests/Unity/Verify.ps1 -UnityCli $cli -WindowsPlayer -CaptureGraphs -Addressables -AnalyzerDll $analyzer
     $directory = Get-Item -LiteralPath 'artifacts/unity'
     $report = @(Get-ChildItem -LiteralPath $directory.FullName -Directory -Filter 'reports-*')
     if ($report.Count -ne 1) { throw 'Expected one fresh Unity report directory.' }
@@ -75,11 +75,22 @@ try {
     if (!(Select-String -LiteralPath "$logs/EditMode.log" -SimpleMatch "USG-TEST UPM $name@$version source=LocalTarball" -Quiet)) {
         throw 'The Editor did not use the packaged UPM dependency.'
     }
+    if (!(Select-String -LiteralPath "$logs/Addressables-Setup.log" -SimpleMatch "USG-TEST delivery UPM $name@$version source=LocalTarball" -Quiet)) {
+        throw 'The Addressables project did not resolve the packaged UPM dependency.'
+    }
     Copy-Item -LiteralPath 'tests/Unity/Packages/packages-lock.json' -Destination $evidence
+    $delivery = @(Get-ChildItem -LiteralPath 'artifacts' -Directory -Filter 'addr-*')
+    if ($delivery.Count -ne 1) { throw 'Missing isolated Addressables project.' }
+    Copy-Item -LiteralPath "$($delivery[0].FullName)/Packages/packages-lock.json" -Destination "$evidence/Addressables-packages-lock.json"
     Get-ChildItem -LiteralPath $logs -File -Filter '*.xml' | Copy-Item -Destination $evidence
     Get-ChildItem -LiteralPath $directory.FullName -File -Filter 'graph-*.png' | Copy-Item -Destination $evidence
     $summary = Join-Path $evidence 'verification.txt'
     "Commit $commit" | Set-Content -LiteralPath $summary -Encoding utf8
+    [xml]$unit = Get-Content -LiteralPath "$evidence/USceneGraph.Core.Tests.trx" -Raw -Encoding utf8
+    $scale = $unit.SelectNodes("//*[local-name()='UnitTestResult' and contains(@testName, 'WalkTwoObserversAcrossTheMap')]//*[local-name()='StdOut']")
+    if ($scale.Count -ne 1 -or $scale[0].InnerText -notmatch 'USG-TEST grid=10000') { throw 'Missing world scale evidence.' }
+    "[WorldScaleTests]" | Add-Content -LiteralPath $summary -Encoding utf8
+    $scale[0].InnerText.Trim() | Add-Content -LiteralPath $summary -Encoding utf8
     foreach ($log in Get-ChildItem -LiteralPath $logs -File -Filter '*.log' | Sort-Object Name) {
         "[$($log.Name)]" | Add-Content -LiteralPath $summary -Encoding utf8
         Select-String -LiteralPath $log.FullName -Encoding utf8 -Pattern '^USG-TEST|^Assets.*USG00[1-79]: (必須|自身|未登録|ライフ|管理|取得|解析)|USG009 生成物が古い' |
