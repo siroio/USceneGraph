@@ -1,0 +1,25 @@
+{
+  "name": "USceneGraph.R3",
+  "rootNamespace": "USceneGraph.Navigation",
+  "references": [
+    "USceneGraph.Core",
+    "USceneGraph.Navigation",
+    "R3.Unity"
+  ],
+  "defineConstraints": [
+    "USCENEGRAPH_R3"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.cysharp.r3",
+      "expression": "[1.3.0,2.0.0)",
+      "define": "USCENEGRAPH_R3"
+    }
+  ],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "R3.dll",
+    "Microsoft.Bcl.TimeProvider.dll",
+    "Microsoft.Bcl.AsyncInterfaces.dll"
+  ]
+}

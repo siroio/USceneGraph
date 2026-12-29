@@ -1,4 +1,4 @@
-# 1.0.0-rc.2 の検証範囲
+# 1.0.0-rc.3 の検証範囲
 
 ## 配布するファイルを使って検査する
 
@@ -14,7 +14,8 @@ Windows、PowerShell 7.2 以上、Git、.NET 9 ランタイムと対応 SDK、np
 2. Analyzer DLL と使い方を ZIP にし、展開した DLL のハッシュを確認する。検証用 Unity プロジェクトの依存を作成した tarball に切り替える。
 3. [Unity テスト](../tests/Unity/README.md) でコンパイラ診断を再現して修正し、古い生成物によるビルド拒否を確認する。EditMode、PlayMode、GraphView の操作・描画、通常ビルド、Windows Player を実行する。Windows の Unity と Player は入力を受けない専用デスクトップのみで実行する。
 4. 別の検証プロジェクトに Addressables 2.9.1 を導入する。生成、誤設定の拒否、実コンパイラでの直接ロード検査、Play Mode、ローカル Bundle を使う Windows Player の順に確認する。
-5. 両プロジェクトの Editor が報告した UPM の供給元が `LocalTarball` であることを確認する。`package` 内に UPM、ソース ZIP、Roslyn ZIP がそろい、`verification-1.0.0-rc.2` に SHA256SUMS、検査ログの抜粋、テスト結果、グラフの画像が残る。外部への公開は行わない。
+5. さらに独立したプロジェクトに UniTask、VContainer、R3 を導入する。Unity で画面の雛形を生成し、二重作成の拒否、再コンパイル、モーダルの表示と返却、親子スコープと購読の寿命を検査する。
+6. 3 プロジェクトの Editor が報告した UPM の供給元が `LocalTarball` であることを確認する。`package` 内に UPM、ソース ZIP、Roslyn ZIP がそろい、`verification-1.0.0-rc.3` に SHA256SUMS、検査ログの抜粋、テスト結果、グラフの画像が残る。外部への公開は行わない。
 
 ## 受け入れ条件と確認箇所
 
@@ -32,6 +33,14 @@ Windows、PowerShell 7.2 以上、Git、.NET 9 ランタイムと対応 SDK、np
 | E3 | グラフ・カタログ・生成物とコンパイラの診断 | [グラフ](../tests/Unity/Assets/Tests/Editor/GraphDocumentTests.cs)、[生成](../tests/Unity/Assets/Tests/Editor/GenerationTests.cs)、[解析器](../verification/USceneGraph.Specs/ProductAnalyzerTests.cs) |
 | E4 | ビルド対象外のシーンを追加・解除、通常ビルドからの除外 | [デバッグ追加](../tests/Unity/Assets/Tests/Editor/PreviewTests.cs)、[ビルド内のシーン検査](../tests/Unity/Assets/Fixtures/PlayerSmoke.cs) |
 | E5 | 編集時の有効状態、Hold 中の起動抑制、Run で初回起動 | [Editor](../tests/Unity/Assets/Tests/Editor/AuthoringTests.cs)、[ロードの反復](../tests/Unity/Assets/Tests/PlayMode/RepeatedLoadsTests.cs) |
+
+## RC.3 で追加した検査
+
+- [ルーター](../tests/USceneGraph.Core.Tests/NavigationRoutingTests.cs) は 100 回の巡回、タブごとの再訪、未訪問の親、戻り先の除外、ショートカットの範囲、親の循環を調べる。
+- [遷移](../tests/USceneGraph.Core.Tests/NavigationTransitionTests.cs) は有効な順序と不正な順序、演出トークン、OutIn で旧画面を返した後のキャンセルと復元を調べる。[ライフサイクル](../tests/USceneGraph.Core.Tests/NavigationLifecycleTests.cs) は共通の親、モーダル、初期化失敗、更新中の例外、引数の継承を扱う。
+- [先読み](../tests/USceneGraph.Core.Tests/NavigationPreloadTests.cs) は読み込み途中の再利用、明示的な固定、遷移距離、同時に始めた処理の循環待ち、キャンセル非協力な処理の隔離を調べる。[実シーン](../tests/Unity/Assets/Tests/PlayMode/NavigationPolicyTests.cs) で往復 10 回のインスタンス一致と予算変更後の解放、共有音声と画面データを検査する。
+- [GraphView 操作](../tests/Unity/Assets/Tests/Editor/NavigationAuthoringTests.cs)、[型付き生成と Project Settings](../tests/Unity/Assets/Tests/Editor/NavigationProgramTests.cs)、[任意パッケージ](../tests/Unity/IntegrationProbe/PlayMode.cs) を個別に検査する。`graph-navigation-edit.png` と `graph-navigation.png` で編集時と再生中の配置を確認できる。
+- `Integration-PlayMode.xml` は 3 種のライブラリを同時に使った構成を対象とする。標準の EditMode と PlayMode は追加パッケージなしで実行する。各ライブラリの全バージョン、全組み合わせは対象外。
 
 ## RC.2 で追加した検査
 

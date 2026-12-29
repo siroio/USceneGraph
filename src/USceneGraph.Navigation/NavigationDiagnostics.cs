@@ -69,8 +69,14 @@ namespace USceneGraph.Navigation
         public IReadOnlyList<ScreenInfo> Entries { get; }
         public IReadOnlyList<NavigationEvent> History { get; }
         public IReadOnlyList<SceneKey> Preloads { get; }
+        public IReadOnlyList<ScreenResourceInfo> Resources { get; }
+        public long ResidentMiB { get; }
+        public long BudgetMiB { get; }
+        public int ResourceHits { get; }
+        public int ResourceStarts { get; }
         internal NavigationSnapshot(Guid runtime, string tab, long transition, NavigationStage stage, string waiting,
-            TimeSpan elapsed, bool emergency, int quarantined, ScreenInfo[] entries, NavigationEvent[] events, SceneKey[] preloads)
+            TimeSpan elapsed, bool emergency, int quarantined, ScreenInfo[] entries, NavigationEvent[] events, SceneKey[] preloads,
+            ScreenResourceInfo[] resources, long resident, long budget, int hits, int starts)
         {
             RuntimeId = runtime;
             Tab = tab;
@@ -83,6 +89,11 @@ namespace USceneGraph.Navigation
             Entries = Array.AsReadOnly(entries);
             History = Array.AsReadOnly(events);
             Preloads = Array.AsReadOnly(preloads);
+            Resources = Array.AsReadOnly(resources);
+            ResidentMiB = resident;
+            BudgetMiB = budget;
+            ResourceHits = hits;
+            ResourceStarts = starts;
         }
     }
 }

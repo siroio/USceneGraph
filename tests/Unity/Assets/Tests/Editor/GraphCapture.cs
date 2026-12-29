@@ -26,7 +26,7 @@ namespace USceneGraph.Tests
             SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
 
         internal static IEnumerator Save(GraphDocument graph, string id, string name, SceneCatalogAsset catalog = null,
-            Action<string> startTest = null, LiveGraph activity = null)
+            Action<string> startTest = null, LiveGraph activity = null, SceneRuntime runtime = null)
         {
             if (!Requested) yield break;
             Assert.That(SystemInfo.graphicsDeviceType, Is.Not.EqualTo(GraphicsDeviceType.Null));
@@ -58,6 +58,7 @@ namespace USceneGraph.Tests
             settings.scaleMode = PanelScaleMode.ConstantPixelSize;
             var go = new GameObject("Graph capture");
             go.SetActive(false);
+            NavigationGraphWindow navigationWindow = null;
             var screen = new Texture2D(width, height, TextureFormat.RGB24, false);
             var theme = ScriptableObject.CreateInstance<ThemeStyleSheet>();
             var font = Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", "Arial" }, 14);
@@ -73,6 +74,31 @@ namespace USceneGraph.Tests
                 if (common) root.styleSheets.Add(common);
                 root.style.unityFont = font;
                 root.style.fontSize = 13;
+                if (name == "navigation-edit")
+                {
+                    navigationWindow = ScriptableObject.CreateInstance<NavigationGraphWindow>();
+                    navigationWindow.Use(AssetDatabase.LoadAssetAtPath<NavigationCatalogAsset>(Paths.Navigation));
+                    foreach (var element in navigationWindow.rootVisualElement.Children().ToArray()) root.Add(element);
+                    for (int i = 0; i < 4; i++) yield return null;
+                    var editor = root.Q<NavigationCanvas>();
+                    Assert.That(editor.Writable);
+                    navigationWindow.ShowScreen(id);
+                    editor.UpdateViewTransform(Vector3.zero, Vector3.one);
+                    for (int i = 0; i < 8; i++) yield return null;
+                    Assert.That(root.Q<DropdownField>("tree-parent"), Is.Not.Null);
+                    Assert.That(root.Q<EnumField>("shortcut").worldBound.width, Is.GreaterThan(100));
+                    var previousTarget = RenderTexture.active;
+                    try
+                    {
+                        RenderTexture.active = target;
+                        screen.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                        screen.Apply();
+                    }
+                    finally { RenderTexture.active = previousTarget; }
+                    var output = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../artifacts/unity"));
+                    File.WriteAllBytes(Path.Combine(output, "graph-navigation-edit.png"), screen.EncodeToPNG());
+                    yield break;
+                }
                 var panel = new GraphPanel(_ => { }, _ => { }, () => { });
                 panel.StartTest = startTest;
                 root.Add(panel);
@@ -187,8 +213,17 @@ namespace USceneGraph.Tests
                 {
                     root.Clear();
                     var navigation = AssetDatabase.LoadAssetAtPath<NavigationCatalogAsset>(Paths.Navigation);
-                    var routes = new NavigationCanvas(navigation, message => { if (!string.IsNullOrEmpty(message)) Assert.Fail(message); });
-                    root.Add(routes);
+                    // Reuse the actual window controls on this render target. No desktop capture is involved.
+                    navigationWindow = ScriptableObject.CreateInstance<NavigationGraphWindow>();
+                    navigationWindow.Use(navigation);
+                    foreach (var element in navigationWindow.rootVisualElement.Children().ToArray()) root.Add(element);
+                    var routes = root.Q<NavigationCanvas>();
+                    for (int i = 0; i < 3; i++) yield return null;
+                    navigationWindow.Track();
+                    routes.UpdateViewTransform(Vector3.zero, Vector3.one);
+                    var page = navigation.screens.Single(s => s.id == "Confirm");
+                    Assert.That(routes.Q<Label>("status-Confirm").text, Does.Contain("入力中"));
+                    Assert.That(NavigationTracking.Describe(activity.Navigation, runtime, page), Does.Contain("Quest"));
                     routes.SelectScreen("Confirm");
                     for (int i = 0; i < 6; i++) yield return null;
                     Assert.That(routes.nodes.ToList().Count, Is.EqualTo(4));
@@ -228,6 +263,7 @@ namespace USceneGraph.Tests
             }
             finally
             {
+                if (navigationWindow != null) Object.DestroyImmediate(navigationWindow);
                 Object.DestroyImmediate(go);
                 Object.DestroyImmediate(settings);
                 Object.DestroyImmediate(theme);

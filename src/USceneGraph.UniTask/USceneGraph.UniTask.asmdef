@@ -1,0 +1,19 @@
+{
+  "name": "USceneGraph.UniTask",
+  "rootNamespace": "USceneGraph.Navigation",
+  "references": [
+    "USceneGraph.Core",
+    "USceneGraph.Navigation",
+    "UniTask"
+  ],
+  "defineConstraints": [
+    "USCENEGRAPH_UNITASK"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.cysharp.unitask",
+      "expression": "[2.5.10,3.0.0)",
+      "define": "USCENEGRAPH_UNITASK"
+    }
+  ]
+}

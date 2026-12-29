@@ -194,7 +194,7 @@ namespace USceneGraph.Tests
             Assert.That(graph.Q<ListView>("stream-list").itemsSource.Count, Is.EqualTo(1));
             var tabs = graph.Q<TabView>("detail-tabs");
             tabs.activeTab = graph.Q<Tab>("stack-tab");
-            yield return GraphCapture.Save(live.Document, "scene/A", "stack", activity: live);
+            yield return GraphCapture.Save(live.Document, "scene/A", "stack", activity: live, runtime: host.Runtime);
             yield return Await(demo.TravelAsync(JourneySession.West));
             live.Poll(host.Runtime.RuntimeId);
             graph.Display(live.Document, false);

@@ -67,7 +67,7 @@ try {
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
     $manifest.dependencies.$name = "file:../../../../package/$tarName"
     $manifest | ConvertTo-Json -Depth 9 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-    & ./tests/Unity/Verify.ps1 -UnityCli $cli -WindowsPlayer -CaptureGraphs -Addressables -AnalyzerDll $analyzer
+    & ./tests/Unity/Verify.ps1 -UnityCli $cli -WindowsPlayer -CaptureGraphs -Addressables -Integrations -AnalyzerDll $analyzer
     $directory = Get-Item -LiteralPath 'artifacts/unity'
     $report = @(Get-ChildItem -LiteralPath $directory.FullName -Directory -Filter 'reports-*')
     if ($report.Count -ne 1) { throw 'Expected one fresh Unity report directory.' }
@@ -78,6 +78,12 @@ try {
     if (!(Select-String -LiteralPath "$logs/Addressables-Setup.log" -SimpleMatch "USG-TEST delivery UPM $name@$version source=LocalTarball" -Quiet)) {
         throw 'The Addressables project did not resolve the packaged UPM dependency.'
     }
+    if (!(Select-String -LiteralPath "$logs/Integration-Install.log" -SimpleMatch "USG-TEST integrations UPM $name@$version source=LocalTarball" -Quiet)) {
+        throw 'The optional integration project did not use the packaged UPM dependency.'
+    }
+    $optional = @(Get-ChildItem -LiteralPath 'artifacts' -Directory | Where-Object { $_.Name -match '^nav-[0-9a-f]{8}$' })
+    if ($optional.Count -ne 1) { throw 'Missing isolated optional integration project.' }
+    Copy-Item -LiteralPath "$($optional[0].FullName)/Packages/packages-lock.json" -Destination "$evidence/Integration-packages-lock.json"
     Copy-Item -LiteralPath 'tests/Unity/Packages/packages-lock.json' -Destination $evidence
     $delivery = @(Get-ChildItem -LiteralPath 'artifacts' -Directory -Filter 'addr-*')
     if ($delivery.Count -ne 1) { throw 'Missing isolated Addressables project.' }

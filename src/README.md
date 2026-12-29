@@ -4,6 +4,8 @@
 
 [画面・ワールド・サービス・コード生成の導入ガイド](Documentation~/index.md) に、UI Toolkit への接続、モーダルの待ち方、ワープの安全確認、生成と照合の手順をまとめた。
 
+[Navigation Graph の設定と実行例](Documentation~/navigation.md) では、Tree と Stack、共通セッション、型付きの引数、画面データの先読み、メモリ予算と失敗時の復元を扱う。既存カタログの既定は Routes。UniTask、VContainer、R3 はそれぞれ任意で利用できる。
+
 ## プロジェクトへの導入
 
 1. Package Manager の **Install package from disk** で、このフォルダーの [package.json](package.json) を選ぶ。配布された `.tgz` を使う場合は **Install package from tarball** で指定する。パッケージ名は `com.siroio.uscenegraph`。

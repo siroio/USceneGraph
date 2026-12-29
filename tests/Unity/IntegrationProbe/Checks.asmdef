@@ -1,0 +1,25 @@
+{
+  "name": "USceneGraph.Integration.Tests",
+  "rootNamespace": "USceneGraph.IntegrationProbe",
+  "references": [
+    "USceneGraph.Core",
+    "USceneGraph.Navigation",
+    "USceneGraph.Fixtures",
+    "USceneGraph.Unity",
+    "USceneGraph.UniTask",
+    "USceneGraph.VContainer",
+    "USceneGraph.R3",
+    "UniTask",
+    "VContainer",
+    "R3.Unity"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "R3.dll",
+    "Microsoft.Bcl.TimeProvider.dll",
+    "Microsoft.Bcl.AsyncInterfaces.dll"
+  ]
+}

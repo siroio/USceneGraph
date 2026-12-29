@@ -1,0 +1,19 @@
+{
+  "name": "USceneGraph.VContainer",
+  "rootNamespace": "USceneGraph.Navigation",
+  "references": [
+    "USceneGraph.Core",
+    "USceneGraph.Navigation",
+    "VContainer"
+  ],
+  "defineConstraints": [
+    "USCENEGRAPH_VCONTAINER"
+  ],
+  "versionDefines": [
+    {
+      "name": "jp.hadashikick.vcontainer",
+      "expression": "[1.20.0,2.0.0)",
+      "define": "USCENEGRAPH_VCONTAINER"
+    }
+  ]
+}

@@ -4,7 +4,9 @@
 
 [Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。Unity Editor の [Scene Graph](src/README.md) から必須依存と自動先読みを編集し、再生中の参照や保持理由を追跡できます。同じランタイムの上で [画面遷移](src/USceneGraph.Navigation)、[区画のストリーミング](src/USceneGraph.Streaming)、[型付きキー生成と Roslyn 検査](tools/USceneGraph.Analyzers/README.md) を使えます。
 
-**1.0.0-rc.2** では [Addressables](src/README.md#addressables-のシーンを使う) を任意で使えます。たとえば共通地形は Scene List、東西の区画は Addressables に登録し、同じカタログから取得できます。シーンの保持者や先読みの理由はどちらも Scene Graph で確認できます。既存の Scene List だけの構成もそのまま動きます。
+**1.0.0-rc.3** では [Navigation Graph](src/Documentation~/navigation.md) から、遷移の許可範囲、戻り先、セッションの共有、先読み、閉じてから読み込む手順を設定できます。入力中の画面と保持者は再生中に追跡できます。Unity の GraphView と UI Toolkit を使用しています。
+
+[Addressables](src/README.md#addressables-のシーンを使う) も任意で使えます。たとえば共通地形は Scene List、東西の区画は Addressables に登録し、同じカタログから取得できます。シーンの保持者や先読みの理由はどちらも Scene Graph で確認できます。既存の Scene List だけの構成もそのまま動きます。
 
 ## Unity で動かす
 
@@ -29,7 +31,7 @@
 
 Journey の再生中に `DebugOverlay` ノードを選ぶと、**デバッグ追加** と **デバッグ解除** で検証用シーンを開閉できます。Build Profiles の Scene List には登録していません。`EditorDebug` の要求を返しても、ゲーム側が使用中の地形は残ります。
 
-編集時は [Navigation.asset](tests/Unity/Assets/Scenes/Navigation.asset) をダブルクリックして遷移と先読みを編集できます。[WorldMap.asset](tests/Unity/Assets/Scenes/WorldMap.asset) を選ぶと、Scene ビューで区画の移動・サイズ変更、周辺の作業セット作成ができます。[生成プロファイル](tests/Unity/Assets/Fixtures/SceneGeneration.asset) を有効にしている場合は、変更を保存したら Inspector の **生成** で更新してください。
+編集時は [Navigation.asset](tests/Unity/Assets/Scenes/Navigation.asset) をダブルクリックして遷移と先読みを編集できます。[WorldMap.asset](tests/Unity/Assets/Scenes/WorldMap.asset) を選ぶと、Scene ビューで区画の移動・サイズ変更、周辺の作業セット作成ができます。[生成プロファイル](tests/Unity/Assets/Fixtures/SceneGeneration.asset) を有効にしている場合は、変更を保存したら Navigation Graph の **C# 生成** で更新してください。サンプルは [生成した画面を登録するコード](tests/Unity/Assets/Fixtures/JourneySession.cs) と [確認ダイアログの引数](tests/Unity/Assets/Fixtures/JourneyParameters.cs) に分かれています。
 
 ## 一覧から目的のシーンを探す
 

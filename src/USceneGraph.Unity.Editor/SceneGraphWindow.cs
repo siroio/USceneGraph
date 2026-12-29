@@ -48,7 +48,7 @@ namespace USceneGraph.Unity.Editor
             return true;
         }
 
-        private static SceneGraphWindow ShowCatalog(SceneCatalogAsset asset)
+        internal static SceneGraphWindow ShowCatalog(SceneCatalogAsset asset)
         {
             bool first = !HasOpenInstances<SceneGraphWindow>();
             var window = GetWindow<SceneGraphWindow>("Scene Graph");

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using USceneGraph.Navigation;
 using Object = UnityEngine.Object;
 using Spec = USceneGraph.Unity.NavigationCatalogAsset.ScreenSpec;
 using Link = USceneGraph.Unity.NavigationCatalogAsset.Link;
@@ -23,28 +24,27 @@ namespace USceneGraph.Unity.Editor
                 throw new InvalidOperationException("読み取り専用のため変更できません。");
         }
 
-        private void Change(string title, Action<NavigationCatalogAsset> edit)
+        internal void Change(string title, Action<NavigationCatalogAsset> edit)
         {
             Check();
             var copy = Object.Instantiate(_asset);
             try
             {
                 edit(copy);
-                copy.ValidateTopology();
+                copy.ValidateTopology(draft: true);
                 Undo.RecordObject(_asset, "Navigation " + title);
-                _asset.screens = copy.screens;
-                _asset.routes = copy.routes;
-                _asset.sessions = copy.sessions;
+                copy.name = _asset.name;
+                EditorUtility.CopySerializedIfDifferent(copy, _asset);
                 EditorUtility.SetDirty(_asset);
             }
             finally { Object.DestroyImmediate(copy); }
         }
 
-        public void Add(string id, string from = null, bool modal = false)
+        public void Add(string id, string from = null, bool modal = false, string session = "")
         {
             Change("Add", data =>
             {
-                var screen = new Spec { id = id, root = !modal && string.IsNullOrEmpty(from),
+                var screen = new Spec { id = id, session = session, root = !modal && string.IsNullOrEmpty(from),
                     result = modal ? "System.Boolean" : "" };
                 data.screens = data.screens.Append(screen).ToArray();
                 if (!modal && !string.IsNullOrEmpty(from))
@@ -53,7 +53,65 @@ namespace USceneGraph.Unity.Editor
         }
 
         public void Connect(string from, string to) =>
-            Change("Connect", data => data.routes = data.routes.Append(new Link { from = from, to = to }).ToArray());
+            Change("Connect", data =>
+            {
+                if (data.router == RouterMode.Tree)
+                {
+                    var page = data.screens.FirstOrDefault(s => s.id == to);
+                    var original = data.routes.Where(r => r.to == to).ToArray();
+                    if (page != null && !page.root && string.IsNullOrEmpty(page.treeParent) && original.Length == 1)
+                        page.treeParent = original[0].from;
+                }
+                data.routes = data.routes.Append(new Link { from = from, to = to }).ToArray();
+            });
+
+        public void SetRouter(RouterMode mode) => Change("Router", data => data.router = mode);
+
+        public void AddSession(string id, string parent = "", IEnumerable<string> members = null)
+        {
+            Change("Create session", data =>
+            {
+                data.sessions = data.sessions.Append(new NavigationCatalogAsset.SessionSpec { id = id, parent = parent }).ToArray();
+                if (members == null) return;
+                var ids = new HashSet<string>(members);
+                foreach (var screen in data.screens.Where(s => ids.Contains(s.id))) screen.session = id;
+            });
+        }
+
+        public void SetSessionParent(string id, string parent) =>
+            Change("Session parent", data => data.sessions.Single(s => s.id == id).parent = parent);
+
+        public void RemoveSession(string id)
+        {
+            Change("Remove session", data =>
+            {
+                var section = data.sessions.Single(s => s.id == id);
+                foreach (var screen in data.screens.Where(s => s.session == id)) screen.session = section.parent;
+                foreach (var child in data.sessions.Where(s => s.parent == id)) child.parent = section.parent;
+                data.sessions = data.sessions.Where(s => s != section).ToArray();
+            });
+        }
+
+        public void SetRouting(string id, bool backTarget, string parent, Shortcut shortcut, string scope)
+        {
+            Change("Screen routing", data =>
+            {
+                var screen = data.screens.Single(s => s.id == id && !s.Modal);
+                screen.skipBack = !backTarget;
+                screen.treeParent = parent;
+                screen.shortcut = shortcut;
+                screen.shortcutScope = shortcut == Shortcut.Scoped ? scope : "";
+            });
+        }
+
+        internal void EditScreen(string id, Action<Spec> edit) =>
+            Change("Screen", data => edit(data.screens.Single(s => s.id == id)));
+
+        internal void EditSession(string id, Action<NavigationCatalogAsset.SessionSpec> edit) =>
+            Change("Session", data => edit(data.sessions.Single(s => s.id == id)));
+
+        internal void EditRoute(string from, string to, Action<Link> edit) =>
+            Change("Route", data => edit(data.routes.Single(r => r.from == from && r.to == to)));
 
         public void Remove(IEnumerable<string> screens, IEnumerable<(string From, string To)> links)
         {
@@ -64,6 +122,8 @@ namespace USceneGraph.Unity.Editor
                 data.screens = data.screens.Where(s => !ids.Contains(s.id)).ToArray();
                 data.routes = data.routes.Where(r => !ids.Contains(r.from) && !ids.Contains(r.to) &&
                     !edges.Contains((r.from, r.to))).ToArray();
+                foreach (var page in data.screens)
+                    if (ids.Contains(page.treeParent) || edges.Contains((page.treeParent, page.id))) page.treeParent = "";
             });
         }
 
@@ -83,6 +143,7 @@ namespace USceneGraph.Unity.Editor
             {
                 var spec = data.screens.Single(s => s.id == id);
                 spec.root = root;
+                if (root) spec.treeParent = "";
                 spec.singleInstance = single;
                 spec.dismissOnBack = dismiss;
             });

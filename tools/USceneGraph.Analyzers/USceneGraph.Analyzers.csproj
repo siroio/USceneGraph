@@ -3,7 +3,7 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <AssemblyName>USceneGraph</AssemblyName>
     <RootNamespace>USceneGraph.Analyzers</RootNamespace>
-    <Version>1.0.0-rc.2</Version>
+    <Version>1.0.0-rc.3</Version>
     <LangVersion>9.0</LangVersion>
     <Nullable>enable</Nullable>
     <Deterministic>true</Deterministic>

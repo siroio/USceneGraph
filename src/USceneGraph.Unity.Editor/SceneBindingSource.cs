@@ -46,9 +46,12 @@ namespace USceneGraph.Unity.Editor
             return "global::" + Qualified(type.FullName.Replace('+', '.'));
         }
 
+        private static string Identifier(string prefix, string id) =>
+            prefix + "_" + new string(id.Select(c => Valid(c) ? c : '_').ToArray());
+
         private string Symbol(string prefix, string id)
         {
-            string member = prefix + "_" + new string(id.Select(c => Valid(c) ? c : '_').ToArray());
+            string member = Identifier(prefix, id);
             if (!_identifiers.Add(member)) throw new ArgumentException("生成する識別子が重複します。 " + member);
             return member;
         }
@@ -93,13 +96,93 @@ namespace USceneGraph.Unity.Editor
                 $"{Literal(service.Provider.Value)}, {Literal(service.ExportId)}, {Literal(service.Contract)}, {Keys(service.RequiredBy)}),");
         }
 
-        internal void Screen(NavigationCatalogAsset.ScreenSpec spec)
+        private const string Nav = "global::USceneGraph.Navigation.";
+        private const string Program = "global::USceneGraph.Unity.NavigationProgram";
+        private const string Bindings = "global::USceneGraph.Unity.NavigationBindings";
+
+        private string Parameter(NavigationCatalogAsset.ScreenSpec spec) =>
+            spec.generateArguments ? Identifier("Nav", spec.id) + ".Parameter" : TypeName(spec.arguments);
+
+        private const string StarterView =
+            "using UnityEngine.UIElements;\nusing USceneGraph.Navigation;\nusing USceneGraph.Unity;\n\n" +
+            "namespace #NAMESPACE#\n{\n    public static partial class SceneBindings\n    {\n" +
+            "        public static partial class #SCRIPTNAME#\n        {\n" +
+            "            public static NavigationView CreateView(ScreenContext context, #ARGUMENTS# arguments, VisualElement parent)\n" +
+            "            {\n                var page = new VisualElement();\n                page.Add(new Label(Id));\n" +
+            "                return new ToolkitScreen(context, parent, page);\n            }\n        }\n    }\n}\n";
+
+        internal (string Name, string Content) View(NavigationCatalogAsset.ScreenSpec screen, string template = null)
         {
-            var type = spec.Modal ? "Dialog" : "Screen";
-            var symbol = Symbol(type, spec.id);
-            var kind = type + "<" + TypeName(spec.arguments) + (spec.Modal ? ", " + TypeName(spec.result) : "") + ">";
-            _members.AppendLine($"        public static global::USceneGraph.Navigation.{kind} {symbol}(global::USceneGraph.Unity.NavigationProgram program) =>" +
-                $" program.{kind}({Literal(spec.id)});");
+            template ??= StarterView;
+            if (!template.Contains("#NAMESPACE#") || !template.Contains("#SCRIPTNAME#") || !template.Contains("#ARGUMENTS#"))
+                throw new ArgumentException("ビューの雛形には #NAMESPACE#、#SCRIPTNAME#、#ARGUMENTS# が必要です。");
+            var name = Identifier("Nav", screen.id);
+            var source = template.Replace("#NAMESPACE#", _namespace).Replace("#SCRIPTNAME#", name)
+                .Replace("#ARGUMENTS#", Parameter(screen));
+            return (name, source);
+        }
+
+        private string PageType(NavigationCatalogAsset.ScreenSpec spec)
+        {
+            var result = spec.Modal ? spec.result : spec.backResult;
+            return (spec.Modal ? "Dialog" : "Screen") + "<" + Parameter(spec) +
+                (string.IsNullOrEmpty(result) ? "" : ", " + TypeName(result)) + ">";
+        }
+
+        internal void Session(NavigationCatalogAsset.SessionSpec spec)
+        {
+            var name = Symbol("Session", spec.id);
+            var binder = Symbol("BindSession", spec.id);
+            var args = string.IsNullOrWhiteSpace(spec.arguments) ? null : TypeName(spec.arguments);
+            var kind = args == null ? "Session" : "Session<" + args + ">";
+            var identity = args == null ? "" : $", global::System.Func<{args}, object> identity = null";
+            _members.AppendLine($"        public static {Nav}{kind} {name}({Program} program) => program.{kind}({Literal(spec.id)});")
+                .AppendLine($"        public static {Bindings} {binder}({Bindings} bindings, global::System.Func<{Nav}NavigationNode> lifecycle{identity}) =>")
+                .AppendLine($"            bindings.{kind}({Literal(spec.id)}, lifecycle{(args == null ? "" : ", identity")});");
+        }
+
+        internal void Screen(NavigationCatalogAsset.ScreenSpec spec, IEnumerable<NavigationCatalogAsset.ScreenSpec> exits = null)
+        {
+            var symbol = Symbol(spec.Modal ? "Dialog" : "Screen", spec.id);
+            var section = Symbol("Nav", spec.id);
+            var kind = PageType(spec);
+            var input = Parameter(spec);
+            var id = Literal(spec.id);
+            _members.AppendLine($"        public static {Nav}{kind} {symbol}({Program} program) => program.{kind}({id});")
+                .AppendLine($"        public static partial class {section}")
+                .AppendLine("        {")
+                .AppendLine($"            public const string Id = {id};");
+            if (spec.generateArguments)
+                _members.AppendLine("            [global::USceneGraph.Unity.NavigationParameter(Id)]")
+                    .AppendLine("            public sealed partial class Parameter { }");
+            _members.AppendLine($"            public abstract partial class View : {Nav}NavigationView")
+                .AppendLine("            {")
+                .AppendLine($"                protected {Nav}ScreenContext Context {{ get; }}")
+                .AppendLine($"                protected {input} Arguments {{ get; }}")
+                .AppendLine($"                protected View({Nav}ScreenContext context, {input} arguments)")
+                .AppendLine("                { Context = context; Arguments = arguments; }")
+                .AppendLine("            }")
+                .AppendLine($"            public static {Bindings} Bind({Bindings} bindings,")
+                .AppendLine($"                global::System.Func<{Nav}ScreenContext, {input}, {Nav}NavigationView> create,")
+                .AppendLine($"                global::System.Func<{Nav}NavigationNode> lifecycle = null,")
+                .Append($"                global::System.Func<{Nav}ScreenResource> prepare = null");
+            if (!spec.Modal) _members.Append($", global::System.Func<{input}> defaultArguments = null");
+            var defaults = spec.Modal ? "" : spec.generateArguments ? ", defaultArguments ?? (() => new Parameter())" : ", defaultArguments";
+            _members.AppendLine(") =>")
+                .AppendLine($"                bindings.{kind}(Id, create, lifecycle, prepare{defaults});")
+                .AppendLine("            public static class Next")
+                .AppendLine("            {");
+            var calls = new List<string>();
+            foreach (var next in (exits ?? Array.Empty<NavigationCatalogAsset.ScreenSpec>()).OrderBy(s => s.id, StringComparer.Ordinal))
+            {
+                var accessor = Identifier("To", next.id);
+                _members.AppendLine($"                public static {Nav}{PageType(next)} {accessor}({Program} program) => {Identifier("Screen", next.id)}(program);");
+                calls.Add(accessor + "(program)");
+            }
+            _members.AppendLine($"                public static {Nav}ScreenDefinition[] All({Program} program) =>")
+                .AppendLine($"                    new {Nav}ScreenDefinition[] {{ {string.Join(", ", calls)} }};")
+                .AppendLine("            }")
+                .AppendLine("        }");
         }
 
         internal string Build(SceneCatalog catalog)
@@ -107,7 +190,7 @@ namespace USceneGraph.Unity.Editor
             var limits = catalog.PreloadLimits;
             return new StringBuilder("// <auto-generated/>\n")
                 .AppendLine("namespace " + _namespace).AppendLine("{")
-                .AppendLine("    public static class SceneBindings").AppendLine("    {")
+                .AppendLine("    public static partial class SceneBindings").AppendLine("    {")
                 .Append(_members).AppendLine()
                 .AppendLine("        public static global::USceneGraph.SceneCatalog CreateCatalog() =>")
                 .AppendLine("            new global::USceneGraph.SceneCatalog(new global::USceneGraph.SceneDefinition[]")

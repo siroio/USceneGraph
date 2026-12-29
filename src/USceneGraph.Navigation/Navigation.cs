@@ -5,8 +5,9 @@ using System.Threading.Tasks;
 
 namespace USceneGraph.Navigation
 {
+    public enum NavigationLoad { Foreground, Speculative }
     public enum TransitionMode { Sequential, Parallel, Immediate }
-    public enum NavigationAction { Push, Replace, Reset, Back, SelectTab, Present, Resolve, Recover, Shutdown, Replan }
+    public enum NavigationAction { Push, Replace, Reset, Back, SelectTab, Present, Resolve, Recover, Shutdown, Replan, Update }
     public enum NavigationStatus
     {
         Success, Busy, Blocked, Unhandled, Stale, InvalidRoute, NeedsConfirmation, BudgetExceeded,
@@ -89,27 +90,37 @@ namespace USceneGraph.Navigation
     public sealed class NavigationIntent
     {
         internal NavigationIntent(NavigationAction action, ScreenDefinition? from, ScreenDefinition to,
-            object? arguments, bool confirmed)
+            object? arguments, bool confirmed, Session? enteringSession = null, Route? route = null)
         {
             Action = action;
             From = from;
             To = to;
             Arguments = arguments;
             Confirmed = confirmed;
+            EnteringSession = enteringSession;
+            Route = route;
         }
         public NavigationAction Action { get; }
         public ScreenDefinition? From { get; }
         public ScreenDefinition To { get; }
         public object? Arguments { get; }
         public bool Confirmed { get; }
+        public Session? EnteringSession { get; }
+        public Route? Route { get; }
     }
 
     public sealed class NavigationOptions
     {
         public TransitionMode Mode { get; set; } = TransitionMode.Sequential;
+        public TransitionOrder Order { get; set; }
+        public Func<NavigationIntent, TransitionRecipe?>? ResolveTransition { get; set; }
+        public Func<NavigationIntent, ITransitionEffect?>? CreateEffect { get; set; }
+        public Func<NavigationLoad, IDisposable>? BeginLoading { get; set; }
         public TimeSpan EffectTimeout { get; set; } = TimeSpan.FromSeconds(10);
         public long MaxResidentMiB { get; set; } = long.MaxValue;
         public ScenePreloadLimits Preloads { get; set; } = ScenePreloadLimits.Disabled;
+        /// <summary>Zero keeps the original Routes behavior of releasing consumed holds on departure.</summary>
+        public int UnpreloadAdjacentDepth { get; set; }
         public Func<NavigationIntent, NavigationStatus>? Guard { get; set; }
         public Action<bool>? EmergencyDisplay { get; set; }
         public int HistoryCapacity { get; set; } = 96;
@@ -118,17 +129,18 @@ namespace USceneGraph.Navigation
     public interface INavigation
     {
         Task<NavigationResult> PushAsync<T>(Screen<T> screen, T arguments, CancellationToken token = default,
-            NavigationStamp? confirmation = null);
+            NavigationStamp? confirmation = null, SessionValues? sessions = null);
         Task<NavigationResult> ReplaceAsync<T>(Screen<T> screen, T arguments, CancellationToken token = default,
-            NavigationStamp? confirmation = null);
+            NavigationStamp? confirmation = null, SessionValues? sessions = null);
         Task<NavigationResult> ResetAsync<T>(Screen<T> root, T arguments, string tab = "Main",
-            CancellationToken token = default, NavigationStamp? confirmation = null);
+            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null);
         Task<NavigationResult> SelectTabAsync<T>(string tab, Screen<T> root, T arguments,
-            CancellationToken token = default, NavigationStamp? confirmation = null);
+            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null);
         Task<NavigationResult> BackAsync(CancellationToken token = default, object? returnValue = null,
             NavigationStamp? confirmation = null);
         Task<Presentation<TResult>> PresentAsync<T, TResult>(SceneScope owner, Dialog<T, TResult> dialog,
-            T arguments, CancellationToken token = default);
+            T arguments, CancellationToken token = default, SessionValues? sessions = null);
+        Task<NavigationPin> PreloadAsync(ScreenDefinition screen, CancellationToken token = default);
         NavigationSnapshot Inspect();
     }
 }

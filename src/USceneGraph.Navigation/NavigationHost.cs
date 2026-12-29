@@ -16,7 +16,14 @@ namespace USceneGraph.Navigation
             internal readonly ScreenDefinition Screen;
             internal readonly object? Args;
             internal Dictionary<string, object?> State = new();
-            internal Entry(long id, ScreenDefinition screen, object? args) { Id = id; Screen = screen; Args = args; }
+            internal readonly SessionValues? Values;
+            internal Entry(long id, ScreenDefinition screen, object? args, SessionValues? values = null)
+            {
+                Id = id;
+                Screen = screen;
+                Args = args;
+                Values = values;
+            }
         }
 
         private sealed class Change
@@ -32,6 +39,8 @@ namespace USceneGraph.Navigation
             internal readonly SceneScope? Owner;
             internal readonly IReply? Reply;
             internal readonly NavigationStamp? Confirmation;
+            internal readonly SessionValues? Sessions;
+            internal readonly ScreenContext? Source;
             internal long Id;
             internal bool Committed;
             internal NavigationStage Stage = NavigationStage.Checking;
@@ -41,7 +50,7 @@ namespace USceneGraph.Navigation
             internal Exception? Error;
             internal Change(NavigationAction action, CancellationToken token, ScreenDefinition? target = null,
                 object? value = null, string? tab = null, SceneScope? owner = null, IReply? reply = null,
-                NavigationStamp? confirmation = null)
+                NavigationStamp? confirmation = null, SessionValues? sessions = null, ScreenContext? source = null)
             {
                 Action = action;
                 Abort = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -51,6 +60,8 @@ namespace USceneGraph.Navigation
                 Owner = owner;
                 Reply = reply;
                 Confirmation = confirmation;
+                Sessions = sessions;
+                Source = source;
                 Destination = target?.Id ?? "";
                 Waiting = target?.Id ?? action.ToString();
             }
@@ -71,6 +82,12 @@ namespace USceneGraph.Navigation
         private readonly long _budget;
         private readonly int _capacity;
         private readonly TransitionMode _mode;
+        private readonly TransitionOrder _order;
+        private readonly Func<NavigationIntent, TransitionRecipe?>? _resolveTransition;
+        private readonly Func<NavigationIntent, ITransitionEffect?>? _createEffect;
+        private ITransitionEffect? _overlay;
+        private bool _overlayFailed;
+        private readonly Func<NavigationLoad, IDisposable>? _beginLoading;
         private string _tab = "Main";
         private long _nextEntry, _nextChange, _revision;
         private bool _emergency, _stopping, _closed;
@@ -78,6 +95,7 @@ namespace USceneGraph.Navigation
         private Change? _active;
         private Slot? Top => _modals.Count == 0 ? _current : _modals[_modals.Count - 1];
         public NavigationMap Map { get; }
+        public CancellationToken Lifetime => _scope.Lifetime;
 
         public static NavigationHost? Find(SceneRuntime runtime) => runtime.Feature<NavigationHost>();
 
@@ -87,19 +105,24 @@ namespace USceneGraph.Navigation
             Map = map ?? throw new ArgumentNullException(nameof(map));
             options ??= new NavigationOptions();
             if (options.EffectTimeout <= TimeSpan.Zero || options.EffectTimeout.TotalMilliseconds > int.MaxValue ||
-                options.HistoryCapacity < 0 || options.MaxResidentMiB < 0 || options.Preloads == null ||
-                !Enum.IsDefined(typeof(TransitionMode), options.Mode))
+                options.UnpreloadAdjacentDepth < 0 || options.HistoryCapacity < 0 || options.MaxResidentMiB < 0 || options.Preloads == null ||
+                !Enum.IsDefined(typeof(TransitionMode), options.Mode) || !Enum.IsDefined(typeof(TransitionOrder), options.Order))
                 throw new ArgumentOutOfRangeException(nameof(options));
             foreach (var screen in map.Screens)
                 foreach (var key in screen.Required)
                     if (!runtime.Catalog.Contains(key)) throw new ArgumentException($"Unknown scene {key} in {screen.Id}.");
             _mode = options.Mode;
+            _order = options.Order;
+            _resolveTransition = options.ResolveTransition;
+            _createEffect = options.CreateEffect;
+            _beginLoading = options.BeginLoading;
             _timeout = options.EffectTimeout;
             _guard = options.Guard;
             _budget = options.MaxResidentMiB;
             _capacity = options.HistoryCapacity;
             _emergencyDisplay = options.EmergencyDisplay;
             _limits = options.Preloads;
+            _adjacentDepth = options.UnpreloadAdjacentDepth;
             _scope = runtime.Root.CreateChild("Navigation");
             try { runtime.Attach(this); }
             catch { _ = _scope.DisposeAsync(); throw; }
@@ -107,32 +130,36 @@ namespace USceneGraph.Navigation
         }
 
         public Task<NavigationResult> ResetAsync<T>(Screen<T> root, T arguments, string tab = "Main",
-            CancellationToken token = default, NavigationStamp? confirmation = null) =>
-            Start(new Change(NavigationAction.Reset, token, root, arguments, tab, confirmation: confirmation));
+            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null) =>
+            Start(new Change(NavigationAction.Reset, token, root, arguments, tab, confirmation: confirmation, sessions: sessions));
 
         public Task<NavigationResult> PushAsync<T>(Screen<T> screen, T arguments, CancellationToken token = default,
-            NavigationStamp? confirmation = null) =>
-            Start(new Change(NavigationAction.Push, token, screen, arguments, confirmation: confirmation));
+            NavigationStamp? confirmation = null, SessionValues? sessions = null) =>
+            Start(new Change(NavigationAction.Push, token, screen, arguments, confirmation: confirmation, sessions: sessions));
 
         public Task<NavigationResult> ReplaceAsync<T>(Screen<T> screen, T arguments, CancellationToken token = default,
-            NavigationStamp? confirmation = null) =>
-            Start(new Change(NavigationAction.Replace, token, screen, arguments, confirmation: confirmation));
+            NavigationStamp? confirmation = null, SessionValues? sessions = null) =>
+            Start(new Change(NavigationAction.Replace, token, screen, arguments, confirmation: confirmation, sessions: sessions));
 
         public Task<NavigationResult> SelectTabAsync<T>(string tab, Screen<T> root, T arguments,
-            CancellationToken token = default, NavigationStamp? confirmation = null) =>
-            Start(new Change(NavigationAction.SelectTab, token, root, arguments, tab, confirmation: confirmation));
+            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null) =>
+            Start(new Change(NavigationAction.SelectTab, token, root, arguments, tab, confirmation: confirmation, sessions: sessions));
 
         public Task<NavigationResult> BackAsync(CancellationToken token = default, object? returnValue = null,
             NavigationStamp? confirmation = null) =>
             Start(new Change(NavigationAction.Back, token, value: returnValue, confirmation: confirmation));
 
         public async Task<Presentation<TResult>> PresentAsync<T, TResult>(SceneScope owner, Dialog<T, TResult> dialog,
-            T arguments, CancellationToken token = default)
+            T arguments, CancellationToken token = default, SessionValues? sessions = null)
         {
             var ticket = new ModalTicket<TResult>(this);
-            var result = await Start(new Change(NavigationAction.Present, token, dialog, arguments, owner: owner, reply: ticket));
+            var result = await Start(new Change(NavigationAction.Present, token, dialog, arguments, owner: owner, reply: ticket, sessions: sessions));
             return new Presentation<TResult>(result, ticket);
         }
+
+        internal Task<NavigationResult> ReturnAsync(ScreenDefinition target, ScreenContext source, object? value,
+            CancellationToken token) =>
+            Start(new Change(NavigationAction.Back, token, target, value, source: source));
 
         internal Task<NavigationResult> ResolveAsync<TResult>(ModalTicket<TResult> ticket, TResult answer, CancellationToken token) =>
             Start(new Change(NavigationAction.Resolve, token, value: answer, reply: ticket));
@@ -147,7 +174,8 @@ namespace USceneGraph.Navigation
         {
             _runtime.EnsureOutsideHook();
             lock (_gate)
-                if (_active != null && _running.Value == _active.Id)
+                if (_active != null && (_running.Value == _active.Id || Preparing) ||
+                    _disposing.Value != null && _draining.Contains(_disposing.Value))
                     throw new InvalidOperationException("A navigation callback cannot wait for its own transition.");
         }
 
@@ -159,7 +187,7 @@ namespace USceneGraph.Navigation
             catch { op.Abort.Dispose(); throw; }
             lock (_gate)
             {
-                if (_stopping || !_scope.IsOpen || _active != null)
+                if (_stopping || !_scope.IsOpen || _active != null || Preparing)
                 {
                     var reason = _stopping || !_scope.IsOpen ? NavigationStatus.Disposed : NavigationStatus.Busy;
                     op.Abort.Dispose();
@@ -192,13 +220,29 @@ namespace USceneGraph.Navigation
             NavigationEventKind kind = NavigationEventKind.Diagnostic, string? target = null)
         {
             if (_capacity == 0) return;
+            lock (_gate) Record(new NavigationEvent(kind, op.Id, op.Action, op.Stage,
+                target ?? (status.HasValue ? op.Destination : op.Waiting), status, op.Watch.Elapsed,
+                error?.GetType().Name));
+        }
+
+        private void Record(NavigationEvent item)
+        {
+            if (_capacity == 0) return;
+            if (_history.Count == _capacity) _history.Dequeue();
+            _history.Enqueue(item);
+        }
+
+        private void UpdateFailed(string target, Exception error)
+        {
+            NavigationEvent failure;
             lock (_gate)
             {
-                if (_history.Count == _capacity) _history.Dequeue();
-                _history.Enqueue(new NavigationEvent(kind, op.Id, op.Action, op.Stage,
-                    target ?? (status.HasValue ? op.Destination : op.Waiting), status, op.Watch.Elapsed,
-                    error?.GetType().Name));
+                failure = new NavigationEvent(NavigationEventKind.Diagnostic, _active?.Id ?? 0,
+                    NavigationAction.Update, _active?.Stage ?? NavigationStage.Idle, target, NavigationStatus.Failed,
+                    _active?.Watch.Elapsed ?? TimeSpan.Zero, error.GetType().Name);
+                Record(failure);
             }
+            Publish(Transition, failure);
         }
 
         private void Stage(Change op, NavigationStage stage, string waiting)
@@ -242,6 +286,7 @@ namespace USceneGraph.Navigation
 
         public NavigationSnapshot Inspect()
         {
+            var resident = ResidentSize();
             lock (_gate)
             {
                 ScreenInfo Describe(Entry entry, string tab, Slot? live) =>
@@ -253,8 +298,9 @@ namespace USceneGraph.Navigation
                     .Concat(_modals.Select(m => Describe(m.Entry, _tab, m))).ToArray();
                 return new NavigationSnapshot(_runtime.RuntimeId, _tab, _active?.Id ?? _nextChange,
                     _active?.Stage ?? NavigationStage.Idle, _active?.Waiting ?? "",
-                    _active?.Watch.Elapsed ?? TimeSpan.Zero, _emergency, _quarantined.Count, screens,
-                    _history.ToArray(), _preloads.Keys.ToArray());
+                    _active?.Watch.Elapsed ?? TimeSpan.Zero, _emergency, _quarantined.Count + _draining.Count, screens,
+                    _history.ToArray(), _preloads.Keys.ToArray(), ResourceSnapshot(), resident, _budget,
+                    _resourceHits, _resourceStarts);
             }
         }
     }

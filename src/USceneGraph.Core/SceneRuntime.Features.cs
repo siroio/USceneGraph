@@ -55,6 +55,31 @@ namespace USceneGraph
         }
 
         // Include pending and retiring generations until physical removal is observed.
+        // Lower bound for a release-before-load transition. Only direct owners count here:
+        // dependencies are expanded once from the remaining roots by the caller.
+        internal HashSet<SceneKey> RequiredAfterRelease(HashSet<SceneScope> retiring)
+        {
+            bool Survives(SceneScope scope)
+            {
+                for (SceneScope? current = scope; current != null; current = current.Parent)
+                    if (retiring.Contains(current)) return false;
+                return true;
+            }
+            var roots = new HashSet<SceneKey>();
+            lock (_gate)
+            {
+                foreach (var key in _resident)
+                {
+                    var node = _nodes[key];
+                    foreach (var lease in node.Leases)
+                        if (Survives(lease.Owner)) { roots.Add(key); break; }
+                    foreach (var request in node.Pending)
+                        if (Survives(request.Scope)) { roots.Add(key); break; }
+                }
+            }
+            return roots;
+        }
+
         internal HashSet<SceneKey> ResidentKeys()
         {
             lock (_gate) return new HashSet<SceneKey>(_resident);

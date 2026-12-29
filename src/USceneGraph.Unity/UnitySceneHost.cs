@@ -20,7 +20,30 @@ namespace USceneGraph.Unity
         public NavigationHost StartNavigation(NavigationMap map, NavigationOptions? options = null)
         {
             UnitySceneLoader.CheckThread();
-            return new NavigationHost(Runtime, map, options);
+            var host = new NavigationHost(Runtime, map, options);
+            _ = UpdateNavigationAsync(host);
+            return host;
+        }
+
+        public NavigationHost StartNavigation(NavigationProgram program) =>
+            StartNavigation(program.Map, program.Options);
+
+        private static readonly global::Unity.Profiling.ProfilerMarker NavigationUpdate = new("USceneGraph.Navigation.Update");
+
+        private async Awaitable UpdateNavigationAsync(NavigationHost host)
+        {
+            var exit = Application.exitCancellationToken;
+            try
+            {
+                while (!exit.IsCancellationRequested && Runtime.Root.IsOpen)
+                {
+                    await Awaitable.NextFrameAsync(exit);
+                    if (Navigation != host) break;
+                    using (NavigationUpdate.Auto()) host.Tick(Time.unscaledDeltaTime);
+                }
+            }
+            catch (OperationCanceledException) when (exit.IsCancellationRequested) { }
+            catch (Exception error) { Debug.LogException(error); }
         }
 
         public WorldStream StartWorld(WorldIndex index, WorldOptions? options = null)

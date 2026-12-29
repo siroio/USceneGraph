@@ -21,6 +21,27 @@ namespace USceneGraph.Unity.Editor
             return true;
         }
 
+        /// <summary>Create a user-owned partial once. Never replace an existing script or orphaned metadata.</summary>
+        public static string CreateView(SceneGenerationProfile profile, string screenId)
+        {
+            if (!profile || !profile.catalog) throw new ArgumentException("Scene Catalog を指定してください。");
+            var asset = profile.catalog.navigation;
+            var screen = asset ? asset.screens.SingleOrDefault(s => s.id == screenId) : null;
+            if (screen == null) throw new ArgumentException("登録されていない画面です。 " + screenId);
+            var source = new SceneBindingSource(profile.targetNamespace);
+            var view = source.View(screen, profile.viewTemplate ? profile.viewTemplate.text : null);
+            var directory = Path.GetDirectoryName(AssetDatabase.GetAssetPath(profile)).Replace('\\', '/');
+            var path = directory + "/" + view.Name + ".cs";
+            if (File.Exists(path) || File.Exists(path + ".meta") || Directory.Exists(path))
+                throw new IOException("同名のファイルがあります。 " + path);
+            if (EditorApplication.isCompiling || EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("コンパイル終了後、編集モードで作成してください。");
+            Prepare(profile, EditorUserBuildSettings.activeBuildTarget).Verify();
+            if (!ProjectWindowUtil.CreateScriptAssetWithContent(path, view.Content))
+                throw new IOException("スクリプトを作成できません。 " + path);
+            return path;
+        }
+
         public static void Verify(SceneGenerationProfile profile, BuildTarget target, bool development)
         {
             if (profile.includeDebug && !development)
@@ -160,21 +181,27 @@ namespace USceneGraph.Unity.Editor
             if (asset.navigation)
             {
                 var nav = asset.navigation;
-                authoring.Input("navigation", GuidOf(nav), nav.transition, nav.preloadDepth, nav.maxPreloads, nav.preloadBudgetMiB);
+                authoring.Input("navigation", GuidOf(nav), nav.router, nav.transition, nav.order, nav.preloadDepth,
+                    nav.maxPreloads, nav.preloadBudgetMiB, nav.unpreloadAdjacentDepth, nav.maxResidentMiB, nav.manageLoadingPriority);
+                var destinations = nav.screens.ToDictionary(s => s.id, StringComparer.Ordinal);
+                var exits = nav.routes.ToLookup(r => r.from, r => destinations[r.to], StringComparer.Ordinal);
                 foreach (var s in nav.sessions.OrderBy(s => s.id, StringComparer.Ordinal))
                 {
-                    authoring.Input("session", s.id, s.parent);
+                    generator.Session(s);
+                    authoring.Input("session", s.id, s.parent, s.arguments, s.order, s.effect);
                     authoring.Requirements(s.scenes, s.requiredServices);
                 }
                 foreach (var screen in nav.screens.OrderBy(s => s.id, StringComparer.Ordinal))
                 {
-                    generator.Screen(screen);
+                    generator.Screen(screen, exits[screen.id]);
                     authoring.Input("screen", screen.id, screen.session, screen.root, screen.singleInstance,
-                        screen.arguments, screen.result, screen.dismissOnBack);
+                        screen.arguments, screen.result, screen.dismissOnBack, screen.skipBack, screen.treeParent,
+                        screen.shortcut, screen.shortcutScope, screen.preloadAll, screen.effect, screen.backResult,
+                        screen.generateArguments, screen.preparationMiB);
                     authoring.Requirements(screen.scenes, screen.requiredServices);
                 }
                 foreach (var link in nav.routes.OrderBy(l => l.from, StringComparer.Ordinal).ThenBy(l => l.to, StringComparer.Ordinal))
-                    authoring.Input("link", link.from, link.to, link.preload, link.priority);
+                    authoring.Input("link", link.from, link.to, link.preload, link.priority, link.order, link.effect);
             }
             if (asset.world)
             {

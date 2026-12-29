@@ -14,16 +14,20 @@ namespace USceneGraph.Unity.Editor
     {
         public SceneCatalogAsset catalog;
         public string targetNamespace = "Game.Scenes";
+        [Tooltip("新規ビューを作成するときだけ使う C# テンプレート。省略時は UI Toolkit を使用します。")]
+        public TextAsset viewTemplate;
         public bool includeDebug;
         [Tooltip("ビルド前に保存済みの入力と生成物を再照合します。")] public bool activeForBuild = true;
         [Tooltip("対象アセンブリへの Analyzer と追加ファイルの配布も必須にします。")]
         public bool requireAnalyzer;
         public string[] assemblies = Array.Empty<string>();
 
-        internal static SceneGenerationProfile[] Active() => AssetDatabase
+        internal static SceneGenerationProfile[] All() => AssetDatabase
             .FindAssets("t:SceneGenerationProfile", new[] { "Assets" }).Select(AssetDatabase.GUIDToAssetPath)
             .Select(AssetDatabase.LoadAssetAtPath<SceneGenerationProfile>)
-            .Where(p => p && p.activeForBuild).ToArray();
+            .Where(p => p).ToArray();
+
+        internal static SceneGenerationProfile[] Active() => All().Where(p => p.activeForBuild).ToArray();
 
         internal string Directory
         {

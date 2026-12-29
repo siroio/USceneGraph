@@ -17,12 +17,18 @@ namespace USceneGraph.Navigation
                 NavigationStatus outcome;
                 var outer = _running.Value;
                 _running.Value = op.Id;
+                Notify(op, NavigationEventKind.Begin);
                 try { outcome = await ExecuteAsync(op); }
                 catch (Exception error)
                 {
                     op.Error = error;
                     outcome = op.Committed ? NavigationStatus.Success : Failure(op, error);
                     if (op.Action == NavigationAction.Recover) Emergency(op, error);
+                }
+                try
+                {
+                    if (!op.Committed && op.Invalid.HasValue) outcome = Cause(op.Invalid.Value);
+                    Notify(op, NavigationEventKind.End, outcome);
                 }
                 finally { _running.Value = outer; }
                 lock (_gate)
@@ -77,6 +83,8 @@ namespace USceneGraph.Navigation
             }
             if (_emergency && op.Action != NavigationAction.Reset) return NavigationStatus.Emergency;
             if (op.Confirmation.HasValue && !op.Confirmation.Value.Equals(Stamp)) return NavigationStatus.Stale;
+            if (op.Source != null && (_modals.Count > 0 || _current?.Context != op.Source || _current.Entry.Screen != op.Target))
+                return NavigationStatus.Stale;
             if (op.Action == NavigationAction.Resolve || (op.Action == NavigationAction.Back && _modals.Count > 0))
                 return await CloseModalAsync(op);
             if (_modals.Count > 0 && op.Action != NavigationAction.Reset && op.Action != NavigationAction.Present)
@@ -96,9 +104,12 @@ namespace USceneGraph.Navigation
                     }
                     break;
                 case NavigationAction.Back:
+                    if (_current?.Entry.Screen.Accepts(op.Value) == false) return NavigationStatus.InvalidRoute;
                     if (!_tabs.TryGetValue(_tab, out var items) || items.Count < 2)
                         return NavigationStatus.Unhandled;
-                    entry = items[items.Count - 2];
+                    for (int i = items.Count - 2; i >= 0; --i)
+                        if (Map.IsBackTarget(items[i].Screen)) { entry = items[i]; break; }
+                    if (entry == null) return NavigationStatus.Unhandled;
                     break;
                 case NavigationAction.Present:
                     if (op.Target?.IsModal != true || op.Owner == null || op.Owner.RuntimeId != _runtime.RuntimeId)
@@ -113,7 +124,9 @@ namespace USceneGraph.Navigation
             if (entry == null)
             {
                 if (op.Target == null || !Map.Contains(op.Target)) return NavigationStatus.InvalidRoute;
-                entry = new Entry(++_nextEntry, op.Target, op.Value);
+                var inherited = op.Action == NavigationAction.Reset || op.Action == NavigationAction.SelectTab
+                    ? null : Top?.Entry.Values;
+                entry = new Entry(++_nextEntry, op.Target, op.Value, SessionValues.Select(op.Target, op.Sessions, inherited));
             }
             return await ShowAsync(op, entry);
         }
@@ -130,42 +143,30 @@ namespace USceneGraph.Navigation
                     !rebuild && (_current?.Entry.Screen == screen || _modals.Any(m => m.Entry.Screen == screen))))
                     return NavigationStatus.Blocked;
 
-            var decision = _guard?.Invoke(new NavigationIntent(op.Action, old?.Entry.Screen, screen,
-                entry.Args, op.Confirmation.HasValue)) ?? NavigationStatus.Success;
-            if (decision != NavigationStatus.Success) return decision;
-            if (!await FitsAsync(op, screen)) return NavigationStatus.BudgetExceeded;
-            op.Abort.Token.ThrowIfCancellationRequested();
-
             var candidate = new Slot(entry, _scope.CreateChild(screen.Id + "-" + entry.Id), op.Owner, op.Reply);
             if (op.Reply != null) op.Reply.EntryId = entry.Id;
             lock (_gate) _candidate = candidate;
-            bool touched = false;
+            var run = new TransitionRun(this, op, candidate, old, rebuild);
             var departed = new List<Slot>();
             try
             {
-                await PrepareScopesAsync(op, candidate, modal ? old : _current);
-                if (rebuild)
+                var intent = run.Prepare();
+                var decision = _guard?.Invoke(intent) ?? NavigationStatus.Success;
+                if (decision != NavigationStatus.Success)
                 {
-                    // Keep the new leases across the teardown. No old effect may close
-                    // the recovery UI, and two singleton views must never coexist.
-                    EnsureCommit(op, candidate, null);
-                    await ClearStackAsync(op, ModalEnd.Dismissed);
-                    old = null;
-                    lock (_gate)
-                        if (screen.SingleInstance && _quarantined.Any(s => s.Entry.Screen == screen))
-                            throw new InvalidOperationException("Previous screen is still shutting down.");
+                    lock (_gate) _candidate = null;
+                    await RetireAsync(op, candidate);
+                    return decision;
                 }
+                var path = PlanTree(op, entry);
+                await run.PlayAsync(intent);
+                old = run.Previous;
                 EnsureCommit(op, candidate, old);
-                CreateView(op, candidate);
-                EnsureCommit(op, candidate, old);
-                touched = true;
-                Suspend(old);
-                await AnimateAsync(op, modal ? null : old, candidate);
-                EnsureCommit(op, candidate, old);
-                candidate.View!.SetInput(true);
+                Activate(op, candidate);
                 lock (_gate)
                 {
                     EnsureCommit(op, candidate, old);
+                    MarkConsumed(candidate);
                     entry.State = candidate.State;
                     if (modal) _modals.Add(candidate);
                     else
@@ -188,11 +189,7 @@ namespace USceneGraph.Navigation
                             _current.Entry.State = new Dictionary<string, object?>(_current.State);
                             departed.Add(_current);
                         }
-                        if (op.Tab != null) _tab = op.Tab;
-                        if (!_tabs.TryGetValue(_tab, out var history)) _tabs.Add(_tab, history = new List<Entry>());
-                        if (op.Action == NavigationAction.Replace || op.Action == NavigationAction.Back)
-                            history.RemoveAt(history.Count - 1);
-                        if (history.Count == 0 || history[history.Count - 1] != entry) history.Add(entry);
+                        CommitPath(op, entry, path);
                         _current = candidate;
                         _revision++;
                     }
@@ -201,19 +198,25 @@ namespace USceneGraph.Navigation
                     op.Committed = true;
                 }
             }
-            catch
+            catch (Exception failure)
             {
                 lock (_gate) _candidate = null;
-                await RetireAsync(op, candidate);
-                if (touched && !_emergency) await RestoreAsync(op, old, !modal);
+                await run.RollbackAsync();
+                if (failure is BudgetFailure && !_emergency) return NavigationStatus.BudgetExceeded;
                 throw;
             }
+            finally { run.Finish(); }
 
             if (_emergency)
             {
                 lock (_gate) _emergency = false;
                 try { _emergencyDisplay?.Invoke(false); }
                 catch (Exception error) { Emergency(op, error); }
+            }
+            if (!modal && departed.Count != 0)
+            {
+                try { await RetainAdjacentAsync(op, screen); }
+                catch (Exception error) { Log(op, NavigationStatus.Failed, error); }
             }
             foreach (var slot in departed) await RetireAsync(op, slot);
             if (!modal) await ReplanAsync(op);
@@ -233,9 +236,10 @@ namespace USceneGraph.Navigation
             }
         }
 
-        private void Suspend(Slot? old)
+        private void Suspend(Change op, Slot? old, Slot? next)
         {
             lock (_gate) _input = null;
+            if (old != null) Deactivate(op, old, next);
             old?.View?.SetInput(false);
         }
 
@@ -257,47 +261,35 @@ namespace USceneGraph.Navigation
 
         private async Task AnimateAsync(Change op, Slot? closing, Slot? opening)
         {
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(op.Abort.Token);
-            async Task Play(Slot slot, bool enter)
+            var slot = opening ?? closing!;
+            bool enter = opening != null;
+            Stage(op, enter ? NavigationStage.Opening : NavigationStage.Closing, slot.Entry.Screen.Id);
+            async Task Play()
             {
+                var request = op.Abort.Token;
+                request.ThrowIfCancellationRequested();
+                if (enter) { slot.View!.BeforeOpen(); slot.View.SetVisible(true); }
+                else slot.View!.BeforeClose();
+                using var animation = _mode == TransitionMode.Immediate ? null :
+                    CancellationTokenSource.CreateLinkedTokenSource(request);
                 try
                 {
-                    if (enter) slot.View!.SetVisible(true);
-                    if (_mode != TransitionMode.Immediate)
+                    if (animation != null)
                         await EffectAsync(op, (enter ? "Open " : "Close ") + slot.Entry.Screen.Id,
-                            () => enter ? slot.View!.OpenAsync(stop.Token) : slot.View!.CloseAsync(stop.Token));
-                    stop.Token.ThrowIfCancellationRequested();
-                    if (!enter) slot.View!.SetVisible(false);
+                            () => enter ? slot.View!.OpenAsync(animation.Token) : slot.View!.CloseAsync(animation.Token));
+                    request.ThrowIfCancellationRequested();
+                    if (enter) slot.View!.AfterOpen();
+                    else { slot.View!.SetVisible(false); slot.View.AfterClose(); }
                 }
-                catch { Cancel(stop); throw; }
+                finally { Cancel(animation); }
             }
-            async Task Wait(Task task)
+            slot.Effect = Play();
+            if (!await WithinDeadline(slot.Effect))
             {
-                if (!await WithinDeadline(task))
-                {
-                    Cancel(stop);
-                    throw new TimeoutException("UI effect exceeded its deadline.");
-                }
-                await task;
+                Cancel(op.Abort);
+                throw new TimeoutException("UI effect exceeded its deadline.");
             }
-            if (_mode == TransitionMode.Parallel && closing != null && opening != null)
-            {
-                Stage(op, NavigationStage.Animating, closing.Entry.Screen.Id + " → " + opening.Entry.Screen.Id);
-                closing.Effect = Play(closing, false);
-                opening.Effect = Play(opening, true);
-                await Wait(Task.WhenAll(closing.Effect, opening.Effect));
-                return;
-            }
-            if (closing != null)
-            {
-                Stage(op, NavigationStage.Closing, closing.Entry.Screen.Id);
-                await Wait(closing.Effect = Play(closing, false));
-            }
-            if (opening != null)
-            {
-                Stage(op, NavigationStage.Opening, opening.Entry.Screen.Id);
-                await Wait(opening.Effect = Play(opening, true));
-            }
+            await slot.Effect;
         }
 
         private async Task RestoreAsync(Change op, Slot? slot, bool reOpen)
@@ -314,21 +306,30 @@ namespace USceneGraph.Navigation
                     }
                     Stage(op, NavigationStage.Restoring, slot.Entry.Screen.Id);
                     slot.View!.SetVisible(true);
-                    using var stop = new CancellationTokenSource();
-                    slot.Effect = EffectAsync(op, "Restore " + slot.Entry.Screen.Id, () => slot.View.RestoreAsync(stop.Token));
-                    if (!await WithinDeadline(slot.Effect))
+                    using var stop = CancellationTokenSource.CreateLinkedTokenSource(slot.Scope.Lifetime);
+                    try
                     {
-                        Cancel(stop);
-                        Invalidate(slot, ModalEnd.DependencyLost);
-                        return;
+                        slot.Effect = EffectAsync(op, "Restore " + slot.Entry.Screen.Id, () => slot.View.RestoreAsync(stop.Token));
+                        if (!await WithinDeadline(slot.Effect))
+                        {
+                            Invalidate(slot, ModalEnd.DependencyLost);
+                            return;
+                        }
+                        await slot.Effect;
                     }
-                    await slot.Effect;
+                    finally { Cancel(stop); }
                 }
                 if (!slot.Valid) return;
-                slot.View!.SetInput(true);
+                Activate(op, slot);
                 lock (_gate) _input = slot;
             }
-            catch (Exception error) { Emergency(op, error); }
+            catch (Exception error)
+            {
+                Deactivate(op, slot, null);
+                try { slot.View?.SetInput(false); }
+                catch (Exception secondary) { Log(op, NavigationStatus.Failed, secondary); }
+                Emergency(op, error);
+            }
         }
 
         private async Task<NavigationStatus> CloseModalAsync(Change op)
@@ -343,10 +344,10 @@ namespace USceneGraph.Navigation
             EnsureCommit(op, next, top);
             try
             {
-                Suspend(top);
+                Suspend(op, top, next);
                 await AnimateAsync(op, top, null);
                 EnsureCommit(op, next, top);
-                next?.View?.SetInput(true);
+                Activate(op, next);
                 lock (_gate)
                 {
                     EnsureCommit(op, next, top);
@@ -358,6 +359,7 @@ namespace USceneGraph.Navigation
             }
             catch
             {
+                if (next != null) Deactivate(op, next, top);
                 try { next?.View?.SetInput(false); }
                 catch (Exception error) { Emergency(op, error); }
                 if (!_emergency) await RestoreAsync(op, top, true);

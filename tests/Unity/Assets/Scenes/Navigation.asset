@@ -15,6 +15,9 @@ MonoBehaviour:
   sessions:
   - id: Lobby
     parent: 
+    arguments: System.Int32
+    order: 0
+    effect: 
     scenes: []
     requiredServices:
     - Sound
@@ -24,6 +27,15 @@ MonoBehaviour:
     arguments: System.Int32
     result: 
     root: 1
+    generateArguments: 0
+    backResult: 
+    skipBack: 0
+    treeParent: 
+    shortcut: 0
+    shortcutScope: 
+    preloadAll: 0
+    preparationMiB: 0
+    effect: 
     singleInstance: 1
     dismissOnBack: 1
     scenes: []
@@ -35,6 +47,15 @@ MonoBehaviour:
     arguments: System.Int32
     result: 
     root: 0
+    generateArguments: 0
+    backResult: 
+    skipBack: 0
+    treeParent: 
+    shortcut: 0
+    shortcutScope: 
+    preloadAll: 0
+    preparationMiB: 0
+    effect: 
     singleInstance: 0
     dismissOnBack: 1
     scenes:
@@ -47,6 +68,15 @@ MonoBehaviour:
     arguments: System.Int32
     result: 
     root: 0
+    generateArguments: 0
+    backResult: System.Boolean
+    skipBack: 0
+    treeParent: 
+    shortcut: 0
+    shortcutScope: 
+    preloadAll: 0
+    preparationMiB: 0
+    effect: 
     singleInstance: 0
     dismissOnBack: 1
     scenes:
@@ -59,6 +89,15 @@ MonoBehaviour:
     arguments: System.String
     result: System.Boolean
     root: 0
+    generateArguments: 1
+    backResult: 
+    skipBack: 0
+    treeParent: 
+    shortcut: 0
+    shortcutScope: 
+    preloadAll: 0
+    preparationMiB: 0
+    effect: 
     singleInstance: 0
     dismissOnBack: 1
     scenes: []
@@ -70,11 +109,20 @@ MonoBehaviour:
     to: Party
     preload: 1
     priority: 5
+    order: 1
+    effect: 
   - from: Party
     to: Battle
     preload: 1
     priority: 10
+    order: 2
+    effect: 
+  router: 2
   transition: 0
+  order: 0
+  unpreloadAdjacentDepth: 1
+  maxResidentMiB: 0
+  manageLoadingPriority: 0
   preloadDepth: 1
   maxPreloads: 4
   preloadBudgetMiB: 128

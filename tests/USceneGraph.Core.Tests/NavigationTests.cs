@@ -4,7 +4,7 @@ namespace USceneGraph.Core.Tests;
 
 [TestFixture]
 [NonParallelizable]
-public sealed class NavigationTests
+public sealed partial class NavigationTests
 {
     private sealed class View(ScreenContext context) : NavigationView
     {

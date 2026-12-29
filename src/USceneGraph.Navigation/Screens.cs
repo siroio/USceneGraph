@@ -6,11 +6,11 @@ using System.Threading.Tasks;
 
 namespace USceneGraph.Navigation
 {
-    /// <summary>An ID identifies a definition. Every push creates a new entry and a distinct view.</summary>
+    /// <summary>An ID identifies a definition. The router determines whether revisiting a definition trims history.</summary>
     public abstract class ScreenDefinition
     {
         internal ScreenDefinition(string id, SceneKey[]? scenes, Session? session, bool root, bool single,
-            bool modal, bool dismissible)
+            bool modal, bool dismissible, Func<NavigationNode>? lifecycle)
         {
             Id = CheckId(id);
             Scenes = Keys(scenes);
@@ -19,6 +19,7 @@ namespace USceneGraph.Navigation
             SingleInstance = single;
             IsModal = modal;
             DismissOnBack = dismissible;
+            Lifecycle = lifecycle;
         }
 
         public string Id { get; }
@@ -28,6 +29,10 @@ namespace USceneGraph.Navigation
         public bool IsModal { get; }
         public bool SingleInstance { get; }
         public bool DismissOnBack { get; }
+        public ScreenPreparation? Preparation { get; internal set; }
+        public Func<NavigationNode>? Lifecycle { get; }
+        internal virtual bool Accepts(object? result) => true;
+        internal virtual object? DefaultArguments() => null;
         internal abstract NavigationView Create(ScreenContext context, object? args);
 
         internal static string CheckId(string id) => string.IsNullOrWhiteSpace(id) || id.Contains("/")
@@ -51,22 +56,28 @@ namespace USceneGraph.Navigation
     }
 
     /// <summary>Reuse the common path only while both the definition and sharing key agree.</summary>
-    public sealed class Session
+    public class Session
     {
         private readonly Func<object?, object>? _identity;
         public string Id { get; }
         public Session? Parent { get; }
+        public TransitionOrder Order { get; }
         public IReadOnlyList<SceneKey> Scenes { get; }
 
         public Session(string id, SceneKey[]? scenes = null, Session? parent = null,
-            Func<object?, object>? identity = null)
+            Func<object?, object>? identity = null, TransitionOrder order = TransitionOrder.Default,
+            Func<NavigationNode>? lifecycle = null)
         {
             Id = ScreenDefinition.CheckId(id);
             Scenes = ScreenDefinition.Keys(scenes);
             Parent = parent;
             _identity = identity;
+            Order = order;
+            Lifecycle = lifecycle;
         }
 
+        public Func<NavigationNode>? Lifecycle { get; }
+        internal virtual object? Argument(SessionValues? values, object? screen) => screen;
         internal object Key(object? args)
         {
             if (_identity == null) return Id;
@@ -77,14 +88,21 @@ namespace USceneGraph.Navigation
         }
     }
 
-    public sealed class Screen<T> : ScreenDefinition
+    public class Screen<T> : ScreenDefinition
     {
         private readonly Func<ScreenContext, T, NavigationView> _create;
+        private readonly Func<T>? _defaultArguments;
         public Screen(string id, Func<ScreenContext, T, NavigationView> create, SceneKey[]? scenes = null,
-            bool root = false, Session? session = null, bool singleInstance = false)
-            : base(id, scenes, session, root, singleInstance, false, false) =>
+            bool root = false, Session? session = null, bool singleInstance = false, Func<T>? defaultArguments = null,
+            Func<NavigationNode>? lifecycle = null, ScreenPreparation? preparation = null)
+            : base(id, scenes, session, root, singleInstance, false, false, lifecycle)
+        {
             _create = create ?? throw new ArgumentNullException(nameof(create));
+            _defaultArguments = defaultArguments;
+            Preparation = preparation;
+        }
 
+        internal override object? DefaultArguments() => _defaultArguments == null ? default(T) : _defaultArguments();
         internal override NavigationView Create(ScreenContext context, object? args) => _create(context, (T)args!);
     }
 
@@ -92,9 +110,13 @@ namespace USceneGraph.Navigation
     {
         private readonly Func<ScreenContext, T, NavigationView> _create;
         public Dialog(string id, Func<ScreenContext, T, NavigationView> create, SceneKey[]? scenes = null,
-            bool dismissOnBack = true, Session? session = null, bool singleInstance = false)
-            : base(id, scenes, session, false, singleInstance, true, dismissOnBack) =>
+            bool dismissOnBack = true, Session? session = null, bool singleInstance = false,
+            Func<NavigationNode>? lifecycle = null, ScreenPreparation? preparation = null)
+            : base(id, scenes, session, false, singleInstance, true, dismissOnBack, lifecycle)
+        {
             _create = create ?? throw new ArgumentNullException(nameof(create));
+            Preparation = preparation;
+        }
 
         internal override NavigationView Create(ScreenContext context, object? args) => _create(context, (T)args!);
     }
@@ -105,18 +127,21 @@ namespace USceneGraph.Navigation
         public ScreenDefinition To { get; }
         public bool Preload { get; }
         public int Priority { get; }
+        public TransitionOrder Order { get; }
 
-        public Route(ScreenDefinition from, ScreenDefinition to, bool preload = false, int priority = 0)
+        public Route(ScreenDefinition from, ScreenDefinition to, bool preload = false, int priority = 0,
+            TransitionOrder order = TransitionOrder.Default)
         {
             From = from;
             To = to;
             Preload = preload;
             Priority = priority;
+            Order = order;
         }
     }
 
-    /// <summary>Explicit normal routes. Modals are presented by an owner and cannot appear in tab history.</summary>
-    public sealed class NavigationMap
+    /// <summary>Only explicit edges participate in preload planning. Modals require an owner.</summary>
+    public sealed partial class NavigationMap
     {
         private readonly Dictionary<string, ScreenDefinition> _screens = new(StringComparer.Ordinal);
         private readonly Dictionary<ScreenDefinition, List<Route>> _edges = new();
@@ -124,7 +149,12 @@ namespace USceneGraph.Navigation
         public IReadOnlyList<Route> Routes { get; }
 
         public NavigationMap(IEnumerable<ScreenDefinition> screens, params Route[] routes)
+            : this(RouterMode.Routes, screens, routes) { }
+
+        public NavigationMap(RouterMode mode, IEnumerable<ScreenDefinition> screens,
+            IEnumerable<Route> routes, IEnumerable<ScreenRule>? rules = null)
         {
+            Mode = mode;
             var sessions = new Dictionary<string, Session>(StringComparer.Ordinal);
             foreach (var screen in screens)
             {
@@ -136,7 +166,8 @@ namespace USceneGraph.Navigation
                         throw new ArgumentException("Conflicting session definitions: " + path.Id);
             }
             if (!_screens.Values.Any(s => s.IsRoot)) throw new ArgumentException("Declare a start screen.");
-            foreach (var route in routes)
+            var links = routes.ToArray();
+            foreach (var route in links)
             {
                 if (!Contains(route.From) || !Contains(route.To) || route.From.IsModal || route.To.IsModal ||
                     _edges[route.From].Any(r => r.To == route.To))
@@ -144,12 +175,11 @@ namespace USceneGraph.Navigation
                 _edges[route.From].Add(route);
             }
             Screens = Array.AsReadOnly(_screens.Values.ToArray());
-            Routes = Array.AsReadOnly(routes.ToArray());
+            Routes = Array.AsReadOnly(links);
+            ConfigureRouter(rules);
         }
 
         public bool Contains(ScreenDefinition screen) => screen != null && _edges.ContainsKey(screen);
-        public bool Allows(ScreenDefinition from, ScreenDefinition to) =>
-            Contains(from) && _edges[from].Any(r => r.To == to);
 
         internal IEnumerable<Route> Exits(ScreenDefinition screen) => _edges[screen];
     }
@@ -159,6 +189,10 @@ namespace USceneGraph.Navigation
     {
         public abstract void SetVisible(bool visible);
         public abstract void SetInput(bool enabled);
+        public virtual void BeforeOpen() { }
+        public virtual void AfterOpen() { }
+        public virtual void BeforeClose() { }
+        public virtual void AfterClose() { }
         public virtual Task OpenAsync(CancellationToken token) => Task.CompletedTask;
         public virtual Task CloseAsync(CancellationToken token) => Task.CompletedTask;
         public virtual Task RestoreAsync(CancellationToken token) => OpenAsync(token);
@@ -187,6 +221,15 @@ namespace USceneGraph.Navigation
         public SceneScope Scope { get; }
         public IReadOnlyList<SceneLease> Leases { get; }
         public object? ReturnValue { get; }
+        public CancellationToken ActiveToken { get; internal set; } = new(true);
+        public NodeContext? Node { get; internal set; }
+        public ScreenResource? Resource { get; internal set; }
+        public bool TryGetResult<T>(out T value)
+        {
+            if (ReturnValue is T match) { value = match; return true; }
+            value = default!;
+            return false;
+        }
         public void Save<T>(string name, T value) where T : struct => _state[name] = value;
         public void Save(string name, string value) => _state[name] = value;
         public bool TryRestore<T>(string name, out T value)

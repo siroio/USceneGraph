@@ -1,4 +1,4 @@
-# USceneGraph 1.0.0-rc.2  導入ガイド
+# USceneGraph 1.0.0-rc.3  導入ガイド
 
 Unity 6000.3 用。まず [シーンの準備と Scene Graph](../README.md) に沿って Bootstrap、Scene List、各シーンの SceneEntry を用意する。UI の表示先と転送中も残すプレイヤーは Bootstrap に置く。以下の例は `USceneGraph`、`USceneGraph.Navigation`、`USceneGraph.Streaming`、`USceneGraph.Unity`、`UnityEngine.UIElements` を参照する。
 
@@ -37,6 +37,8 @@ if (channel.TryGet(out var mixer)) mixer.volume = 0.65f;
 
 ## UI Toolkit と画面遷移
 
+[Navigation Graph の詳しい使い方](navigation.md) では、Tree と Stack、画面ごとの入場手順、画面データの保持、型付きコード生成、任意のライブラリとの接続を説明する。以下は生成を使わずに始める最小例。
+
 1. **Assets → Create → USceneGraph → Navigation Catalog** で作成し、Scene Catalog の Navigation に割り当てる。
 2. Inspector に起点の `Home`、遷移先の `Party`、確認用の `Confirm` を登録する。Home と Party の Arguments は `System.Int32`。Confirm には `System.String` と Result の `System.Boolean` を指定する。Result がある定義はダイアログ。共通の音声を使う画面には同じ Session を設定する。
 3. アセットをダブルクリックして **Navigation Graph** を開く。Home から Party へポートを接続する。該当する「先読み」と優先度を設定し、Preload Depth を 1 以上にして保存する。先読みは候補を Hold する。深さ・件数・容量の制限はシーン側の先読みと独立している。
@@ -50,8 +52,7 @@ var bindings = new NavigationBindings()
     .Dialog<string, bool>("Confirm", Confirm);
 var program = asset.navigation.Bind(bindings, catalog);
 var host = new UnitySceneHost(catalog);
-var options = asset.navigation.Options();
-var nav = host.StartNavigation(program.Map, options);
+var nav = host.StartNavigation(program);
 var start = await nav.ResetAsync(program.Screen<int>("Home"), 0);
 if (!start.Succeeded) UnityEngine.Debug.LogWarning(start.ToString());
 ```
@@ -85,7 +86,7 @@ if (answer.End != ModalEnd.Answered || !answer.Value) return;
 - 各シーンで同じ `INavigation` を使う。通常の履歴は Push・Replace・Back、タブごとの履歴は SelectTab、起点からの再構成は Reset で操作する。確認中も別のダイアログとワールド処理を動かせる。所有者を閉じるとそのモーダルと上に重ねた子が閉じる。
 - 競合は `Busy` を返す。無条件の再試行を避ける。ガードが `NeedsConfirmation` を返した場合、回答後に元の `NavigationResult.Stamp` を confirmation として渡す。画面や履歴が既に変わっていれば `Stale` になる。
 - 演出は Sequential、Parallel、Immediate から選べる。Open・Close・Restore 内で別の遷移の完了や回答を待たない。キャンセルを無視した演出は表示ツリーから外し、実際に停止するまで専用の権利を保持する。`WhenIdleAsync()` は変更処理を、`WhenReclaimedAsync()` は隔離した処理の回収を待つ。停止しない処理の強制終了は行わない。
-- 復元失敗に備え、Bootstrap 上の `NavigationRecovery` に起点への Reset を渡し、起動前に `options.EmergencyDisplay = recovery.Show` とする。通常の単一インスタンス重複は拒否する。復旧時の Reset は破損した画面を先に破棄する。復旧表示は成功後に閉じる。
+- 復元失敗に備え、Bootstrap 上の `NavigationRecovery` に起点への Reset を渡し、起動前に `program.Options.EmergencyDisplay = recovery.Show` とする。通常の単一インスタンス重複は拒否する。復旧時の Reset は破損した画面を先に破棄する。復旧表示は成功後に閉じる。
 - 再生中の Scene Graph の「画面」には入力先、処理段階・経過時間、タブ・履歴、先読み、隔離件数が出る。画面の行を押すと直接の保持スコープに移る。直接の保持がなければダイアログの所有者や対象シーンに移る。
 
 ## Scene List と Addressables を併用する

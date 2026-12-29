@@ -25,19 +25,21 @@ namespace USceneGraph.Fixtures
             var catalog = asset.Build();
             asset.navigation.Validate(catalog);
             var index = asset.world.Build();
-            Program = asset.navigation.Bind(new NavigationBindings()
-                .Screen<int>("Home", Home)
-                .Screen<int>("Party", Party)
-                .Screen<int>("Battle", Battle)
-                .Dialog<string, bool>("Confirm", Confirm), catalog);
+            var views = new NavigationBindings();
+            SceneBindings.BindSession_Lobby(views, null);
+            SceneBindings.Nav_Home.Bind(views, Home);
+            SceneBindings.Nav_Party.Bind(views, Party);
+            SceneBindings.Nav_Battle.Bind(views, Battle);
+            SceneBindings.Nav_Confirm.Bind(views, Confirm);
+            Program = asset.navigation.Bind(views, catalog);
             root.Add(_screens = new VisualElement { name = "journey-screens" });
             root.Add(_log = new Label { enableRichText = false });
             Host = new UnitySceneHost(catalog);
             Quest = Host.Runtime.Root.CreateChild("Quest");
             _fallback = new NavigationRecovery(root, ResetAsync);
-            var options = asset.navigation.Options();
+            var options = Program.Options;
             options.EmergencyDisplay = _fallback.Show;
-            Host.StartNavigation(Program.Map, options);
+            Host.StartNavigation(Program);
             Host.StartWorld(index, asset.world.Options());
         }
 
@@ -51,10 +53,12 @@ namespace USceneGraph.Fixtures
             Check(await home);
         }
 
-        public Task<NavigationResult> ResetAsync() => Host.Navigation.ResetAsync(SceneBindings.Screen_Home(Program), 0);
-        public Task<NavigationResult> PartyAsync() => Host.Navigation.PushAsync(SceneBindings.Screen_Party(Program), 1);
+        public Task<NavigationResult> ResetAsync() => Host.Navigation.ResetAsync(SceneBindings.Screen_Home(Program), 0,
+            sessions: SessionValues.For(SceneBindings.Session_Lobby(Program), 1));
+        public Task<NavigationResult> PartyAsync() => Host.Navigation.PushAsync(SceneBindings.Nav_Home.Next.To_Party(Program), 1);
         public Task<Presentation<bool>> AskAsync() =>
-            Host.Navigation.PresentAsync(Quest, SceneBindings.Dialog_Confirm(Program), "バトルに移動しますか？");
+            Host.Navigation.PresentAsync(Quest, SceneBindings.Dialog_Confirm(Program),
+                new SceneBindings.Nav_Confirm.Parameter { Question = "バトルに移動しますか？" });
 
         private async Task PromptAsync()
         {
@@ -62,7 +66,7 @@ namespace USceneGraph.Fixtures
             Check(prompt.Change);
             var result = await prompt.Ticket.Result;
             if (result.End == ModalEnd.Answered && result.Value && !_closed)
-                Check(await Host.Navigation.PushAsync(SceneBindings.Screen_Battle(Program), 1));
+                Check(await Host.Navigation.PushAsync(SceneBindings.Nav_Party.Next.To_Battle(Program), 1));
         }
 
         public async Task TravelAsync(WorldPoint point)
@@ -135,13 +139,13 @@ namespace USceneGraph.Fixtures
         private NavigationView Battle(ScreenContext context, int arg)
         {
             var page = Content("バトル");
-            Command(page, "編成に戻る", async () => Check(await context.Navigation.BackAsync()));
+            Command(page, "編成に戻る", async () => Check(await SceneBindings.Screen_Battle(Program).ReturnAsync(context, true)));
             return new ToolkitScreen(context, _screens, page);
         }
 
-        private NavigationView Confirm(ScreenContext context, string question)
+        private NavigationView Confirm(ScreenContext context, SceneBindings.Nav_Confirm.Parameter input)
         {
-            var page = Content(question);
+            var page = Content(input.Question);
             Command(page, "出撃", async () => Check(await context.AnswerAsync(true)));
             Command(page, "キャンセル", async () => Check(await context.AnswerAsync(false)));
             return new ToolkitScreen(context, _screens, page);

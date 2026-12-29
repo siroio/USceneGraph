@@ -96,3 +96,13 @@
 
 .usg.navigation-canvas .unity-label { margin-top: 2px; margin-bottom: 2px; }
 .usg.navigation-canvas .unity-base-field__label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+#navigation-details {
+    background-color: var(--unity-colors-default-background);
+    padding-top: 5px;
+    font-size: 13px;
+}
+#navigation-details .unity-button { min-height: 21px; }
+#navigation-details .unity-label { margin-top: 2px; margin-bottom: 2px; }
+.usg.navigation-canvas .unity-label { font-size: 13px; }
+.usg.navigation-canvas .scene-title { font-size: 14px; -unity-font-style: bold; }

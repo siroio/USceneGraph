@@ -39,6 +39,11 @@ namespace USceneGraph.Navigation
             var pages = _tabs[_tab];
             while (pages.Count > 0 && !op.Abort.IsCancellationRequested)
             {
+                if (!Map.IsBackTarget(pages[pages.Count - 1].Screen))
+                {
+                    lock (_gate) pages.RemoveAt(pages.Count - 1);
+                    continue;
+                }
                 try
                 {
                     var status = await ShowAsync(op, pages[pages.Count - 1]);
@@ -81,6 +86,7 @@ namespace USceneGraph.Navigation
         private async Task<NavigationStatus> ShutdownAsync(Change op)
         {
             _shutdown.Dispose();
+            await ClosePinsAsync();
             await ClearStackAsync(op, ModalEnd.OwnerEnded);
             if (_emergency)
             {
@@ -91,16 +97,19 @@ namespace USceneGraph.Navigation
             lock (_gate)
             {
                 _closed = true;
-                clear = _quarantined.Count == 0;
+                clear = _quarantined.Count == 0 && _draining.Count == 0;
             }
-            if (clear) await FinishShutdownAsync(op);
+            var release = FinishShutdownAsync(op);
+            if (clear) await release;
             return NavigationStatus.Success;
         }
 
         private async Task FinishShutdownAsync(Change op)
         {
+            await AwaitReclamationAsync();
             await ReleaseScopeAsync(op, _scope);
             _runtime.Detach(this);
+            _detached.TrySetResult(true);
         }
     }
 }

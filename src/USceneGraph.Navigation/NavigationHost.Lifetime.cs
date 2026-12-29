@@ -15,6 +15,8 @@ namespace USceneGraph.Navigation
             internal readonly object Key;
             internal readonly List<SceneLease> Leases = new();
             internal int References = 1;
+            internal NodeLife? Life;
+            internal bool Ready;
             internal SharedSession(Session definition, SceneScope scope, object key)
             {
                 Definition = definition;
@@ -31,9 +33,14 @@ namespace USceneGraph.Navigation
             internal readonly IReply? Reply;
             internal readonly List<SceneLease> Leases = new();
             internal readonly List<SharedSession> Sessions = new();
+            internal readonly List<(Session Definition, object Key)> Path = new();
             internal readonly List<CancellationTokenRegistration> Listeners = new();
             internal readonly Dictionary<string, object?> State;
+            internal Prepared? Resource;
             internal NavigationView? View;
+            internal ScreenContext? Context;
+            internal CancellationTokenSource? InputLifetime;
+            internal NodeLife? Life;
             internal Task Effect = Task.CompletedTask;
             internal ModalEnd? Invalid;
             internal bool Retired;
@@ -51,12 +58,31 @@ namespace USceneGraph.Navigation
 
         private readonly HashSet<Slot> _quarantined = new();
         private TaskCompletionSource<bool>? _reclaimed;
+        private readonly TaskCompletionSource<bool> _detached = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         /// <summary>Wait for isolated hooks to finish. This does not block ordinary navigation.</summary>
         public Task WhenReclaimedAsync()
         {
             CheckWait();
-            lock (_gate) return _reclaimed?.Task ?? Task.CompletedTask;
+            lock (_gate)
+                if (_closed) return _detached.Task;
+            return AwaitReclamationAsync();
+        }
+
+        private async Task AwaitReclamationAsync()
+        {
+            while (true)
+            {
+                Task slots;
+                Task data;
+                lock (_gate)
+                {
+                    slots = _reclaimed?.Task ?? Task.CompletedTask;
+                    data = _drained?.Task ?? Task.CompletedTask;
+                }
+                if (slots.IsCompleted && data.IsCompleted) return;
+                await Task.WhenAll(slots, data);
+            }
         }
 
         private void Invalidate(Slot slot, ModalEnd cause)
@@ -98,38 +124,58 @@ namespace USceneGraph.Navigation
             }
         }
 
-        private async Task PrepareScopesAsync(Change op, Slot slot, Slot? previous)
+        private void ReserveSessions(Slot slot, Slot? previous)
         {
             if (slot.Owner != null) Listen(slot, slot.Owner.Lifetime, ModalEnd.OwnerEnded);
             Listen(slot, slot.Scope.Lifetime, ModalEnd.DependencyLost);
-            var screen = slot.Entry.Screen;
-            bool common = previous != null;
-            foreach (var session in screen.Ancestors())
+            foreach (var session in slot.Entry.Screen.Ancestors())
             {
-                op.Abort.Token.ThrowIfCancellationRequested();
-                var key = session.Key(slot.Entry.Args);
-                var index = slot.Sessions.Count;
-                var existing = common && index < previous!.Sessions.Count ? previous.Sessions[index] : null;
-                if (existing != null && existing.Definition == session && Equals(existing.Key, key) &&
-                    existing.Scope.IsOpen && existing.Leases.All(lease => lease.IsValid))
+                var key = session.Key(session.Argument(slot.Entry.Values, slot.Entry.Args));
+                int index = slot.Path.Count;
+                slot.Path.Add((session, key));
+                if (previous == null || index >= previous.Sessions.Count || index != slot.Sessions.Count) continue;
+                var existing = previous.Sessions[index];
+                if (!existing.Ready || existing.Definition != session || !Equals(existing.Key, key) ||
+                    !existing.Scope.IsOpen || existing.Leases.Any(lease => !lease.IsValid)) continue;
+                Interlocked.Increment(ref existing.References);
+                slot.Sessions.Add(existing);
+                foreach (var lease in existing.Leases)
                 {
-                    Interlocked.Increment(ref existing.References);
-                    slot.Sessions.Add(existing);
-                    foreach (var lease in existing.Leases)
-                    {
-                        slot.Leases.Add(lease);
-                        Listen(slot, lease.Lifetime, ModalEnd.DependencyLost);
-                    }
-                }
-                else
-                {
-                    common = false;
-                    var section = new SharedSession(session, _scope.CreateChild("Session-" + session.Id), key);
-                    slot.Sessions.Add(section);
-                    await AcquireAsync(slot, section.Scope, session.Scenes, section.Leases, op);
+                    slot.Leases.Add(lease);
+                    Listen(slot, lease.Lifetime, ModalEnd.DependencyLost);
                 }
             }
-            await AcquireAsync(slot, slot.Scope, screen.Scenes, null, op);
+        }
+
+        private async Task PrepareScopesAsync(Change op, Slot slot)
+        {
+            using var priority = _beginLoading?.Invoke(NavigationLoad.Foreground);
+            for (int i = slot.Sessions.Count; i < slot.Path.Count; i++)
+            {
+                op.Abort.Token.ThrowIfCancellationRequested();
+                var (session, key) = slot.Path[i];
+                var section = new SharedSession(session, _scope.CreateChild("Session-" + session.Id), key);
+                slot.Sessions.Add(section);
+                await AcquireAsync(slot, section.Scope, session.Scenes, section.Leases, op);
+                if (session.Lifecycle != null)
+                {
+                    section.Life = CreateLife(op, slot, section, session.Lifecycle);
+                    await StartLifeAsync(op, slot, section.Life);
+                }
+                section.Ready = true;
+            }
+            slot.Resource = Retain(slot.Entry.Screen, Interest.View);
+            await AcquireAsync(slot, slot.Scope, slot.Entry.Screen.Scenes, null, op);
+            if (slot.Resource != null)
+            {
+                Stage(op, NavigationStage.Preparing, slot.Entry.Screen.Id);
+                await AwaitReadyAsync(slot.Resource, op.Abort.Token);
+            }
+            if (slot.Entry.Screen.Lifecycle != null)
+            {
+                slot.Life = CreateLife(op, slot, null, slot.Entry.Screen.Lifecycle);
+                await StartLifeAsync(op, slot, slot.Life);
+            }
             op.Abort.Token.ThrowIfCancellationRequested();
         }
 
@@ -139,7 +185,8 @@ namespace USceneGraph.Navigation
             Stage(op, NavigationStage.Preparing, screen.Id);
             var context = new ScreenContext(this, slot.Entry.Id, slot.Scope, slot.Leases.AsReadOnly(), slot.State,
                 () => Invalidate(slot, ModalEnd.DependencyLost), op.Action == NavigationAction.Back ? op.Value : null)
-                { Reply = slot.Reply };
+                { Reply = slot.Reply, Resource = slot.Resource?.Data, Node = slot.Life?.Context ?? slot.Sessions.LastOrDefault(s => s.Life != null)?.Life?.Context };
+            slot.Context = context;
             slot.View = screen.Create(context, slot.Entry.Args) ?? throw new InvalidOperationException("Null view.");
             slot.View.SetInput(false);
             slot.View.SetVisible(false);
@@ -160,17 +207,22 @@ namespace USceneGraph.Navigation
             // An overdue effect may still be writing its detached view.
             try { await slot.Effect; }
             catch (Exception) { /* The effect outcome was reported by the transition. */ }
+            if (slot.Life != null) await slot.Life.ReleaseAsync(op);
             try
             {
                 if (slot.View != null) await slot.View.DisposeAsync();
             }
             catch (Exception error) { Log(op, NavigationStatus.Failed, error); }
+            if (slot.Resource != null) await RelinquishAsync(slot.Resource, Interest.View);
             await ReleaseScopeAsync(op, slot.Scope);
             for (var index = slot.Sessions.Count - 1; index >= 0; index--)
             {
                 var session = slot.Sessions[index];
                 if (Interlocked.Decrement(ref session.References) == 0)
+                {
+                    if (session.Life != null) await session.Life.ReleaseAsync(op);
                     await ReleaseScopeAsync(op, session.Scope);
+                }
             }
         }
 
@@ -189,6 +241,10 @@ namespace USceneGraph.Navigation
                 if (_input == slot) _input = null;
             }
             foreach (var listener in slot.Listeners) listener.Dispose();
+            Deactivate(op, slot, slot);
+            slot.Life?.StopTicking();
+            foreach (var session in slot.Sessions)
+                if (Volatile.Read(ref session.References) == 1) session.Life?.StopTicking();
             Stage(op, NavigationStage.Releasing, slot.Entry.Screen.Id);
             if (slot.View != null)
             {
@@ -217,17 +273,14 @@ namespace USceneGraph.Navigation
         {
             try { await release; }
             catch (Exception error) { Log(op, NavigationStatus.Failed, error); }
-            bool last;
             TaskCompletionSource<bool>? signal;
             lock (_gate)
             {
                 _quarantined.Remove(slot);
                 if (_quarantined.Count != 0) return;
                 signal = _reclaimed;
-                last = _closed;
-                if (!last) _reclaimed = null;
+                _reclaimed = null;
             }
-            if (last) await FinishShutdownAsync(op);
             signal?.TrySetResult(true);
         }
 
@@ -241,6 +294,7 @@ namespace USceneGraph.Navigation
                 _emergency = true;
             }
             Log(op, NavigationStatus.Emergency, error);
+            if (previous != null) Deactivate(op, previous, null);
             try { previous?.View?.SetInput(false); }
             catch (Exception secondary) { Log(op, NavigationStatus.Failed, secondary); }
             try { _emergencyDisplay?.Invoke(true); }

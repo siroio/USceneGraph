@@ -25,11 +25,14 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 # 任意の Addressables 連携だけを検証する。Windows Player のビルドを含む
 ./tests/Unity/Verify.ps1 -AddressablesOnly
 
+# 任意の UI 連携と生成したビューのコンパイル・表示を確認する
+./tests/Unity/Verify.ps1 -IntegrationsOnly
+
 # 生成・Roslyn・実ビルドの拒否と成功、Editor、Player の一括検証
 dotnet restore USceneGraph.sln --locked-mode
 dotnet test USceneGraph.sln -c Release --no-restore
 $dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
-./tests/Unity/Verify.ps1 -CaptureGraphs -WindowsPlayer -Addressables -AnalyzerDll $dll
+./tests/Unity/Verify.ps1 -CaptureGraphs -WindowsPlayer -Addressables -Integrations -AnalyzerDll $dll
 ```
 
 [Verify.ps1](Verify.ps1) はリポジトリ配下の `artifacts/unity/reports-<UTC時刻>/` に NUnit XML とログを出力する。テスト実行が 0 件、失敗、スキップのいずれかであれば失敗とする。Windows 版はビルドサポートが必要。作成した Player を `-batchmode -nographics -usgSmoke` で起動し、終了コード 0 と `USG-TEST PASS` の両方を検査する。Player はテスト専用で、ゲーム側のパッケージに含めない。
@@ -51,11 +54,17 @@ $dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
 
 [1 万区画の .NET 試験](../USceneGraph.Core.Tests/WorldScaleTests.cs) は 2 人の経路、共有、返却、近傍探索の候補数を調べる。Player と共通の割り当て計測は、ウォームアップ後にシーンの出入りがない範囲で `UpdateAsync` と `IsAreaReady` を 1,000 回実行した時の現在のスレッドの値。ゲーム側の描画や物理、シーン入れ替え時の割り当ては対象に含めない。
 
+## UniTask・VContainer・R3 とコード生成
+
+Windows で `-IntegrationsOnly` または `-Integrations` を指定する。[専用スクリプト](IntegrationProbe/Run.ps1) が `artifacts/nav-xxxxxxxx` に別プロジェクトを作る。OpenUPM の UniTask 2.5.10、VContainer 1.20.0、R3 1.3.0 は SHA-256 を照合する。NuGet の R3 と依存 DLL は [ロックファイル](IntegrationProbe/Dependencies/packages.lock.json) で復元する。初回はネットワークと .NET SDK が必要。
+
+Unity Package Manager で 3 パッケージを追加し、Confirm のビュー雛形を作成する。二重生成でファイルが変化しないことを検査する。再コンパイル後に [結合試験](IntegrationProbe/PlayMode.cs) が同じビューの作成・表示・終了、UniTask のフレーム待機、親子コンテナとセッションの共有、R3 の購読解除を調べる。標準の検証プロジェクトにはパッケージや雛形を残さない。
+
 ## 画面遷移とワールドを一緒に試す
 
 1. Bootstrap を単独で再生し **Tools → USceneGraph Demo → Journey → デモ開始**。**Scene Graph を開く** から右側の「画面」と「ワールド」を切り替える。画面は [JourneySession](Assets/Fixtures/JourneySession.cs) で UI Toolkit に結び付けている。
 2. **編成へ** で数値を変更し **出撃を確認**。確認を閉じる前に **西区画へ** を押す。画面の Confirm 行は保持元の Quest に、ワールドの B 行は実際のシーンへ移動する。**出撃 → 編成に戻る** で選択値を確認し、**終了して解放**。
-3. 編集モードで [Navigation](Assets/Scenes/Navigation.asset) を開く。ポートでの接続、先読みと優先度の編集、Undo を試せる。[World Map](Assets/Scenes/WorldMap.asset) を選ぶと Scene ビューで区画を編集できる。
+3. 編集モードで [Navigation](Assets/Scenes/Navigation.asset) を開く。Tree の Home → Party では Cross、Party → Battle では OutIn が選ばれている。線を選択して手順を確認し、画面を選択して戻り先、先読み、必要なシーンを編集できる。**生成設定** でプロファイルを確認できる。[サンプル](Assets/Fixtures/JourneySession.cs) は Lobby にセッション引数を、[Confirm](Assets/Fixtures/JourneyParameters.cs) に確認文を渡し、Battle から結果を返す。[World Map](Assets/Scenes/WorldMap.asset) を選ぶと Scene ビューで区画を編集できる。
 4. [Generation Profile](Assets/Fixtures/SceneGeneration.asset) が [ZoneDemo](Assets/Scenes/ZoneDemo.asset) を参照する。生成物は StandaloneWindows64 用。別ターゲットでは保存後に **生成**。バッチで `-PrepareDemo` を指定すると、不足したデモ用アセットの作成と生成処理をテスト前に行う。専用のコピーで使う。
 5. `-AnalyzerDll` は [専用の検査プロジェクト](AnalyzerProbe/Run.ps1) をレポート配下に作る。元のプロジェクトには DLL を導入しない。`-AnalyzerOnly` は解析の検証後に終了する。`-WindowsPlayer` と併用すると意図的に `SceneSources.json` のバイト列を変え、ビルドが USG009 で拒否されることも確かめる。
 
@@ -94,7 +103,7 @@ $dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
 | 4 Release Quest | Absent | HUD の監視を残して A と地形が解放される。Audio は Active |
 | 5 Stop | ホスト終了 | Audio も解放される |
 
-`-CaptureGraphs` はグラフィックスデバイスが必要。[グラフ試験](Assets/Tests/Editor/GraphWindowTests.cs) は Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。Windows の専用デスクトップではポートのドラッグ、インスペクターからの接続、再検査中の解除、`MiniMap` の切り替え、一覧の並べ替え、検索欄から一覧への移動と選択決定も試す。キーとポインターのイベントは試験用パネル内だけに送る。 [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,owners,origin,held,released,blocked,authoring,docked,docked-live,workset,workset-compact,list,list-compact,list-live,route,route-compact,preload,sources,tracking,navigation,stack,stream}.png` に出力する。`owners` は `Terrain` の保持経路、`origin` は保持の起点、`workset` は作業セットの切り替え前の差分。`list` は編集時の一覧、`list-live` は保持元と保持先、`route` は一つの要求に絞ったグラフ。`docked`、`docked-live`、`workset-compact`、`list-compact`、`route-compact` は幅 840 px の表示。画像保存用のパネルでは Editor 専用のミニマップを無効にしている。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
+`-CaptureGraphs` はグラフィックスデバイスが必要。[グラフ試験](Assets/Tests/Editor/GraphWindowTests.cs) は Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。Windows の専用デスクトップではポートのドラッグ、インスペクターからの接続、再検査中の解除、`MiniMap` の切り替え、一覧の並べ替え、検索欄から一覧への移動と選択決定も試す。キーとポインターのイベントは試験用パネル内だけに送る。 [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,owners,origin,held,released,blocked,authoring,docked,docked-live,workset,workset-compact,list,list-compact,list-live,route,route-compact,preload,sources,tracking,navigation,navigation-edit,stack,stream}.png` に出力する。全 24 枚のうち `navigation-edit` は Party の編集、`navigation` はモーダル表示中の所有者と先読み。`owners` は `Terrain` の保持経路、`origin` は保持の起点、`workset` は作業セットの切り替え前の差分。`list` は編集時の一覧、`list-live` は保持元と保持先、`route` は一つの要求に絞ったグラフ。`docked`、`docked-live`、`workset-compact`、`list-compact`、`route-compact` は幅 840 px の表示。画像保存用のパネルでは Editor 専用のミニマップを無効にしている。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
 
 ## 実際に読み込むシーン
 

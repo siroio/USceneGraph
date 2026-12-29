@@ -8,6 +8,8 @@ param(
     [string]$AnalyzerDll,
     [switch]$AnalyzerOnly,
     [switch]$Addressables,
+    [switch]$Integrations,
+    [switch]$IntegrationsOnly,
     [switch]$AddressablesOnly
 )
 
@@ -47,6 +49,12 @@ $output = Join-Path $repo 'artifacts/unity'
 $reports = Join-Path $output ('reports-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $reports -Force | Out-Null
 Write-Output "Reports in $reports"
+
+if ($Integrations -or $IntegrationsOnly) {
+    if (!$windows) { throw 'Optional integration verification requires Windows.' }
+    & "$project/IntegrationProbe/Run.ps1" -ProjectPath $project -ReportsPath $reports -CliPath $cli
+    if ($IntegrationsOnly) { return }
+}
 
 if ($Addressables -or $AddressablesOnly) {
     & "$project/AddressablesProbe/Run.ps1" -ProjectPath $project -ReportsPath $reports -CliPath $cli -Library $AnalyzerDll
@@ -100,7 +108,7 @@ foreach ($mode in @('EditMode', 'PlayMode')) {
     }
     Select-String -LiteralPath $log -Pattern '^USG-TEST' | ForEach-Object Line
     if ($CaptureGraphs -and $mode -eq 'EditMode') {
-        foreach ($view in @('edit', 'live', 'owners', 'origin', 'held', 'released', 'blocked', 'authoring', 'docked', 'docked-live', 'workset', 'workset-compact', 'list', 'list-compact', 'list-live', 'route', 'route-compact', 'preload', 'sources', 'tracking', 'stack', 'stream', 'navigation')) {
+        foreach ($view in @('edit', 'live', 'owners', 'origin', 'held', 'released', 'blocked', 'authoring', 'docked', 'docked-live', 'workset', 'workset-compact', 'list', 'list-compact', 'list-live', 'route', 'route-compact', 'preload', 'sources', 'tracking', 'stack', 'stream', 'navigation', 'navigation-edit')) {
             $file = Get-Item -LiteralPath (Join-Path $output "graph-$view.png")
             if ($file.Length -eq 0 -or $file.LastWriteTimeUtc -lt $started) { throw "Missing graph capture for $view" }
             Write-Output $file.FullName

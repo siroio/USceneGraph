@@ -15,6 +15,9 @@ namespace USceneGraph.Unity
         {
             public string id = "";
             public string parent = "";
+            public string arguments = "";
+            public TransitionOrder order;
+            public string effect = "";
             public string[] scenes = Array.Empty<string>();
             public string[] requiredServices = Array.Empty<string>();
         }
@@ -28,6 +31,15 @@ namespace USceneGraph.Unity
             [Tooltip("空欄は通常画面。モーダルは回答の型名を指定します。")]
             public string result = "";
             public bool root;
+            public bool generateArguments;
+            public string backResult = "";
+            public bool skipBack;
+            public string treeParent = "";
+            public Shortcut shortcut;
+            public string shortcutScope = "";
+            public bool preloadAll;
+            [Min(0)] public int preparationMiB;
+            public string effect = "";
             public bool singleInstance;
             public bool dismissOnBack = true;
             public string[] scenes = Array.Empty<string>();
@@ -46,12 +58,19 @@ namespace USceneGraph.Unity
             public string to = "";
             public bool preload;
             public int priority;
+            public TransitionOrder order;
+            public string effect = "";
         }
 
         public SessionSpec[] sessions = Array.Empty<SessionSpec>();
         public ScreenSpec[] screens = Array.Empty<ScreenSpec>();
         public Link[] routes = Array.Empty<Link>();
+        public RouterMode router;
         public TransitionMode transition;
+        public TransitionOrder order;
+        [Min(0)] public int unpreloadAdjacentDepth = 1;
+        [Min(0)] public int maxResidentMiB;
+        public bool manageLoadingPriority;
         [Min(0)] public int preloadDepth;
         [Min(0)] public int maxPreloads = 4;
         [Min(0)] public int preloadBudgetMiB = 128;
@@ -59,6 +78,10 @@ namespace USceneGraph.Unity
         public NavigationOptions Options() => new()
         {
             Mode = transition,
+            Order = order,
+            UnpreloadAdjacentDepth = unpreloadAdjacentDepth,
+            MaxResidentMiB = maxResidentMiB > 0 ? maxResidentMiB : long.MaxValue,
+            BeginLoading = manageLoadingPriority ? UnityLoadingPriority.Enter : null,
             Preloads = new ScenePreloadLimits(preloadDepth, maxPreloads, preloadBudgetMiB)
         };
 
@@ -85,15 +108,15 @@ namespace USceneGraph.Unity
                 var item = bindings.Create(data, session, Keys(data.scenes, data.requiredServices, catalog));
                 if (!pages.TryAdd(data.id, item)) throw new ArgumentException("Duplicate screen " + data.id);
             }
-            var program = new NavigationProgram(pages, routes.Select(r =>
-                new Route(pages[r.from], pages[r.to], r.preload, r.priority)).ToArray());
+            var program = new NavigationProgram(pages, sessionMap, CreateMap(pages), Options());
+            program.Options.CreateEffect = bindings.Effects(this);
 #if UNITY_EDITOR
             Sources.Add(program.Map, this);
 #endif
             return program;
         }
 
-        internal Dictionary<string, Session> Sessions(NavigationBindings bindings, SceneCatalog? catalog = null)
+        internal Dictionary<string, Session> Sessions(NavigationBindings bindings, SceneCatalog? catalog = null, bool validating = false)
         {
             var index = sessions.ToDictionary(s => s.id, StringComparer.Ordinal);
             var result = new Dictionary<string, Session>(StringComparer.Ordinal);
@@ -117,7 +140,7 @@ namespace USceneGraph.Unity
                 {
                     var spec = path.Pop();
                     Session? parent = string.IsNullOrEmpty(spec.parent) ? null : result[spec.parent];
-                    result.Add(spec.id, new Session(spec.id, Keys(spec.scenes, spec.requiredServices, catalog), parent, bindings.Identity(spec.id)));
+                    result.Add(spec.id, bindings.CreateSession(spec, Keys(spec.scenes, spec.requiredServices, catalog), parent, validating));
                 }
             }
             return result;
@@ -130,6 +153,24 @@ namespace USceneGraph.Unity
             return scenes.Distinct().ToArray();
         }
 
+        private NavigationMap CreateMap(Dictionary<string, ScreenDefinition> pages)
+        {
+            var byId = screens.ToDictionary(s => s.id, StringComparer.Ordinal);
+            ScreenDefinition? Lookup(string id)
+            {
+                if (string.IsNullOrEmpty(id)) return null;
+                if (pages.TryGetValue(id, out var page)) return page;
+                throw new ArgumentException("Unknown tree screen " + id);
+            }
+            var links = routes.Select(r => new Route(pages[r.from], pages[r.to],
+                r.preload || byId[r.from].preloadAll, r.priority, r.order));
+            bool tree = router == RouterMode.Tree;
+            var rules = screens.Where(s => !s.Modal).Select(s => new ScreenRule(pages[s.id], !s.skipBack,
+                tree ? Lookup(s.treeParent) : null, tree ? s.shortcut : Shortcut.None,
+                tree && s.shortcut == Shortcut.Scoped ? Lookup(s.shortcutScope) : null));
+            return new NavigationMap(router, pages.Values, links, rules);
+        }
+
         /// <summary>Validate topology without constructing any game-owned views.</summary>
         public void Validate(SceneCatalog catalog)
         {
@@ -140,15 +181,22 @@ namespace USceneGraph.Unity
             ValidateTopology();
         }
 
-        internal void ValidateTopology()
+        internal void ValidateTopology() => ValidateTopology(false);
+
+        internal void ValidateTopology(bool draft)
         {
+            if (unpreloadAdjacentDepth < 0 || maxResidentMiB < 0 ||
+                !Enum.IsDefined(typeof(TransitionMode), transition) || !Enum.IsDefined(typeof(TransitionOrder), order) ||
+                !Enum.IsDefined(typeof(RouterMode), router))
+                throw new ArgumentException("Invalid navigation options.");
             _ = Options();
-            _ = Sessions(new NavigationBindings());
+            _ = Sessions(new NavigationBindings(), validating: true);
             var ids = screens.ToDictionary(s => s.id, StringComparer.Ordinal);
             foreach (var screen in screens)
             {
                 if (string.IsNullOrWhiteSpace(screen.id) || screen.id.Contains("/") ||
-                    string.IsNullOrWhiteSpace(screen.arguments) || (screen.Modal && screen.root))
+                    (!screen.generateArguments && string.IsNullOrWhiteSpace(screen.arguments)) ||
+                    screen.preparationMiB < 0 || screen.Modal && (screen.root || !string.IsNullOrEmpty(screen.backResult)))
                     throw new ArgumentException("Invalid screen definition " + screen.id);
                 if (!string.IsNullOrEmpty(screen.session) && !sessions.Any(s => s.id == screen.session))
                     throw new ArgumentException("Unknown session " + screen.session);
@@ -158,6 +206,18 @@ namespace USceneGraph.Unity
                 if (!ids.ContainsKey(route.from) || !ids.ContainsKey(route.to) || ids[route.from].Modal ||
                     ids[route.to].Modal || !edges.Add((route.from, route.to)))
                     throw new ArgumentException("Invalid navigation route " + route.from + " → " + route.to);
+            if (sessions.Any(s => !Enum.IsDefined(typeof(TransitionOrder), s.order)) ||
+                routes.Any(r => !Enum.IsDefined(typeof(TransitionOrder), r.order)))
+                throw new ArgumentException("Unknown transition order.");
+            // Allow configuring an empty graph before adding its first root. Saving, generating
+            // and binding still require an entry point.
+            if (draft && screens.Length == 0) return;
+            // Apply the runtime policy to placeholders, without running a game factory or loading a scene.
+            var pages = screens.ToDictionary(s => s.id, s => s.Modal
+                ? (ScreenDefinition)new Dialog<int, bool>(s.id, (_, _) => throw new NotSupportedException())
+                : new Screen<int>(s.id, (_, _) => throw new NotSupportedException(), root: s.root), StringComparer.Ordinal);
+            _ = CreateMap(pages);
+            if (router != RouterMode.Routes) return;
             var visited = new HashSet<string>(StringComparer.Ordinal);
             var pending = new Queue<string>(screens.Where(s => s.root).Select(s => s.id));
             if (pending.Count == 0) throw new ArgumentException("Missing start screen.");
@@ -173,62 +233,4 @@ namespace USceneGraph.Unity
         }
     }
 
-    public sealed class NavigationBindings
-    {
-        private readonly Dictionary<string, Func<NavigationCatalogAsset.ScreenSpec, Session?, SceneKey[], ScreenDefinition>> _make =
-            new(StringComparer.Ordinal);
-        private readonly Dictionary<string, Func<object?, object>> _keys = new(StringComparer.Ordinal);
-
-        public NavigationBindings ShareBy(string id, Func<object?, object> identity)
-        {
-            _keys.Add(id, identity ?? throw new ArgumentNullException(nameof(identity)));
-            return this;
-        }
-        internal Func<object?, object>? Identity(string id) => _keys.TryGetValue(id, out var get) ? get : null;
-
-        public NavigationBindings Screen<T>(string id, Func<ScreenContext, T, NavigationView> factory)
-        {
-            _make.Add(id, (spec, session, keys) =>
-            {
-                Check(spec, typeof(T), null);
-                return new Screen<T>(id, factory, keys,
-                    spec.root, session, spec.singleInstance);
-            });
-            return this;
-        }
-
-        public NavigationBindings Dialog<T, TResult>(string id, Func<ScreenContext, T, NavigationView> factory)
-        {
-            _make.Add(id, (spec, session, keys) =>
-            {
-                Check(spec, typeof(T), typeof(TResult));
-                return new Dialog<T, TResult>(id, factory, keys,
-                    spec.dismissOnBack, session, spec.singleInstance);
-            });
-            return this;
-        }
-
-        private static void Check(NavigationCatalogAsset.ScreenSpec spec, Type arguments, Type? result)
-        {
-            if (spec.arguments != arguments.FullName || (spec.Modal ? spec.result : null) != result?.FullName)
-                throw new ArgumentException("View binding does not match the declared types of " + spec.id);
-        }
-
-        internal ScreenDefinition Create(NavigationCatalogAsset.ScreenSpec spec, Session? session, SceneKey[] keys) =>
-            _make.TryGetValue(spec.id, out var factory) ? factory(spec, session, keys) :
-                throw new ArgumentException("Missing view factory for " + spec.id);
-    }
-
-    public sealed class NavigationProgram
-    {
-        private readonly Dictionary<string, ScreenDefinition> _pages;
-        internal NavigationProgram(Dictionary<string, ScreenDefinition> pages, Route[] routes)
-        {
-            _pages = pages;
-            Map = new NavigationMap(pages.Values, routes);
-        }
-        public NavigationMap Map { get; }
-        public Screen<T> Screen<T>(string id) => (Screen<T>)_pages[id];
-        public Dialog<T, TResult> Dialog<T, TResult>(string id) => (Dialog<T, TResult>)_pages[id];
-    }
 }

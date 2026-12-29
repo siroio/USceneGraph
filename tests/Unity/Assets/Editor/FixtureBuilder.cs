@@ -117,6 +117,20 @@ namespace USceneGraph.Tests
                 EditorUtility.SetDirty(demo);
                 EditorUtility.SetDirty(demo.navigation);
             }
+            var lobbySpec = demo.navigation.sessions.Single(s => s.id == "Lobby");
+            var confirm = demo.navigation.screens.Single(s => s.id == "Confirm");
+            var battle = demo.navigation.screens.Single(s => s.id == "Battle");
+            if (!confirm.generateArguments || battle.backResult != "System.Boolean" || lobbySpec.arguments != "System.Int32" ||
+                demo.navigation.router != Navigation.RouterMode.Tree)
+            {
+                demo.navigation.router = Navigation.RouterMode.Tree;
+                demo.navigation.routes.Single(r => r.from == "Home" && r.to == "Party").order = Navigation.TransitionOrder.Cross;
+                demo.navigation.routes.Single(r => r.from == "Party" && r.to == "Battle").order = Navigation.TransitionOrder.OutIn;
+                confirm.generateArguments = true;
+                battle.backResult = "System.Boolean";
+                lobbySpec.arguments = "System.Int32";
+                EditorUtility.SetDirty(demo.navigation);
+            }
             AssetDatabase.SaveAssets();
             if (!File.Exists(Paths.Profile))
             {
