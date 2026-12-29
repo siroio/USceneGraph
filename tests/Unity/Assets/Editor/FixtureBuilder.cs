@@ -141,6 +141,16 @@ namespace USceneGraph.Tests
                 AssetDatabase.CreateAsset(profile, Paths.Profile);
                 AssetDatabase.SaveAssetIfDirty(profile);
             }
+            const string resources = "Assets/Fixtures/Resources";
+            if (!AssetDatabase.IsValidFolder(resources)) AssetDatabase.CreateFolder("Assets/Fixtures", "Resources");
+            const string probePath = resources + "/USceneGraphPlayerProbe.asset";
+            if (!File.Exists(probePath))
+            {
+                var probe = ScriptableObject.CreateInstance<PlayerGraph>();
+                probe.catalog = demo;
+                AssetDatabase.CreateAsset(probe, probePath);
+                AssetDatabase.SaveAssetIfDirty(probe);
+            }
             var generation = AssetDatabase.LoadAssetAtPath<SceneGenerationProfile>(Paths.Profile);
             SceneGraphGenerator.Generate(generation);
             SceneGraphGenerator.Verify(generation, EditorUserBuildSettings.activeBuildTarget, false);

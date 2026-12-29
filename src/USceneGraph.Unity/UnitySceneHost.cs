@@ -5,6 +5,7 @@ using USceneGraph.Navigation;
 using USceneGraph.Streaming;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.UIElements;
 
 namespace USceneGraph.Unity
 {
@@ -17,24 +18,35 @@ namespace USceneGraph.Unity
         public NavigationHost? Navigation => NavigationHost.Find(Runtime);
         public WorldStream? World => WorldStream.Find(Runtime);
 
-        public NavigationHost StartNavigation(NavigationMap map, NavigationOptions? options = null)
+        public NavigationHost StartNavigation(NavigationMap map, NavigationOptions? options = null,
+            VisualElement? backRoot = null)
         {
             UnitySceneLoader.CheckThread();
             var host = new NavigationHost(Runtime, map, options);
-            _ = UpdateNavigationAsync(host);
+            _ = UpdateNavigationAsync(host, options?.BackKeyProvider == null ? backRoot : null);
             return host;
         }
 
-        public NavigationHost StartNavigation(NavigationProgram program) =>
-            StartNavigation(program.Map, program.Options);
+        /// <summary>Controls can consume NavigationCancelEvent first. A custom provider replaces panel input.</summary>
+        public NavigationHost StartNavigation(NavigationProgram program, VisualElement? backRoot = null) =>
+            StartNavigation(program.Map, program.Options, backRoot);
 
         private static readonly global::Unity.Profiling.ProfilerMarker NavigationUpdate = new("USceneGraph.Navigation.Update");
 
-        private async Awaitable UpdateNavigationAsync(NavigationHost host)
+        private async Awaitable UpdateNavigationAsync(NavigationHost host, VisualElement? backRoot)
         {
+            void Cancel(NavigationCancelEvent evt)
+            {
+                if (host.Lifetime.IsCancellationRequested || Navigation != host) return;
+                var task = host.BackAsync();
+                if (task.IsCompletedSuccessfully && task.Result.Status == NavigationStatus.Unhandled) return;
+                evt.StopImmediatePropagation();
+            }
+
             var exit = Application.exitCancellationToken;
             try
             {
+                backRoot?.RegisterCallback<NavigationCancelEvent>(Cancel);
                 while (!exit.IsCancellationRequested && Runtime.Root.IsOpen)
                 {
                     await Awaitable.NextFrameAsync(exit);
@@ -44,6 +56,7 @@ namespace USceneGraph.Unity
             }
             catch (OperationCanceledException) when (exit.IsCancellationRequested) { }
             catch (Exception error) { Debug.LogException(error); }
+            finally { backRoot?.UnregisterCallback<NavigationCancelEvent>(Cancel); }
         }
 
         public WorldStream StartWorld(WorldIndex index, WorldOptions? options = null)

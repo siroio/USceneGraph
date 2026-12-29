@@ -21,13 +21,16 @@ namespace USceneGraph.Unity
         private readonly Dictionary<string, Func<Section, SceneKey[], Session?, Session>> _sessions = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Func<ITransitionEffect>> _effects = new(StringComparer.Ordinal);
 
+        public bool HasScreen(string id) => _make.ContainsKey(id);
+        public bool HasSession(string id) => _sessions.ContainsKey(id);
+
         public NavigationBindings ShareBy(string id, Func<object?, object> identity)
         {
             _keys.Add(id, identity ?? throw new ArgumentNullException(nameof(identity)));
             return this;
         }
 
-        public NavigationBindings Session(string id, Func<NavigationNode> lifecycle)
+        public NavigationBindings Session(string id, Func<NavigationNode>? lifecycle)
         {
             _sessions.Add(id, (spec, keys, parent) =>
             {

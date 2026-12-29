@@ -41,6 +41,8 @@ namespace USceneGraph.Navigation
             internal readonly NavigationStamp? Confirmation;
             internal readonly SessionValues? Sessions;
             internal readonly ScreenContext? Source;
+            internal readonly int BackSteps;
+            internal readonly TransitionRequest? Transition;
             internal long Id;
             internal bool Committed;
             internal NavigationStage Stage = NavigationStage.Checking;
@@ -50,7 +52,8 @@ namespace USceneGraph.Navigation
             internal Exception? Error;
             internal Change(NavigationAction action, CancellationToken token, ScreenDefinition? target = null,
                 object? value = null, string? tab = null, SceneScope? owner = null, IReply? reply = null,
-                NavigationStamp? confirmation = null, SessionValues? sessions = null, ScreenContext? source = null)
+                NavigationStamp? confirmation = null, SessionValues? sessions = null, ScreenContext? source = null,
+                int steps = 1, TransitionRequest? transition = null)
             {
                 Action = action;
                 Abort = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -62,6 +65,8 @@ namespace USceneGraph.Navigation
                 Confirmation = confirmation;
                 Sessions = sessions;
                 Source = source;
+                BackSteps = action == NavigationAction.Back ? steps : 0;
+                Transition = transition;
                 Destination = target?.Id ?? "";
                 Waiting = target?.Id ?? action.ToString();
             }
@@ -81,9 +86,13 @@ namespace USceneGraph.Navigation
         private readonly TimeSpan _timeout;
         private readonly long _budget;
         private readonly int _capacity;
+        private readonly IRouter _router;
+        private readonly IBackKeyProvider? _backKey;
+        private bool _backKeyFailed;
         private readonly TransitionMode _mode;
+        private bool Immediate(Change op) => _mode == TransitionMode.Immediate || op.Transition?.IsImmediate == true;
         private readonly TransitionOrder _order;
-        private readonly Func<NavigationIntent, TransitionRecipe?>? _resolveTransition;
+        private readonly Func<NavigationIntent, ITransition?>? _resolveTransition;
         private readonly Func<NavigationIntent, ITransitionEffect?>? _createEffect;
         private ITransitionEffect? _overlay;
         private bool _overlayFailed;
@@ -112,6 +121,8 @@ namespace USceneGraph.Navigation
                 foreach (var key in screen.Required)
                     if (!runtime.Catalog.Contains(key)) throw new ArgumentException($"Unknown scene {key} in {screen.Id}.");
             _mode = options.Mode;
+            _router = options.Router ?? map;
+            _backKey = options.BackKeyProvider;
             _order = options.Order;
             _resolveTransition = options.ResolveTransition;
             _createEffect = options.CreateEffect;
@@ -122,6 +133,7 @@ namespace USceneGraph.Navigation
             _capacity = options.HistoryCapacity;
             _emergencyDisplay = options.EmergencyDisplay;
             _limits = options.Preloads;
+            _strategy = options.PreloadStrategy;
             _adjacentDepth = options.UnpreloadAdjacentDepth;
             _scope = runtime.Root.CreateChild("Navigation");
             try { runtime.Attach(this); }
@@ -130,39 +142,53 @@ namespace USceneGraph.Navigation
         }
 
         public Task<NavigationResult> ResetAsync<T>(Screen<T> root, T arguments, string tab = "Main",
-            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null) =>
-            Start(new Change(NavigationAction.Reset, token, root, arguments, tab, confirmation: confirmation, sessions: sessions));
+            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null,
+            TransitionRequest? transition = null) =>
+            Start(new Change(NavigationAction.Reset, token, root, arguments, tab, confirmation: confirmation, sessions: sessions, transition: transition));
 
         public Task<NavigationResult> PushAsync<T>(Screen<T> screen, T arguments, CancellationToken token = default,
-            NavigationStamp? confirmation = null, SessionValues? sessions = null) =>
-            Start(new Change(NavigationAction.Push, token, screen, arguments, confirmation: confirmation, sessions: sessions));
+            NavigationStamp? confirmation = null, SessionValues? sessions = null,
+            TransitionRequest? transition = null) =>
+            Start(new Change(NavigationAction.Push, token, screen, arguments, confirmation: confirmation, sessions: sessions, transition: transition));
 
         public Task<NavigationResult> ReplaceAsync<T>(Screen<T> screen, T arguments, CancellationToken token = default,
-            NavigationStamp? confirmation = null, SessionValues? sessions = null) =>
-            Start(new Change(NavigationAction.Replace, token, screen, arguments, confirmation: confirmation, sessions: sessions));
+            NavigationStamp? confirmation = null, SessionValues? sessions = null,
+            TransitionRequest? transition = null) =>
+            Start(new Change(NavigationAction.Replace, token, screen, arguments, confirmation: confirmation, sessions: sessions, transition: transition));
 
         public Task<NavigationResult> SelectTabAsync<T>(string tab, Screen<T> root, T arguments,
-            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null) =>
-            Start(new Change(NavigationAction.SelectTab, token, root, arguments, tab, confirmation: confirmation, sessions: sessions));
+            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null,
+            TransitionRequest? transition = null) =>
+            Start(new Change(NavigationAction.SelectTab, token, root, arguments, tab, confirmation: confirmation, sessions: sessions, transition: transition));
 
         public Task<NavigationResult> BackAsync(CancellationToken token = default, object? returnValue = null,
-            NavigationStamp? confirmation = null) =>
-            Start(new Change(NavigationAction.Back, token, value: returnValue, confirmation: confirmation));
+            NavigationStamp? confirmation = null, TransitionRequest? transition = null) =>
+            BackAsync(1, token, returnValue, confirmation, transition);
+
+        public Task<NavigationResult> BackAsync(int steps, CancellationToken token = default, object? returnValue = null,
+            NavigationStamp? confirmation = null, TransitionRequest? transition = null)
+        {
+            if (steps <= 0) throw new ArgumentOutOfRangeException(nameof(steps));
+            return Start(new Change(NavigationAction.Back, token, value: returnValue, confirmation: confirmation,
+                steps: steps, transition: transition));
+        }
 
         public async Task<Presentation<TResult>> PresentAsync<T, TResult>(SceneScope owner, Dialog<T, TResult> dialog,
-            T arguments, CancellationToken token = default, SessionValues? sessions = null)
+            T arguments, CancellationToken token = default, SessionValues? sessions = null,
+            TransitionRequest? transition = null)
         {
             var ticket = new ModalTicket<TResult>(this);
-            var result = await Start(new Change(NavigationAction.Present, token, dialog, arguments, owner: owner, reply: ticket, sessions: sessions));
+            var result = await Start(new Change(NavigationAction.Present, token, dialog, arguments, owner: owner, reply: ticket, sessions: sessions, transition: transition));
             return new Presentation<TResult>(result, ticket);
         }
 
         internal Task<NavigationResult> ReturnAsync(ScreenDefinition target, ScreenContext source, object? value,
-            CancellationToken token) =>
-            Start(new Change(NavigationAction.Back, token, target, value, source: source));
+            CancellationToken token, TransitionRequest? transition) =>
+            Start(new Change(NavigationAction.Back, token, target, value, source: source, transition: transition));
 
-        internal Task<NavigationResult> ResolveAsync<TResult>(ModalTicket<TResult> ticket, TResult answer, CancellationToken token) =>
-            Start(new Change(NavigationAction.Resolve, token, value: answer, reply: ticket));
+        internal Task<NavigationResult> ResolveAsync<TResult>(ModalTicket<TResult> ticket, TResult answer,
+            CancellationToken token, TransitionRequest? transition) =>
+            Start(new Change(NavigationAction.Resolve, token, value: answer, reply: ticket, transition: transition));
 
         public Task WhenIdleAsync()
         {
@@ -300,7 +326,8 @@ namespace USceneGraph.Navigation
                     _active?.Stage ?? NavigationStage.Idle, _active?.Waiting ?? "",
                     _active?.Watch.Elapsed ?? TimeSpan.Zero, _emergency, _quarantined.Count + _draining.Count, screens,
                     _history.ToArray(), _preloads.Keys.ToArray(), ResourceSnapshot(), resident, _budget,
-                    _resourceHits, _resourceStarts);
+                    _resourceHits, _resourceStarts, PreloadReasons(), _strategy?.GetType().Name ?? "Graph",
+                    ReferenceEquals(_router, Map) ? Map.Mode.ToString() : _router.GetType().Name);
             }
         }
     }

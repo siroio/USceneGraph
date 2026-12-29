@@ -92,6 +92,13 @@ namespace USceneGraph.Unity.Editor
             });
         }
 
+        public void SetView(string id, MonoScript script) =>
+            EditScreen(id, screen =>
+            {
+                if (script) SceneBindingSource.ViewType(screen, script);
+                screen.viewScript = script;
+            });
+
         public void SetRouting(string id, bool backTarget, string parent, Shortcut shortcut, string scope)
         {
             Change("Screen routing", data =>
@@ -149,14 +156,27 @@ namespace USceneGraph.Unity.Editor
             });
         }
 
-        public void AssignSession(IEnumerable<string> screens, string session)
+        public void AssignSession(IEnumerable<string> screens, string session) =>
+            Reparent(screens, Array.Empty<string>(), session);
+
+        /// <summary>Move the selected screens and subtrees in one validated, undoable edit.</summary>
+        public void Reparent(IEnumerable<string> screens, IEnumerable<string> sessions, string parent)
         {
-            var ids = new HashSet<string>(screens);
+            var pages = new HashSet<string>(screens, StringComparer.Ordinal);
+            var sections = new HashSet<string>(sessions, StringComparer.Ordinal);
             Change("Session", data =>
             {
-                foreach (var item in data.screens.Where(s => ids.Contains(s.id))) item.session = session;
+                if (!string.IsNullOrEmpty(parent) && !data.sessions.Any(s => s.id == parent))
+                    throw new ArgumentException("Unknown session " + parent);
+                foreach (var page in data.screens)
+                    if (pages.Remove(page.id)) page.session = parent;
+                foreach (var section in data.sessions)
+                    if (sections.Remove(section.id)) section.parent = parent;
+                if (pages.Count != 0 || sections.Count != 0) throw new ArgumentException("Unknown selection.");
             });
         }
+
+        public void AutoLayout() => Move(NavigationLayout.Positions(_asset));
 
         public void Move(IReadOnlyDictionary<string, Vector2> positions)
         {

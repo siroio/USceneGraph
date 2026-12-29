@@ -13,6 +13,19 @@ namespace USceneGraph.Navigation
         /// <summary>Call once per frame on the runtime's owning thread when using update hooks.</summary>
         public void Tick(float deltaTime)
         {
+            if (_backKey != null && !Lifetime.IsCancellationRequested)
+            {
+                try
+                {
+                    if (_backKey.WasPressed()) _ = BackAsync();
+                    _backKeyFailed = false;
+                }
+                catch (Exception error)
+                {
+                    if (!_backKeyFailed) UpdateFailed(_backKey.GetType().Name, error);
+                    _backKeyFailed = true;
+                }
+            }
             NodeLife[] nodes;
             lock (_gate) nodes = _ticks;
             foreach (var node in nodes) node.Tick(deltaTime);
@@ -27,10 +40,11 @@ namespace USceneGraph.Navigation
             }
         }
 
-        private TransitionRecipe Resolve(NavigationIntent intent)
+        private TransitionRecipe Resolve(Change op, NavigationIntent intent)
         {
-            var recipe = _resolveTransition?.Invoke(intent);
-            if (recipe != null) return recipe;
+            var transition = op.Transition?.Transition ?? _resolveTransition?.Invoke(intent);
+            if (transition != null) return transition.Plan(intent) ??
+                throw new InvalidOperationException("A transition must return a plan.");
             var order = intent.Route?.Order ?? TransitionOrder.Default;
             if (order == TransitionOrder.Default) order = intent.EnteringSession?.Order ?? TransitionOrder.Default;
             if (order == TransitionOrder.Default) order = _order;
@@ -74,35 +88,68 @@ namespace USceneGraph.Navigation
                     foreach (var link in _host.Map.Exits(Previous.Entry.Screen))
                         if (link.To == entry.Screen) { route = link; break; }
                 return new NavigationIntent(_op.Action, Previous?.Entry.Screen, entry.Screen, entry.Args,
-                    _op.Confirmation.HasValue, session, route);
+                    _op.Confirmation.HasValue, session, route, _op.BackSteps);
             }
 
             internal async Task PlayAsync(NavigationIntent intent)
             {
-                var recipe = _host.Resolve(intent);
+                var recipe = _host.Resolve(_op, intent);
                 // Never dismantle an underlying page to present a dialog, or discard a modal ticket
                 // before a reset has committed. Emergency reset uses its own singleton-safe path.
-                if (_rebuild || recipe.ReleaseBeforeLoad && (_modal || _host._modals.Count != 0))
-                    recipe = TransitionRecipe.Sequential;
+                if (_rebuild) recipe = TransitionRecipe.Sequential;
+                else if (recipe.ReleaseBeforeLoad && (_modal || _host._modals.Count != 0))
+                    recipe = recipe.KeepPrevious();
                 if (!recipe.ReleaseBeforeLoad && !await _host.FitsAsync(_op, intent.To))
                     throw new BudgetFailure();
                 if (recipe.ReleaseBeforeLoad && !_host.CanFitAfterRelease(Previous, intent.To))
                     throw new BudgetFailure();
                 _host.EnsureCommit(_op, _candidate, _rebuild ? null : Previous);
-                if (_host._mode != TransitionMode.Immediate && !_rebuild)
+                if (!_host.Immediate(_op) && !_rebuild)
                 {
                     _host._overlayFailed = false;
-                    _host._overlay = _effect = _host._createEffect?.Invoke(intent);
+                    _host._overlay = _effect = _op.Transition?.Effect ?? _host._createEffect?.Invoke(intent);
                     if (_effect != null) { Suspend(); _effect.Begin(intent); }
                 }
 
-                foreach (var group in recipe.Groups)
+                await PlayGroupsAsync(recipe, intent, false);
+            }
+
+            // A dismissed modal reveals an already loaded view. Never run its Load, Open or Release.
+            internal async Task DismissAsync(Slot? next)
+            {
+                _suspended = true;
+                _host.Suspend(_op, Previous, next);
+                if (_op.Transition == null)
                 {
+                    await _host.AnimateAsync(_op, Previous, null);
+                    return;
+                }
+                var intent = new NavigationIntent(_op.Action, Previous!.Entry.Screen, _candidate.Entry.Screen,
+                    next?.Entry.Args, _op.Confirmation.HasValue, backSteps: _op.BackSteps);
+                var recipe = _op.Transition.Transition == null ? TransitionRecipe.Sequential : _host.Resolve(_op, intent);
+                if (!_host.Immediate(_op) && _op.Transition.Effect != null)
+                {
+                    _host._overlayFailed = false;
+                    _host._overlay = _effect = _op.Transition.Effect;
+                    _effect.Begin(intent);
+                }
+                await PlayGroupsAsync(recipe, intent, true);
+            }
+
+            private async Task PlayGroupsAsync(TransitionRecipe recipe, NavigationIntent intent, bool dismiss)
+            {
+                foreach (var declared in recipe.Groups)
+                {
+                    var group = dismiss ? declared & (TransitionStep.Cover | TransitionStep.Close | TransitionStep.Reveal)
+                        : declared;
+                    if (group == 0) continue;
                     _host.EnsureCommit(_op, _candidate, _rebuild ? null : Previous);
+                    await HooksAsync(recipe, intent, group, false);
                     if (group == TransitionStep.Release)
                     {
                         await ReleasePreviousAsync();
                         if (!await _host.FitsAsync(_op, intent.To)) throw new BudgetFailure();
+                        await HooksAsync(recipe, intent, group, true);
                         continue;
                     }
 
@@ -122,7 +169,7 @@ namespace USceneGraph.Navigation
                     }
                     if (Has(TransitionStep.Cover) && _effect != null) tasks.Add(Run(() => OverlayAsync(true)));
                     if (Has(TransitionStep.Load)) tasks.Add(Run(LoadAsync));
-                    if (Has(TransitionStep.Close) && Previous != null && !_modal)
+                    if (Has(TransitionStep.Close) && Previous != null && (dismiss || !_modal))
                     {
                         _closed = true;
                         tasks.Add(Run(() => _host.AnimateAsync(_op, Previous, null)));
@@ -136,6 +183,27 @@ namespace USceneGraph.Navigation
                         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure!).Throw();
                         throw;
                     }
+                    await HooksAsync(recipe, intent, group, true);
+                }
+            }
+
+            private async Task HooksAsync(TransitionRecipe recipe, NavigationIntent intent, TransitionStep group, bool after)
+            {
+                foreach (var hook in recipe.Hooks)
+                {
+                    if (hook.After != after || (hook.Step & group) == 0) continue;
+                    _host.EnsureCommit(_op, _candidate, _rebuild ? null : Previous);
+                    var label = (after ? "After " : "Before ") + hook.Step;
+                    _host.Stage(_op, NavigationStage.Animating, label);
+                    var task = _host.EffectAsync(_op, label, () => hook.Run(intent, _op.Abort.Token));
+                    if (!await _host.WithinDeadline(task))
+                    {
+                        Cancel(_op.Abort);
+                        _ = ObserveAsync(task);
+                        throw new TimeoutException(label + " exceeded its deadline.");
+                    }
+                    await task;
+                    _host.EnsureCommit(_op, _candidate, _rebuild ? null : Previous);
                 }
             }
 

@@ -24,6 +24,8 @@ namespace @USceneGraph.@Fixtures.@Generated
         public static partial class Nav_Battle
         {
             public const string Id = "Battle";
+            static partial void Register(global::USceneGraph.Unity.NavigationBindings bindings, global::UnityEngine.UIElements.VisualElement parent);
+            internal static void RegisterView(global::USceneGraph.Unity.NavigationBindings bindings, global::UnityEngine.UIElements.VisualElement parent) => Register(bindings, parent);
             public abstract partial class View : global::USceneGraph.Navigation.NavigationView
             {
                 protected global::USceneGraph.Navigation.ScreenContext Context { get; }
@@ -46,6 +48,8 @@ namespace @USceneGraph.@Fixtures.@Generated
         public static partial class Nav_Confirm
         {
             public const string Id = "Confirm";
+            static partial void Register(global::USceneGraph.Unity.NavigationBindings bindings, global::UnityEngine.UIElements.VisualElement parent);
+            internal static void RegisterView(global::USceneGraph.Unity.NavigationBindings bindings, global::UnityEngine.UIElements.VisualElement parent) => Register(bindings, parent);
             [global::USceneGraph.Unity.NavigationParameter(Id)]
             public sealed partial class Parameter { }
             public abstract partial class View : global::USceneGraph.Navigation.NavigationView
@@ -70,6 +74,8 @@ namespace @USceneGraph.@Fixtures.@Generated
         public static partial class Nav_Home
         {
             public const string Id = "Home";
+            static partial void Register(global::USceneGraph.Unity.NavigationBindings bindings, global::UnityEngine.UIElements.VisualElement parent);
+            internal static void RegisterView(global::USceneGraph.Unity.NavigationBindings bindings, global::UnityEngine.UIElements.VisualElement parent) => Register(bindings, parent);
             public abstract partial class View : global::USceneGraph.Navigation.NavigationView
             {
                 protected global::USceneGraph.Navigation.ScreenContext Context { get; }
@@ -93,6 +99,8 @@ namespace @USceneGraph.@Fixtures.@Generated
         public static partial class Nav_Party
         {
             public const string Id = "Party";
+            static partial void Register(global::USceneGraph.Unity.NavigationBindings bindings, global::UnityEngine.UIElements.VisualElement parent);
+            internal static void RegisterView(global::USceneGraph.Unity.NavigationBindings bindings, global::UnityEngine.UIElements.VisualElement parent) => Register(bindings, parent);
             public abstract partial class View : global::USceneGraph.Navigation.NavigationView
             {
                 protected global::USceneGraph.Navigation.ScreenContext Context { get; }
@@ -113,6 +121,35 @@ namespace @USceneGraph.@Fixtures.@Generated
             }
         }
 
+        static partial void ConfigureNavigation(global::USceneGraph.Unity.NavigationBindings bindings, global::UnityEngine.UIElements.VisualElement parent);
+        static partial void ConfigureProgram(global::USceneGraph.Unity.NavigationProgram program);
+        public static global::USceneGraph.Unity.NavigationProgram CreateNavigation(global::USceneGraph.Unity.NavigationCatalogAsset asset,
+            global::USceneGraph.SceneCatalog catalog, global::UnityEngine.UIElements.VisualElement parent,
+            global::System.Action<global::USceneGraph.Unity.NavigationBindings> configure = null)
+        {
+            if (!asset) throw new global::System.ArgumentNullException(nameof(asset));
+            if (parent == null) throw new global::System.ArgumentNullException(nameof(parent));
+            var bindings = new global::USceneGraph.Unity.NavigationBindings();
+            configure?.Invoke(bindings);
+            ConfigureNavigation(bindings, parent);
+            if (!bindings.HasSession("Lobby")) BindSession_Lobby(bindings, null);
+            if (!bindings.HasScreen(Nav_Battle.Id)) Nav_Battle.RegisterView(bindings, parent);
+            if (!bindings.HasScreen(Nav_Confirm.Id)) Nav_Confirm.RegisterView(bindings, parent);
+            if (!bindings.HasScreen(Nav_Home.Id)) Nav_Home.RegisterView(bindings, parent);
+            if (!bindings.HasScreen(Nav_Party.Id)) Nav_Party.RegisterView(bindings, parent);
+            var program = asset.Bind(bindings, catalog);
+            ConfigureProgram(program);
+            return program;
+        }
+        public static global::USceneGraph.Unity.NavigationProgram StartNavigation(global::USceneGraph.Unity.UnitySceneHost host,
+            global::USceneGraph.Unity.NavigationCatalogAsset asset, global::UnityEngine.UIElements.VisualElement parent, global::System.Action<global::USceneGraph.Unity.NavigationBindings> configure = null,
+            global::System.Action<global::USceneGraph.Unity.NavigationProgram> beforeStart = null, bool handleCancel = true)
+        {
+            var program = CreateNavigation(asset, host.Runtime.Catalog, parent, configure);
+            beforeStart?.Invoke(program);
+            host.StartNavigation(program, handleCancel ? parent : null);
+            return program;
+        }
         public static global::USceneGraph.SceneCatalog CreateCatalog() =>
             new global::USceneGraph.SceneCatalog(new global::USceneGraph.SceneDefinition[]
                 {

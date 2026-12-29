@@ -89,7 +89,14 @@ namespace USceneGraph.Unity.Editor
             if (!_playing)
             {
                 bar.Append(new ToolbarButton(() => _canvas.Apply(edit => edit.Save())) { text = "保存" });
-                if (_profile) bar.Append(new ToolbarButton(Generate) { text = "C# 生成", tooltip = _profile.name });
+                if (_profile)
+                {
+                    var menu = bar.Append(new ToolbarMenu { name = "generate", text = "C# 生成", tooltip = _profile.name });
+                    menu.menu.AppendAction("登録コードと不足ビューを生成", _ => Generate(true));
+                    menu.menu.AppendAction("登録コードのみ更新", _ => Generate(false));
+                }
+                bar.Append(new ToolbarButton(() => _canvas.Apply(edit => edit.AutoLayout()))
+                    { name = "layout", text = "整列", tooltip = "セッションと遷移順に再配置します。Undo で元に戻せます。" });
                 bar.Append(new ToolbarButton(() => SettingsService.OpenProjectSettings(SceneGraphSettings.Path))
                     { text = "生成設定", tooltip = "Project Settings で Generation Profile を確認" });
             }
@@ -194,16 +201,36 @@ namespace USceneGraph.Unity.Editor
             id.RegisterCallback<KeyDownEvent>(e => { if (e.keyCode == KeyCode.Return) Add(); });
         }
 
-        private void Generate()
+        private void Generate(bool views)
         {
             if (!_profile || !_canvas.Apply(edit => edit.Save())) return;
-            try { Report(SceneGraphGenerator.Generate(_profile) ? "C# を更新しました。" : "生成済みの C# は最新です。"); }
+            try
+            {
+                if (!views)
+                    Report(SceneGraphGenerator.Generate(_profile) ? "C# を更新しました。" : "生成済みの C# は最新です。");
+                else
+                {
+                    int count = SceneGraphGenerator.CreateMissingViews(_profile, true).Length;
+                    Report($"登録コードを確認し、ビューを {count} 件作成しました。既存のビューは変更していません。");
+                }
+            }
             catch (Exception error) { Report(error.Message); }
+        }
+
+        private MonoScript ViewScript(string id) => _profile ? SceneGraphGenerator.FindView(_profile, id) :
+            asset.screens.FirstOrDefault(s => s.id == id)?.viewScript;
+
+        private void OpenView(string id)
+        {
+            var script = ViewScript(id);
+            if (script) AssetDatabase.OpenAsset(script);
+            else Report(id + " のビューがありません。C# 生成から不足ビューを作成できます。");
         }
 
         private void CreateView(string id)
         {
-            try { Report("ビューを作成しました。 " + SceneGraphGenerator.CreateView(_profile, id)); }
+            if (!_canvas.Apply(edit => edit.Save())) return;
+            try { Report("ビューを作成しました。 " + SceneGraphGenerator.CreateView(_profile, id, true)); }
             catch (Exception error) { Report(error.Message); }
         }
 
@@ -251,9 +278,10 @@ namespace USceneGraph.Unity.Editor
             _revision = EditorUtility.GetDirtyCount(asset);
             _split = _body.Append(new TwoPaneSplitView(1, 292, TwoPaneSplitViewOrientation.Horizontal));
             _split.style.flexGrow = 1;
-            _canvas = _split.Append(new NavigationCanvas(asset, Report));
+            _canvas = _split.Append(new NavigationCanvas(asset, Report,
+                _profile || asset.screens.Any(s => s.viewScript) ? OpenView : null));
             _details = _split.Append(new NavigationDetails(asset, _catalog, _canvas, ShowSession, ShowScreen,
-                _profile ? CreateView : null));
+                _profile ? CreateView : null, ViewScript, OpenView));
             _routers.SetValueWithoutNotify(asset.router.ToString());
             _routers.SetEnabled(_canvas.Writable);
             _canvas.UpdateViewTransform(position, scale);

@@ -56,6 +56,30 @@ namespace USceneGraph.Navigation
         }
     }
 
+    /// <summary>One attribution per screen and scene. A null priority means retained for a possible return.</summary>
+    public readonly struct NavigationPreloadInfo
+    {
+        public string Screen { get; }
+        public SceneKey Key { get; }
+        public long ScopeId { get; }
+        public int Distance { get; }
+        public int? Priority { get; }
+        /// <summary>Source of the selecting edge in this plan. Null when kept only for reuse.</summary>
+        public string? RequestedBy { get; }
+        public bool Consumed { get; }
+        internal NavigationPreloadInfo(string screen, SceneKey key, long scope, int distance, int? priority, bool consumed,
+            string? requestedBy)
+        {
+            Screen = screen;
+            Key = key;
+            ScopeId = scope;
+            Distance = distance;
+            Priority = priority;
+            RequestedBy = requestedBy;
+            Consumed = consumed;
+        }
+    }
+
     public sealed class NavigationSnapshot
     {
         public Guid RuntimeId { get; }
@@ -69,6 +93,9 @@ namespace USceneGraph.Navigation
         public IReadOnlyList<ScreenInfo> Entries { get; }
         public IReadOnlyList<NavigationEvent> History { get; }
         public IReadOnlyList<SceneKey> Preloads { get; }
+        public IReadOnlyList<NavigationPreloadInfo> PreloadReasons { get; }
+        public string PreloadStrategy { get; }
+        public string Router { get; }
         public IReadOnlyList<ScreenResourceInfo> Resources { get; }
         public long ResidentMiB { get; }
         public long BudgetMiB { get; }
@@ -76,7 +103,8 @@ namespace USceneGraph.Navigation
         public int ResourceStarts { get; }
         internal NavigationSnapshot(Guid runtime, string tab, long transition, NavigationStage stage, string waiting,
             TimeSpan elapsed, bool emergency, int quarantined, ScreenInfo[] entries, NavigationEvent[] events, SceneKey[] preloads,
-            ScreenResourceInfo[] resources, long resident, long budget, int hits, int starts)
+            ScreenResourceInfo[] resources, long resident, long budget, int hits, int starts,
+            NavigationPreloadInfo[] reasons, string strategy, string router)
         {
             RuntimeId = runtime;
             Tab = tab;
@@ -89,6 +117,9 @@ namespace USceneGraph.Navigation
             Entries = Array.AsReadOnly(entries);
             History = Array.AsReadOnly(events);
             Preloads = Array.AsReadOnly(preloads);
+            PreloadReasons = Array.AsReadOnly(reasons);
+            PreloadStrategy = strategy;
+            Router = router;
             Resources = Array.AsReadOnly(resources);
             ResidentMiB = resident;
             BudgetMiB = budget;

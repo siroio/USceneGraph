@@ -10,7 +10,7 @@
 4. **モーダル** で `Confirm` を追加する。モーダルは `PresentAsync` で開くため、通常画面の線はつながない。確認中に戻る操作を許可するかは **戻るで閉じる** で決める。
 5. Home → Party の線を選んで **Cross**、Party → Battle を **OutIn** にする。**グラフ設定** で深さを 1、件数と MiB を正の値にし、Party → Battle の **先読み** を有効にする。**保存** を押す。
 
-画面をグループにドラッグすると所属が変わる。右の **詳細** でも変更できる。空のセッションは **グラフ設定** から選べる。セッションの階層は **親セッション** で指定する。GraphView の Group には直接所属する画面を収め、グループ名には `Lobby / Team` のように親からの経路を表示する。親子関係の循環や重複した ID は、アセットの更新前に拒否する。設定変更は Unity の Undo に対応する。
+画面や子セッションをグループに入れると所属が変わる。中身のあるセッションは GraphView の Group として入れ子で表示する。親をドラッグすると配下の画面も移動する。**詳細** には `Lobby / Team` のように階層を表示する。空のセッションは **グラフ設定** から選び、**親セッション** で移動できる。自分の子の中へ移すと循環するため拒否する。**整列** は経路と所属から座標を再計算する。Unity の Undo で配置を戻せる。
 
 ### どこへ進めてどこへ戻るか
 
@@ -25,32 +25,44 @@
 - `SelectTabAsync` はタブ単位で履歴を保持する。`ResetAsync` は起点からやり直す。`HistoryCapacity` は診断ログの件数で、Back の深さとは独立している。
 - スクリプトで編集するときは Editor 専用の `USceneGraph.Unity.Editor.NavigationGraphAuthoring` を使う。例は `var edit = new NavigationGraphAuthoring(asset); edit.Add("Shop", "Home", session: "Lobby"); edit.Save();`。再生中は読み取り専用。
 
+### 複数階層の Back と入力
+
+`await nav.BackAsync(2)` で、現在のタブの有効な戻り先を二つ数える。Home → Party → Battle の場合、Party のビューを作らず Home に戻る。ガードと画面の切り替えは一度。`NavigationIntent.BackSteps` で要求された数を参照できる。確定前に失敗した場合は元の履歴を残す。`returnValue` は最終的な戻り先だけに渡る。
+
+- `0` 以下は `ArgumentOutOfRangeException`。戻り先不足は `Unhandled`。**戻り先にする** を外した画面は数えない。
+- モーダルがあるときは 2 以上を `Blocked` とし、未回答の確認を飛び越えない。1 回なら一番上のモーダルの設定に従う。
+- `NavigationOptions.Router` には `IRouter` を渡せる。`Allows` は通常の Push と Replace、`BackIndex` は古い順の読み取り専用履歴と要求段数から戻り先の添字を決める。`-1` は未処理。現在位置、範囲外、対象外の画面は `InvalidRoute`。履歴の構築はマップのモードに従う。既定の判定には `program.Map.Allows` と `program.Map.BackIndex` を利用できる。
+- 生成された `StartNavigation` は親の VisualElement で `NavigationCancelEvent` を受ける。子が消費したイベントは届かない。最上位で戻れない場合は上位に伝える。独自のキー処理を使う場合は `handleCancel: false`、または `NavigationOptions.BackKeyProvider` に `IBackKeyProvider` を指定する。`WasPressed()` は Tick ごとに一度、新しい押下だけを返す。処理中の入力を予約しない。純 C# の場合はホストを作ったスレッドでフレームごとに `Tick` を呼ぶ。
+
 ## 型を生成して接続する
 
 上記の例では Home、Party、Battle と Lobby の引数を `System.Int32`、Battle の戻り値を `System.Boolean` にする。Confirm は **引数型を生成** を有効にし、回答型を `System.Boolean` にする。[Generation Profile](index.md#コード生成とビルド検査) を設定し、保存して **C# 生成** を押す。プロファイルが有効なとき、生成物が古いままではビルドできない。
 
 ツールバーの **生成設定** から **Project Settings → USceneGraph** に移動できる。プロファイルと出力先、Scene Graph、Navigation Graph を確認できる。ビルドに使うプロファイルはプロジェクト全体で 1 件だけ有効にする。
 
-C# 生成後、画面の **ビューの雛形を作成** を押すと、プロファイルと同じフォルダーに `Nav_Home.cs` などを一度だけ作成する。既存のファイルは上書きしない。既定の雛形には `SceneBindings.Nav_Home.CreateView(context, arguments, parent)` がある。`parent` には UIDocument 内の画面表示用 VisualElement を渡す。雛形を使うときの登録例は `SceneBindings.Nav_Home.Bind(views, (c, args) => SceneBindings.Nav_Home.CreateView(c, args, parent));`。自作する場合はプロファイルの **View Template** にプロジェクトで管理する TextAsset を指定する。`#NAMESPACE#`、`#SCRIPTNAME#`、`#ARGUMENTS#` を含める。テンプレートは新規作成時にだけ使う。
+**C# 生成 → 登録コードと不足ビューを生成** を選ぶ。`Generated/SceneBindings.g.cs` の登録コードを更新し、同じアセンブリのプロファイルの隣に `Nav_Home.cs` などを一度だけ作る。既存のビューは変更しない。画面単位の **ビューの雛形を作成** と、既存ビューを使う **登録コードのみ更新** も選べる。ダブルクリックで開くのはノードのタイトル部分。
+
+`asset` は SceneCatalogAsset、`root` は UIDocument の画面表示先。`SceneBindings` はプロファイルの名前空間から参照する。以下はゲームの起動から終了まで同じホストを保持する例。
 
 ```csharp
-// Home, Party, Battle, Confirm はゲーム側のビュー生成メソッド。
-var catalog = asset.Build();
-var views = new NavigationBindings();
-SceneBindings.BindSession_Lobby(views, null);
-SceneBindings.Nav_Home.Bind(views, Home);
-SceneBindings.Nav_Party.Bind(views, Party);
-SceneBindings.Nav_Battle.Bind(views, Battle);
-SceneBindings.Nav_Confirm.Bind(views, Confirm);
-var program = asset.navigation.Bind(views, catalog);
-var host = new UnitySceneHost(catalog);
-var nav = host.StartNavigation(program);
-
+await using var host = new UnitySceneHost(SceneBindings.CreateCatalog());
+var program = SceneBindings.StartNavigation(host, asset.navigation, root);
+var nav = host.Navigation;
 var session = SessionValues.For(SceneBindings.Session_Lobby(program), 1);
 var home = await nav.ResetAsync(SceneBindings.Screen_Home(program), 0, sessions: session);
-if (!home.Succeeded) return;
+if (!home.Succeeded) throw new InvalidOperationException(home.ToString());
+
 var next = await nav.PushAsync(SceneBindings.Nav_Home.Next.To_Party(program), 3);
+if (!next.Succeeded) throw new InvalidOperationException(next.ToString());
+await RunGameAsync(); // アプリ側のゲーム進行。スコープ終了時に host を破棄する。
 ```
+
+組み立てだけ行う場合は `SceneBindings.CreateNavigation(asset.navigation, catalog, root)` を使い、`program.Options` を設定してから `host.StartNavigation(program, root)` で起動する。
+
+- **既存のビューを共有**　詳細の **ビューの C#** に MonoScript を割り当てる。公開された `NavigationView` 派生クラスで、`(ScreenContext, 引数型, VisualElement)` の公開コンストラクターが必要。例として通常クエストとイベントクエストに同じ `QuestView` を割り当て、引数で出し分けられる。クラスは生成先から参照できるランタイムアセンブリに置く。割り当て時に型を調べ、Player では直接コンストラクターを呼ぶ。
+- **差し替え**　`configure: views => SceneBindings.Nav_Party.Bind(views, Party)` で任意の画面だけ自作できる。続いて `static partial void ConfigureNavigation(NavigationBindings bindings, VisualElement parent)` を呼び、未登録のセッションと画面だけを生成コードで補う。共通フックでは `bindings.HasScreen` と `HasSession` で登録済みか判定する。画面データの準備、ライフサイクルや演出 ID の登録もこの段階で行う。登録が足りない場合は起動前に例外になる。
+- **起動前の設定**　`static partial void ConfigureProgram(NavigationProgram program)` と `beforeStart` の順でガードやルーターを設定できる。フックは同じ名前空間、同じアセンブリの `partial class SceneBindings` に書く。
+- **テンプレート**　プロファイルの **View Template** に C# の TextAsset を指定する。`#NAMESPACE#`、`#SCRIPTNAME#`、`#ARGUMENTS#` は必須。生成する画面の partial 型で `#REGISTER#` を使うと、`CreateView(context, arguments, parent)` を自動登録するメソッドに置換する。既存テンプレートにこの行がなければ `configure` 等で登録する。雛形はタイトル表示のみ。実際の UI とゲーム進行はビューに実装する。
 
 `Nav_Home.Next.All(program)` は定義上の接続先を返す。実際に入れるかはルーターとガードが判定する。生成した `View` を継承することも、`ToolkitScreen` を返すこともできる。生成ファイルの外で同じアセンブリ、同じ名前空間の partial 型を拡張する。
 
@@ -81,7 +93,7 @@ public static partial class SceneBindings
 | Cross | （覆う、読込）→（閉じる、開く、覆いを外す） | メニュー間の切り替え。閉じ終わるまで旧画面を保持する |
 | OutIn | 覆う → 閉じる → 旧画面を返却 → 読込 → 開く → 覆いを外す | 大きな画面同士の同時保持を減らす |
 
-`Push` と `Replace` の直接接続に手順があれば最優先し、次に新規に入る最上位のセッション、最後にグラフの設定を使う。`Immediate` は時間のかかる開閉と覆いの演出を省略する。前後のフックと表示状態の変更は実行する。
+手順の優先順は呼び出しの `TransitionRequest`、ホストの `ResolveTransition`、Push / Replace の接続、新規に入る最上位のセッション、グラフの設定。`Immediate` は時間のかかる開閉と覆いの演出を省略する。前後のフックと表示状態の変更は実行する。
 
 **演出 ID** を指定した場合は、`Bind` より前に `views.Effect("Fade", () => new ToolkitFade(overlay, UnityEngine.Color.black, 0.15f));` のように登録する。`overlay` は Bootstrap に置く UI Toolkit の前面レイヤー。接続、入場セッション、移動先画面の順で ID を解決する。独自の順序が必要なら `StartNavigation` の前に設定する。
 
@@ -97,6 +109,19 @@ program.Options.ResolveTransition = intent => intent.To == battle ? prepareToget
 
 `null` は設定した手順に戻す。工程の重複や欠落、読込前の Open は拒否する。`Release` は Cover と Close の両方を終え、Load に入る前に単独で実行する。モーダルを開く場合、モーダルが残る場合、緊急復旧時には旧画面を先に捨てる手順を避ける。
 
+1 回だけ手順を変える場合は `transition` を指定する。`Before` と `After` は変更後のレシピを返し、元のレシピは変えない。次の例では Cover と Load の並列グループが両方終わってからゲーム側の準備を待つ。
+
+```csharp
+var plan = TransitionRecipe.Cross.After(TransitionStep.Load,
+    (intent, token) => PrepareBattleAsync(token));
+var result = await nav.PushAsync(battle, 1,
+    transition: new TransitionRequest(plan, new ToolkitFade(overlay, Color.black, 0.15f)));
+if (result.Succeeded)
+    await nav.BackAsync(2, transition: TransitionRequest.Immediate);
+```
+
+`ITransition.Plan(NavigationIntent)` で毎回別のレシピも選べる。非同期フックは入力や履歴を直接変更せず、渡されたキャンセルに従う。各フックにも `EffectTimeout` が適用される。失敗時は履歴を確定せず、遅れて完了した処理は確定できない。モーダル表示中のリセットやモーダルを開くときに OutIn を指定した場合、背面と回答先を保護するため逐次実行に切り替える。Release とその前後の処理は省き、他のフックは残す。モーダルを閉じるときは既存の画面が下にあるため、指定したレシピの Cover、Close、Reveal だけを実行する。`Immediate` は演出を省くが、データの準備やレシピに追加した処理は省かない。
+
 OutIn は他の保持者がいるシーンを残しても予算に入るかを事前検査し、旧画面を返してから再検査する。遷移先の準備に失敗したら、確定前の履歴と保存値から元のビューを作り直す。ゲーム固有の選択値は変更時か Close で保存する。サーバーへの送信などの副作用を巻き戻す機能はない。復元にも失敗したときに備え、Bootstrap に `NavigationRecovery` を置き、`program.Options.EmergencyDisplay` に `Show` を登録する。
 
 ## シーンと画面データの先読み
@@ -109,6 +134,25 @@ OutIn は他の保持者がいるシーンを残しても予算に入るかを�
 - 例外的に長く残す画面は `await using var pin = await nav.PreloadAsync(SceneBindings.Screen_Battle(program), token);` とする。要求ごとに返却する。最後の固定が外れるまで距離や自動先読みの無効化では手放さない。シーン喪失やホストの終了で `pin.IsValid` は false になる。
 - `MaxResidentMiB` は共有依存を重複させずに集計したランタイムの常駐シーンと画面準備データの見積もり。カタログの常駐上限 0 は無制限。有限の上限にはシーンの見積もりが必要。件数上限は自動取得するシーンと準備データの合計に効く。解放中の瞬間ピーク、他の利用者の同時取得、実メモリ量を保証しない。
 - **読込優先度を調整** は既定で無効。有効にすると Unity の `Application.backgroundLoadingPriority` を本取得中は High、先読みのみなら BelowNormal にし、対象の要求がすべて終わると元に戻す。プロセス全体に作用するため、他の箇所で同じ設定を変える場合は調整する。
+
+### ゲームの状況で先読み先を変える
+
+`IPreloadStrategy` は各接続に対して整数の優先度か `null` を返す。戦闘予約や通信状態で絞るときに使う。設定中は選択処理を置き換えるので、グラフのチェックを尊重する場合は `candidate.Preload` も判定する。深さ、件数、容量、重複防止はホスト側で引き続き適用する。
+
+```csharp
+sealed class ReservedBattle : IPreloadStrategy
+{
+    private readonly ScreenDefinition _battle;
+    public ReservedBattle(ScreenDefinition battle) => _battle = battle;
+
+    public int? Priority(ScreenDefinition current, Route candidate, int depth) =>
+        candidate.To == _battle ? 100 : candidate.Preload ? (int?)candidate.Priority : null;
+}
+```
+
+`await nav.SetPreloadStrategyAsync(new ReservedBattle(battle))` で再評価する。`null` でグラフの規則に戻す。戦闘の予約を取り消した場合は Battle の評価を `null` にする。スコア計算は 1 回の遷移で複数回行われることがあるため、副作用を持たせない。変更時の評価に失敗したら元の計画を保持する。画面の確定後に評価が失敗した場合は診断に記録し、自動取得だけを返却する。
+
+`nav.Inspect().PreloadReasons` に、要求元の画面 ID（`RequestedBy`）、対象の画面 ID、シーン、保持スコープ、最短距離、優先度が入る。たとえば Home → Party → Battle を 2 手先まで先読みした場合、Battle の要求元は Party。要求元と優先度が `null` の場合は再利用に備えた保持を表す。一つのシーンを複数の画面のために保持する場合は同じ `ScopeId` が複数行に現れる。実際のシーン数は `Preloads.Count` で確認する。
 
 ## 画面やセッションに処理を持たせる
 
@@ -143,6 +187,13 @@ OutIn は他の保持者がいるシーンを残しても予算に入るかを�
 | R3 1.3.0 | `USceneGraph.R3`、`R3.Unity`、R3 のマネージド DLL | `nav.Transitions()` と `nav.NodeEvents()` を購読し、購読者の終了時に Dispose する |
 
 R3 は Unity パッケージと NuGet 側の R3 および依存 DLL を導入する。Override References を使うアセンブリは `R3.dll`、`Microsoft.Bcl.TimeProvider.dll`、`Microsoft.Bcl.AsyncInterfaces.dll` を明示する。各パッケージの対応範囲は該当 asmdef を参照。
+
+## RC.3 から移行する場合
+
+1. パッケージと Analyzer のバージョンをそろえ、**C# 生成 → 登録コードのみ更新** を実行する。生成したファイルを手編集しない。
+2. 手書きの `asset.navigation.Bind(views, catalog)` は引き続き使える。自動登録に切り替えるときは、以前の雛形を `configure` で登録するか、画面の partial 型に `static partial void Register(NavigationBindings bindings, VisualElement parent) => Bind(bindings, (c, a) => CreateView(c, a, parent));` を加える。既存の C# ファイルは一括生成でも変更しない。
+3. `INavigation` を実装するモックや中継クラスは末尾の `TransitionRequest` と段数付きの `BackAsync` に対応させる。`BackAsync(default)` は曖昧になるため `BackAsync(token: default)` と書く。`ResolveTransition` の戻り値は `ITransition`。`TransitionRecipe` はそのまま返せる。ビルド済み DLL は新しいシグネチャで再コンパイルする。
+4. 自前で戻る入力を処理している場合は生成した `StartNavigation` に `handleCancel: false` を渡す。既存の `host.StartNavigation(program)` は入力先を指定しないため、入力を自動登録しない。
 
 ## RC.2 から移行する場合
 

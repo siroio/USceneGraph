@@ -7,6 +7,13 @@ using System.Threading.Tasks;
 
 namespace USceneGraph.Navigation
 {
+    /// <summary>Score each outgoing edge. Null excludes, larger priorities win. Called on the navigation
+    /// thread, possibly twice per change. Keep this function pure. The host always enforces limits.</summary>
+    public interface IPreloadStrategy
+    {
+        int? Priority(ScreenDefinition current, Route candidate, int depth);
+    }
+
     public readonly struct NavigationPreloadStats
     {
         public int Started { get; }
@@ -40,15 +47,34 @@ namespace USceneGraph.Navigation
             internal readonly ScreenDefinition Screen;
             internal readonly SceneKey Key;
             internal readonly bool Used;
-            internal RetainedScene(ScreenDefinition screen, SceneKey key, bool used)
+            internal readonly int Distance;
+            internal readonly int? Priority;
+            internal readonly string? RequestedBy;
+            internal RetainedScene(ScreenDefinition screen, SceneKey key, bool used, int distance, int? priority = null,
+                string? requestedBy = null)
             {
                 Screen = screen;
                 Key = key;
                 Used = used;
+                Distance = distance;
+                Priority = priority;
+                RequestedBy = requestedBy;
             }
         }
         private List<RetainedScene> _retained = new();
         private ScenePreloadLimits _limits;
+        private IPreloadStrategy? _strategy;
+        // Read under _gate. A single physical Hold can serve several planned destinations.
+        private NavigationPreloadInfo[] PreloadReasons()
+        {
+            var reasons = new List<NavigationPreloadInfo>();
+            foreach (var item in _retained)
+                if (_preloads.TryGetValue(item.Key, out var hold))
+                    reasons.Add(new NavigationPreloadInfo(item.Screen.Id, item.Key, hold.Scope.ScopeId,
+                        item.Distance, item.Priority, item.Used, item.RequestedBy));
+            return reasons.ToArray();
+        }
+
         private int _started, _used, _unused, _failed;
         private TimeSpan _lifetime;
 
@@ -59,6 +85,10 @@ namespace USceneGraph.Navigation
 
         public Task<NavigationResult> SetPreloadLimitsAsync(ScenePreloadLimits limits, CancellationToken token = default) =>
             Start(new Change(NavigationAction.Replan, token, value: limits ?? throw new ArgumentNullException(nameof(limits))));
+
+        /// <summary>Re-evaluates even the same strategy. Null restores graph settings.</summary>
+        public Task<NavigationResult> SetPreloadStrategyAsync(IPreloadStrategy? strategy, CancellationToken token = default) =>
+            Start(new Change(NavigationAction.Replan, token, value: strategy));
 
         private Dictionary<ScreenDefinition, int> Distances(ScreenDefinition start)
         {
@@ -75,36 +105,37 @@ namespace USceneGraph.Navigation
         }
 
         private (List<SceneKey> Scenes, HashSet<ScreenDefinition> Data, Dictionary<ScreenDefinition, int> Distance)
-            Plan(ScreenDefinition start, out List<RetainedScene> kept)
+            Plan(ScreenDefinition start, ScenePreloadLimits limits, IPreloadStrategy? strategy, out List<RetainedScene> kept)
         {
             var planned = new List<SceneKey>();
             var retained = kept = new List<RetainedScene>();
             var data = new HashSet<ScreenDefinition>();
             var existing = PreparedItems();
-            var enabled = _limits.Depth > 0 && _limits.MaxScenes > 0 && _limits.BudgetMiB > 0;
+            var enabled = limits.Depth > 0 && limits.MaxScenes > 0 && limits.BudgetMiB > 0;
             var distances = enabled || existing.Length > 0 ? Distances(start) : new Dictionary<ScreenDefinition, int>();
-            lock (_gate)
-                foreach (var item in existing)
-                    item.Distance = distances.TryGetValue(item.Screen, out var distance) ? distance : -1;
+            int Hops(Prepared item) => distances.TryGetValue(item.Screen, out var hops) ? hops : -1;
             if (!enabled) return (planned, data, distances);
             var catalog = _runtime.Catalog;
             var accounted = new HashSet<SceneKey>();
             catalog.AddRequired(accounted, start.Required);
             var residents = _runtime.ResidentKeys();
             long residentData = DataSize();
-            long available = _limits.BudgetMiB;
+            long available = limits.BudgetMiB;
             var cached = existing.ToDictionary(item => item.Screen);
             // A marked return edge can select an existing Hold before the retention pass below.
             // Preserve consumption per (screen, scene), including when other pages share a scene.
             var usedKeys = new HashSet<(ScreenDefinition, SceneKey)>(
                 _retained.Where(r => r.Used).Select(r => (r.Screen, r.Key)));
 
-            bool Full() => planned.Count + data.Count >= _limits.MaxScenes;
-            void ConsiderScene(ScreenDefinition page, SceneKey key, bool used)
+            var attributed = new HashSet<(ScreenDefinition, SceneKey)>();
+            bool Full() => planned.Count + data.Count >= limits.MaxScenes;
+            void ConsiderScene(ScreenDefinition page, SceneKey key, bool used, int? priority = null, string? from = null)
             {
+                if (!attributed.Add((page, key))) return;
+                var reason = new RetainedScene(page, key, used, distances[page], priority, from);
                 if (planned.Contains(key))
                 {
-                    if (!retained.Any(p => p.Screen == page && p.Key == key)) retained.Add(new RetainedScene(page, key, used));
+                    retained.Add(reason);
                     return;
                 }
                 if (Full() || accounted.Contains(key)) return;
@@ -118,25 +149,25 @@ namespace USceneGraph.Navigation
                 accounted.UnionWith(extra);
                 residents.UnionWith(extra);
                 planned.Add(key);
-                retained.Add(new RetainedScene(page, key, used));
+                retained.Add(reason);
             }
 
-            void Consider(ScreenDefinition screen, bool includeScenes)
+            void Consider(ScreenDefinition screen, int? priority, string? from = null)
             {
                 if (screen == start)
                 {
                     if (_adjacentDepth > 0) data.Add(screen);
                     return;
                 }
-                if (includeScenes)
+                if (priority.HasValue)
                     foreach (var key in screen.Required)
                     {
                         bool used = usedKeys.Contains((screen, key));
-                        if (!used || distances[screen] <= _adjacentDepth) ConsiderScene(screen, key, used);
+                        if (!used || distances[screen] <= _adjacentDepth) ConsiderScene(screen, key, used, priority, from);
                     }
                 if (screen.Preparation == null || Full() || data.Contains(screen)) return;
                 cached.TryGetValue(screen, out var item);
-                if (item != null && item.Consumed && item.Distance > _adjacentDepth) return;
+                if (item != null && item.Consumed && Hops(item) > _adjacentDepth) return;
                 var cost = screen.Preparation.EstimatedMiB;
                 var extraData = item == null ? cost : 0;
                 if (cost > available || _budget != long.MaxValue &&
@@ -148,27 +179,33 @@ namespace USceneGraph.Navigation
 
             var visited = new HashSet<ScreenDefinition> { start };
             var frontier = new List<ScreenDefinition> { start };
-            for (int depth = 1; frontier.Count != 0 && depth <= _limits.Depth; depth++)
+            for (int depth = 1; frontier.Count != 0 && depth <= limits.Depth; depth++)
             {
                 var next = new List<ScreenDefinition>();
-                var routes = frontier.SelectMany(Map.Exits).Where(r => r.Preload)
-                    .OrderByDescending(r => r.Priority).ThenBy(r => r.To.Id, StringComparer.Ordinal);
-                foreach (var route in routes)
+                var routes = frontier.SelectMany(Map.Exits)
+                    .Select(r => (Route: r, Priority: strategy != null ? strategy.Priority(start, r, depth)
+                        : r.Preload ? (int?)r.Priority : null))
+                    .Where(r => r.Priority.HasValue)
+                    .OrderByDescending(r => r.Priority).ThenBy(r => r.Route.To.Id, StringComparer.Ordinal);
+                foreach (var candidate in routes)
                 {
+                    var route = candidate.Route;
                     if (!visited.Add(route.To)) continue;
                     next.Add(route.To);
-                    Consider(route.To, true);
+                    Consider(route.To, candidate.Priority, route.From.Id);
                 }
                 frontier = next;
             }
             // An active Run temporarily replaces its Hold. Remember the origin, not a second lease.
+            var filterRetained = strategy != null || _strategy != null;
             var pending = PreloadKeys();
             foreach (var previous in _retained)
             {
+                if (filterRetained && !visited.Contains(previous.Screen)) continue;
                 if (!distances.TryGetValue(previous.Screen, out int hops)) continue;
                 if (hops == 0)
                 {
-                    if (_adjacentDepth > 0) retained.Add(new RetainedScene(start, previous.Key, true));
+                    if (_adjacentDepth > 0) retained.Add(new RetainedScene(start, previous.Key, true, 0));
                     continue;
                 }
                 if (previous.Used && hops > _adjacentDepth) continue;
@@ -177,9 +214,10 @@ namespace USceneGraph.Navigation
             }
             // Unused data may stay reachable beyond automatic expansion. Consumed data must also
             // be within the return radius. Shortcuts never reduce the measured distance.
-            foreach (var item in existing.Where(i => i.Auto && i.Distance >= 0 &&
-                         (!i.Consumed || i.Distance <= _adjacentDepth)).OrderBy(i => i.Distance))
-                Consider(item.Screen, false);
+            foreach (var item in existing.Where(i => i.Auto && Hops(i) >= 0 &&
+                         (!filterRetained || visited.Contains(i.Screen)) &&
+                         (!i.Consumed || Hops(i) <= _adjacentDepth)).OrderBy(Hops))
+                Consider(item.Screen, null);
             return (planned, data, distances);
         }
 
@@ -245,17 +283,30 @@ namespace USceneGraph.Navigation
             if (_adjacentDepth == 0 || !_retained.Any(r => r.Used) || _stopping) return;
             // After close and commit, but before the old view returns Run, take only the Holds
             // that still fit. A return trip must not unload/reload the same physical scene.
-            var (wanted, _, _) = Plan(start, out _);
+            var (wanted, _, _) = Plan(start, _limits, _strategy, out _);
             foreach (var key in wanted)
                 if (_retained.Any(r => r.Used && r.Key == key)) await StartHoldAsync(op, key);
         }
 
-        private async Task ReplanAsync(Change op)
+        private async Task ReplanAsync(Change op, ScenePreloadLimits limits, IPreloadStrategy? strategy)
         {
             var screen = _current?.Entry.Screen;
-            if (screen == null) return;
-            var (wanted, data, distance) = Plan(screen, out var kept);
-            _retained = kept;
+            if (screen == null)
+            {
+                lock (_gate) { _limits = limits; _strategy = strategy; }
+                return;
+            }
+            var (wanted, data, distance) = Plan(screen, limits, strategy, out var kept);
+            if (!op.Committed) op.Abort.Token.ThrowIfCancellationRequested();
+            var prepared = PreparedItems();
+            lock (_gate)
+            {
+                _limits = limits;
+                _strategy = strategy;
+                foreach (var item in prepared)
+                    item.Distance = distance.TryGetValue(item.Screen, out var hops) ? hops : -1;
+                _retained = kept;
+            }
             foreach (var held in PreparedItems())
                 if (held.Auto && !data.Contains(held.Screen)) await RelinquishAsync(held, Interest.Auto);
             foreach (var target in data)
@@ -343,7 +394,7 @@ namespace USceneGraph.Navigation
 
         private async Task DropPreloadsAsync(Change op)
         {
-            _retained.Clear();
+            lock (_gate) _retained.Clear();
             foreach (var key in PreloadKeys()) await DropAsync(op, key, false);
             foreach (var item in PreparedItems())
                 if (item.Auto) await RelinquishAsync(item, Interest.Auto);

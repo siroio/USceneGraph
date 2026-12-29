@@ -4,7 +4,7 @@
 
 [Unity Adapter](src/README.md) は **Unity 6000.3 向けのローカル UPM パッケージ** です。実際の Additive ロード、`Hold` と `Run` の切り替え、型付きオブジェクトの共有、外部アンロード後の失効と回収に対応しています。Unity Editor の [Scene Graph](src/README.md) から必須依存と自動先読みを編集し、再生中の参照や保持理由を追跡できます。同じランタイムの上で [画面遷移](src/USceneGraph.Navigation)、[区画のストリーミング](src/USceneGraph.Streaming)、[型付きキー生成と Roslyn 検査](tools/USceneGraph.Analyzers/README.md) を使えます。
 
-**1.0.0-rc.3** では [Navigation Graph](src/Documentation~/navigation.md) から、遷移の許可範囲、戻り先、セッションの共有、先読み、閉じてから読み込む手順を設定できます。入力中の画面と保持者は再生中に追跡できます。Unity の GraphView と UI Toolkit を使用しています。
+**1.0.0-rc.4** の [Navigation Graph](src/Documentation~/navigation.md) は Unity の GraphView と UI Toolkit を使用します。セッションを入れ子にして編集し、登録コードと不足しているビューをまとめて生成できます。複数画面で同じビュークラスを使うこともできます。再生中は入力中の画面、先読み先、保持スコープと解放を待つ理由を追跡できます。
 
 [Addressables](src/README.md#addressables-のシーンを使う) も任意で使えます。たとえば共通地形は Scene List、東西の区画は Addressables に登録し、同じカタログから取得できます。シーンの保持者や先読みの理由はどちらも Scene Graph で確認できます。既存の Scene List だけの構成もそのまま動きます。
 
@@ -90,7 +90,7 @@ release home | Audio Absent |
 
 ## 配布前の検査
 
-[検証スクリプト](tools/VerifyRelease.ps1) は Windows でコミット済みのソースを別フォルダーに展開し、UPM の tarball と Analyzer の ZIP を作成して、その配布物を Unity で検査します。[手順と 19 条件の対応表](docs/release-verification.md) を参照してください。
+[検証スクリプト](tools/VerifyRelease.ps1) は Windows でコミット済みのソースを別フォルダーに展開し、UPM の tarball と Analyzer の ZIP を作成して、その配布物を Unity で検査します。Windows x64 の IL2CPP も実行するには `-Il2Cpp` を付けます。[検査手順と対応表](docs/release-verification.md) を参照してください。
 
 ## 実装と設計資料
 

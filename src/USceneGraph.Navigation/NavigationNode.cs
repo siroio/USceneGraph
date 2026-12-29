@@ -115,7 +115,8 @@ namespace USceneGraph.Navigation
 
         internal override bool Accepts(object? result) => result == null || result is TResult;
 
-        public Task<NavigationResult> ReturnAsync(ScreenContext source, TResult value, CancellationToken token = default) =>
-            ((NavigationHost)source.Navigation).ReturnAsync(this, source, value, token);
+        public Task<NavigationResult> ReturnAsync(ScreenContext source, TResult value, CancellationToken token = default,
+            TransitionRequest? transition = null) =>
+            ((NavigationHost)source.Navigation).ReturnAsync(this, source, value, token, transition);
     }
 }

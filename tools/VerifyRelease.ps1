@@ -1,7 +1,11 @@
 #requires -Version 7.2
 # Verify the committed source, UPM tarball and analyzer zip on an isolated Windows desktop.
 [CmdletBinding()]
-param([string]$UnityCli = 'unity')
+param(
+    [string]$UnityCli = 'unity',
+    [switch]$Il2Cpp,
+    [string]$Il2CppEditor
+)
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows) { throw 'Full verification requires Windows and StandaloneWindows64 support.' }
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot/..").Path
@@ -72,6 +76,14 @@ try {
     $report = @(Get-ChildItem -LiteralPath $directory.FullName -Directory -Filter 'reports-*')
     if ($report.Count -ne 1) { throw 'Expected one fresh Unity report directory.' }
     $logs = $report[0].FullName
+    $ilLogs = $null
+    if ($Il2Cpp -or $Il2CppEditor) {
+        & ./tests/Unity/Verify.ps1 -UnityCli $cli -Il2CppOnly -Il2CppEditor $Il2CppEditor
+        $native = @(Get-ChildItem -LiteralPath $directory.FullName -Directory -Filter 'reports-*' |
+            Where-Object { $_.FullName -ne $logs })
+        if ($native.Count -ne 1) { throw 'Expected one fresh IL2CPP report directory.' }
+        $ilLogs = $native[0].FullName
+    }
     if (!(Select-String -LiteralPath "$logs/EditMode.log" -SimpleMatch "USG-TEST UPM $name@$version source=LocalTarball" -Quiet)) {
         throw 'The Editor did not use the packaged UPM dependency.'
     }
@@ -101,6 +113,13 @@ try {
         "[$($log.Name)]" | Add-Content -LiteralPath $summary -Encoding utf8
         Select-String -LiteralPath $log.FullName -Encoding utf8 -Pattern '^USG-TEST|^Assets.*USG00[1-79]: (必須|自身|未登録|ライフ|管理|取得|解析)|USG009 生成物が古い' |
             ForEach-Object Line | Select-Object -Unique | Add-Content -LiteralPath $summary -Encoding utf8
+    }
+    if ($ilLogs) {
+        foreach ($file in @('Build.log', 'Player.log')) {
+            "[IL2CPP-$file]" | Add-Content -LiteralPath $summary -Encoding utf8
+            Select-String -LiteralPath "$ilLogs/$file" -Encoding utf8 -Pattern '^USG-TEST' |
+                ForEach-Object Line | Select-Object -Unique | Add-Content -LiteralPath $summary -Encoding utf8
+        }
     }
     Get-ChildItem -LiteralPath $out -File | Sort-Object Name | ForEach-Object {
         $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

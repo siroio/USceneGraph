@@ -1,4 +1,4 @@
-# USceneGraph 1.0.0-rc.3  導入ガイド
+# USceneGraph 1.0.0-rc.4  導入ガイド
 
 Unity 6000.3 用。まず [シーンの準備と Scene Graph](../README.md) に沿って Bootstrap、Scene List、各シーンの SceneEntry を用意する。UI の表示先と転送中も残すプレイヤーは Bootstrap に置く。以下の例は `USceneGraph`、`USceneGraph.Navigation`、`USceneGraph.Streaming`、`USceneGraph.Unity`、`UnityEngine.UIElements` を参照する。
 
@@ -37,7 +37,7 @@ if (channel.TryGet(out var mixer)) mixer.volume = 0.65f;
 
 ## UI Toolkit と画面遷移
 
-[Navigation Graph の詳しい使い方](navigation.md) では、Tree と Stack、画面ごとの入場手順、画面データの保持、型付きコード生成、任意のライブラリとの接続を説明する。以下は生成を使わずに始める最小例。
+[Navigation Graph の詳しい使い方](navigation.md) では、ビューの自動登録、既存のクラスの共有、Tree と Stack、複数階層の Back、画面ごとの遷移手順と先読みの設定を説明する。以下は生成を使わずに始める最小例。
 
 1. **Assets → Create → USceneGraph → Navigation Catalog** で作成し、Scene Catalog の Navigation に割り当てる。
 2. Inspector に起点の `Home`、遷移先の `Party`、確認用の `Confirm` を登録する。Home と Party の Arguments は `System.Int32`。Confirm には `System.String` と Result の `System.Boolean` を指定する。Result がある定義はダイアログ。共通の音声を使う画面には同じ Session を設定する。

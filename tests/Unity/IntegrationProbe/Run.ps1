@@ -68,6 +68,20 @@ $exitCode = Invoke-UnityVerificationProcess $CliPath $options $probe 480 -CheckD
 if ($exitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST Created partial view once' -Quiet)) {
     throw "Cannot prepare the typed view. See $log"
 }
+$log = Join-Path $ReportsPath 'Integration-Batch.log'
+$options = @('run', $probe, '--timeout', '420', '--', '-nographics', '-executeMethod',
+    'USceneGraph.IntegrationProbe.Install.PrepareMissing', '-logFile', $log)
+$exitCode = Invoke-UnityVerificationProcess $CliPath $options $probe 480 -CheckDesktop
+if ($exitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST Batch views added 3' -Quiet)) {
+    throw "Cannot prepare batch views. See $log"
+}
+$log = Join-Path $ReportsPath 'Integration-Scale.log'
+$options = @('run', $probe, '--timeout', '420', '--', '-nographics', '-executeMethod',
+    'USceneGraph.IntegrationProbe.Install.PrepareScale', '-logFile', $log)
+$exitCode = Invoke-UnityVerificationProcess $CliPath $options $probe 480 -CheckDesktop
+if ($exitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST Generated 102 screens' -Quiet)) {
+    throw "Cannot generate 100 screens. See $log"
+}
 $play = Join-Path $probe 'Assets/Tests'
 New-Item -ItemType Directory -Path $play | Out-Null
 Copy-Item -LiteralPath "$PSScriptRoot/PlayMode.cs","$PSScriptRoot/Checks.asmdef" -Destination $play
@@ -79,6 +93,7 @@ if ($exitCode -ne 0 -or !(Test-Path -LiteralPath $xml)) { throw "Missing integra
 [xml]$result = Get-Content -LiteralPath $xml -Raw -Encoding utf8
 $run = $result.'test-run'
 if ($run.passed -ne 1 -or $run.failed -ne 0 -or $run.skipped -ne 0 -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST Generated bootstrap, 100 automatic views' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST UniTask hooks, R3 subscriptions, VContainer child and shared scope passed' -Quiet)) {
     throw "Integration verification failed. See $xml"
 }

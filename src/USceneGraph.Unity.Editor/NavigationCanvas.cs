@@ -15,14 +15,15 @@ namespace USceneGraph.Unity.Editor
     {
         private readonly NavigationCatalogAsset _asset;
         private readonly NavigationGraphAuthoring _edit;
-        private readonly Action<string> _report;
+        private readonly Action<string> _report, _openView;
         private readonly Dictionary<string, Node> _nodes = new();
         private readonly Dictionary<string, Port> _inputs = new(), _outputs = new();
         private readonly Dictionary<string, Label> _status = new();
         private bool _building;
+        private Vector2? _dropPosition;
         internal readonly bool Writable;
 
-        internal NavigationCanvas(NavigationCatalogAsset asset, Action<string> report)
+        internal NavigationCanvas(NavigationCatalogAsset asset, Action<string> report, Action<string> openView = null)
         {
             var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(
                 "Packages/com.siroio.uscenegraph/USceneGraph.Unity.Editor/SceneGraph.uss");
@@ -34,12 +35,18 @@ namespace USceneGraph.Unity.Editor
             _asset = asset;
             _edit = new NavigationGraphAuthoring(asset);
             _report = report;
+            _openView = openView;
             Writable = !EditorApplication.isPlayingOrWillChangePlaymode &&
                 (!EditorUtility.IsPersistent(asset) || AssetDatabase.IsOpenForEdit(asset));
             SetupZoom(ContentZoomer.DefaultMinScale, ContentZoomer.DefaultMaxScale);
             this.AddManipulator(new ContentDragger());
             this.AddManipulator(new SelectionDragger());
             this.AddManipulator(new RectangleSelector());
+            RegisterCallback<MouseDownEvent>(_ => _dropPosition = null, TrickleDown.TrickleDown);
+            RegisterCallback<MouseUpEvent>(evt =>
+            {
+                if (evt.button == 0) _dropPosition = evt.mousePosition;
+            }, TrickleDown.TrickleDown);
             graphViewChanged = Change;
             Render();
             elementsAddedToGroup += (group, members) => GroupMembers(members, (string)group.userData);
@@ -58,11 +65,91 @@ namespace USceneGraph.Unity.Editor
             catch (Exception error) { _report(error.Message); return false; }
         }
 
+        private sealed class SessionGroup : Group
+        {
+            // Keep Unity's normal group drop, layout and selection handling. The public
+            // acceptance hook admits only our own session subtrees, never arbitrary scopes.
+            public override bool AcceptsElement(GraphElement element, ref string reasonWhyNotAccepted)
+            {
+                if (element is not SessionGroup other) return base.AcceptsElement(element, ref reasonWhyNotAccepted);
+                if (!Descendants(new[] { other }).Contains(this)) return true;
+                reasonWhyNotAccepted = "自分自身や子セッションの中には移動できません。";
+                return false;
+            }
+
+            protected override void OnGroupRenamed(string oldName, string newName)
+            {
+                // Session identifiers are referenced by the generated API.
+                title = (string)userData;
+            }
+        }
+
+        private static IEnumerable<GraphElement> Descendants(IEnumerable<GraphElement> roots)
+        {
+            var stack = new Stack<GraphElement>(roots);
+            var seen = new HashSet<GraphElement>();
+            while (stack.Count > 0)
+            {
+                var item = stack.Pop();
+                if (!seen.Add(item)) continue;
+                yield return item;
+                if (item is Group group)
+                    foreach (var child in group.containedElements) stack.Push(child);
+            }
+        }
+
         private void GroupMembers(IEnumerable<GraphElement> elements, string id)
         {
             if (_building || !Writable) return;
-            var ids = elements.OfType<Node>().Select(n => n.name).ToArray();
-            if (ids.Length > 0) Apply(edit => edit.AssignSession(ids, id));
+            var members = elements.ToArray();
+            var pages = members.OfType<Node>().Select(n => n.name).ToArray();
+            var sections = members.OfType<SessionGroup>().Select(g => (string)g.userData).ToArray();
+            if (pages.Length + sections.Length > 0) Apply(edit => edit.Reparent(pages, sections, id));
+        }
+
+        private void RenderSessions()
+        {
+            var parents = new Dictionary<string, string>();
+            foreach (var session in _asset.sessions) parents.TryAdd(session.id, session.parent);
+            var groups = new Dictionary<string, SessionGroup>();
+            var members = new Dictionary<string, List<GraphElement>>();
+            var order = new List<string>();
+            foreach (var screen in _asset.screens)
+            {
+                var id = screen.session;
+                var path = new Stack<string>();
+                while (!string.IsNullOrEmpty(id) && parents.ContainsKey(id) && !groups.ContainsKey(id))
+                {
+                    path.Push(id);
+                    groups[id] = new SessionGroup
+                    {
+                        title = id, userData = id, tooltip = SessionPath(id),
+                        capabilities = Capabilities.Selectable |
+                            (Writable ? Capabilities.Movable | Capabilities.Groupable : 0)
+                    };
+                    members[id] = new List<GraphElement>();
+                    id = parents[id];
+                }
+                while (path.Count != 0)
+                {
+                    var key = path.Pop();
+                    var group = groups[key];
+                    AddElement(group);
+                    order.Add(key);
+                    if (!string.IsNullOrEmpty(parents[key]) && members.TryGetValue(parents[key], out var list) &&
+                        list != members[key]) list.Add(group);
+                }
+                if (!string.IsNullOrEmpty(screen.session) && members.TryGetValue(screen.session, out var bucket))
+                    bucket.Add(_nodes[screen.id]);
+            }
+            // Populate inner groups first so Scope measures their final contents.
+            for (int i = order.Count - 1; i >= 0; --i)
+            {
+                var key = order[i];
+                var group = groups[key];
+                var reason = "";
+                group.AddElements(members[key].Distinct().Where(e => group.AcceptsElement(e, ref reason)).ToArray());
+            }
         }
 
         private void Render()
@@ -70,30 +157,17 @@ namespace USceneGraph.Unity.Editor
             _building = true;
             try
             {
-                var columns = new Dictionary<string, int>();
-                var queue = new Queue<string>();
-                foreach (var spec in _asset.screens.Where(s => s.root && !s.Modal))
-                    if (columns.TryAdd(spec.id, 0)) queue.Enqueue(spec.id);
+                var layout = NavigationLayout.Positions(_asset);
                 var outgoing = _asset.routes.ToLookup(r => r.from);
-                while (queue.Count > 0)
-                {
-                    var id = queue.Dequeue();
-                    foreach (var link in outgoing[id])
-                        if (columns.TryAdd(link.to, columns[id] + 1)) queue.Enqueue(link.to);
-                }
-                var rows = new Dictionary<int, int>();
                 foreach (var screen in _asset.screens.OrderBy(s => s.Modal))
                 {
                     if (_nodes.ContainsKey(screen.id)) continue;
-                    columns.TryGetValue(screen.id, out int column);
-                    rows.TryGetValue(column, out int row);
                     var node = CreateScreen(screen, outgoing[screen.id]);
                     AddElement(node);
                     _nodes.Add(screen.id, node);
-                    var point = screen.positioned ? screen.position : new Vector2(42 + column * 328, 82 + row);
+                    var point = screen.positioned ? screen.position : layout[screen.id];
                     node.SetPosition(new Rect(point, new Vector2(248, 0)));
                     node.style.height = StyleKeyword.Auto;
-                    rows[column] = row + 302 + outgoing[screen.id].Count() * 28;
                 }
                 foreach (var link in _asset.routes)
                     if (_outputs.TryGetValue(link.from, out var from) && _inputs.TryGetValue(link.to, out var to))
@@ -107,19 +181,7 @@ namespace USceneGraph.Unity.Editor
                         edge.capabilities = Capabilities.Selectable | (Writable ? Capabilities.Deletable : 0);
                         AddElement(edge);
                     }
-                foreach (var session in _asset.sessions)
-                {
-                    var members = _asset.screens.Where(s => s.session == session.id).Select(s => _nodes[s.id]).Distinct().ToList();
-                    if (members.Count == 0) continue;
-                    var group = new Group
-                    {
-                        title = SessionPath(session.id),
-                        userData = session.id,
-                        capabilities = Capabilities.Selectable | (Writable ? Capabilities.Movable : 0)
-                    };
-                    AddElement(group);
-                    group.AddElements(members);
-                }
+                RenderSessions();
             }
             finally { _building = false; }
         }
@@ -142,7 +204,6 @@ namespace USceneGraph.Unity.Editor
             {
                 var id = pair.Key;
                 var label = pair.Value;
-                var spec = (Spec)_nodes[id].userData;
                 var states = new List<string>();
                 bool active = false;
                 if (snapshot != null)
@@ -165,10 +226,16 @@ namespace USceneGraph.Unity.Editor
                         });
                         if (item.Pins > 0) states.Add("固定 ×" + item.Pins);
                     }
-                    foreach (var key in snapshot.Preloads.Where(key => spec.scenes.Contains(key.Value)))
+                    foreach (var hold in snapshot.PreloadReasons.Where(h => h.Screen == id))
                     {
-                        var loaded = runtime?.Explain(key).Phase == ScenePhase.Held;
-                        states.Add(key.Value + (loaded ? " 保持中" : " 読込中"));
+                        string state = runtime?.Explain(hold.Key).Phase switch
+                        {
+                            ScenePhase.Active => "使用中",
+                            ScenePhase.Held => "保持中",
+                            ScenePhase.Loading => "読込中",
+                            _ => "先読み"
+                        };
+                        states.Add(hold.Key.Value + " " + state);
                     }
                 }
                 label.text = string.Join("　", states.Distinct());
@@ -181,6 +248,15 @@ namespace USceneGraph.Unity.Editor
         {
             var node = new Node { name = spec.id, title = spec.id, userData = spec };
             node.style.width = 248;
+            if (_openView != null)
+            {
+                var title = node.titleContainer.Q<Label>();
+                if (title != null) title.tooltip = "ダブルクリックでビューを開く";
+                node.titleContainer.RegisterCallback<ClickEvent>(evt =>
+                {
+                    if (evt.button == 0 && evt.clickCount == 2 && evt.target is not Toggle) _openView(spec.id);
+                });
+            }
             node.titleContainer.Q<Label>()?.AddToClassList("scene-title");
             node.capabilities = Capabilities.Selectable | Capabilities.Collapsible | Capabilities.Ascendable;
             if (Writable)
@@ -204,6 +280,7 @@ namespace USceneGraph.Unity.Editor
             status.name = "status-" + spec.id;
             status.style.whiteSpace = WhiteSpace.Normal;
             status.style.display = DisplayStyle.None;
+            if (spec.viewScript) content.Line("ビュー　" + spec.viewScript.name).tooltip = AssetDatabase.GetAssetPath(spec.viewScript);
             var arguments = spec.generateArguments ? "Parameter" : spec.arguments;
             var result = spec.Modal ? spec.result : spec.backResult;
             content.Line((spec.Modal ? "モーダル　" : "引数　") + arguments + (string.IsNullOrEmpty(result) ? "" : " → " + result))
@@ -296,16 +373,39 @@ namespace USceneGraph.Unity.Editor
                     r.to == (p.direction == Direction.Output ? start : p).node.name)).ToList();
         }
 
+        // Unity 6.3 GroupDropArea excludes all Groups before calling AcceptsElement.
+        // Let SelectionDragger finish the native move, then join only selected session
+        // groups to the target under the pointer using Scope's normal membership API.
+        private void JoinSessions(List<GraphElement> moved)
+        {
+            var point = _dropPosition;
+            _dropPosition = null;
+            if (!point.HasValue || panel == null) return;
+            var selected = selection.OfType<SessionGroup>().Where(moved.Contains).ToArray();
+            if (selected.Length == 0) return;
+            var children = new HashSet<GraphElement>(Descendants(selected.SelectMany(g => g.containedElements)));
+            var hits = new List<VisualElement>();
+            panel.PickAll(point.Value, hits);
+            var target = hits.OfType<SessionGroup>().FirstOrDefault(g =>
+                g.GetFirstAncestorOfType<NavigationCanvas>() == this && !children.Contains(g) && !selected.Contains(g));
+            if (target == null) return;
+            var roots = selected.Where(g => !children.Contains(g) && !target.containedElements.Contains(g)).ToArray();
+            if (roots.Length == 0) return;
+            string reason = "";
+            foreach (var root in roots)
+                if (!target.AcceptsElement(root, ref reason)) { _report(reason); return; }
+            target.AddElements(roots);
+        }
+
         private GraphViewChange Change(GraphViewChange change)
         {
             if (_building) return change;
             if (change.movedElements != null && Writable)
             {
                 var moved = change.movedElements;
-                var positions = moved.OfType<Node>().Concat(moved.OfType<Group>()
-                    .SelectMany(g => g.containedElements.OfType<Node>())).Distinct()
+                var positions = Descendants(moved).OfType<Node>()
                     .ToDictionary(n => n.name, n => new Vector2(n.style.left.value.value, n.style.top.value.value));
-                if (positions.Count != 0) Apply(edit => edit.Move(positions));
+                if (positions.Count != 0 && Apply(edit => edit.Move(positions))) JoinSessions(moved);
             }
             change.edgesToCreate?.RemoveAll(edge => !Apply(edit => edit.Connect(edge.output.node.name, edge.input.node.name)));
             if (change.elementsToRemove != null)

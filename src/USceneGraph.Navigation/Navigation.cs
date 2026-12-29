@@ -69,8 +69,8 @@ namespace USceneGraph.Navigation
         public long EntryId { get; internal set; }
         long IReply.EntryId { get => EntryId; set => EntryId = value; }
         public Task<ModalResult<TResult>> Result => _task.Task;
-        public Task<NavigationResult> ResolveAsync(TResult answer, CancellationToken token = default) =>
-            _host.ResolveAsync(this, answer, token);
+        public Task<NavigationResult> ResolveAsync(TResult answer, CancellationToken token = default,
+            TransitionRequest? transition = null) => _host.ResolveAsync(this, answer, token, transition);
 
         void IReply.Complete(ModalEnd end, object? value) =>
             _task.TrySetResult(new ModalResult<TResult>(end, end == ModalEnd.Answered ? (TResult)value! : default!));
@@ -90,7 +90,7 @@ namespace USceneGraph.Navigation
     public sealed class NavigationIntent
     {
         internal NavigationIntent(NavigationAction action, ScreenDefinition? from, ScreenDefinition to,
-            object? arguments, bool confirmed, Session? enteringSession = null, Route? route = null)
+            object? arguments, bool confirmed, Session? enteringSession = null, Route? route = null, int backSteps = 0)
         {
             Action = action;
             From = from;
@@ -99,6 +99,7 @@ namespace USceneGraph.Navigation
             Confirmed = confirmed;
             EnteringSession = enteringSession;
             Route = route;
+            BackSteps = backSteps;
         }
         public NavigationAction Action { get; }
         public ScreenDefinition? From { get; }
@@ -107,17 +108,27 @@ namespace USceneGraph.Navigation
         public bool Confirmed { get; }
         public Session? EnteringSession { get; }
         public Route? Route { get; }
+        public int BackSteps { get; }
+    }
+
+    /// <summary>Sampled once per Tick, including busy frames. Consume only a new press.</summary>
+    public interface IBackKeyProvider
+    {
+        bool WasPressed();
     }
 
     public sealed class NavigationOptions
     {
+        public IRouter? Router { get; set; }
+        public IBackKeyProvider? BackKeyProvider { get; set; }
         public TransitionMode Mode { get; set; } = TransitionMode.Sequential;
         public TransitionOrder Order { get; set; }
-        public Func<NavigationIntent, TransitionRecipe?>? ResolveTransition { get; set; }
+        public Func<NavigationIntent, ITransition?>? ResolveTransition { get; set; }
         public Func<NavigationIntent, ITransitionEffect?>? CreateEffect { get; set; }
         public Func<NavigationLoad, IDisposable>? BeginLoading { get; set; }
         public TimeSpan EffectTimeout { get; set; } = TimeSpan.FromSeconds(10);
         public long MaxResidentMiB { get; set; } = long.MaxValue;
+        public IPreloadStrategy? PreloadStrategy { get; set; }
         public ScenePreloadLimits Preloads { get; set; } = ScenePreloadLimits.Disabled;
         /// <summary>Zero keeps the original Routes behavior of releasing consumed holds on departure.</summary>
         public int UnpreloadAdjacentDepth { get; set; }
@@ -129,17 +140,24 @@ namespace USceneGraph.Navigation
     public interface INavigation
     {
         Task<NavigationResult> PushAsync<T>(Screen<T> screen, T arguments, CancellationToken token = default,
-            NavigationStamp? confirmation = null, SessionValues? sessions = null);
+            NavigationStamp? confirmation = null, SessionValues? sessions = null,
+            TransitionRequest? transition = null);
         Task<NavigationResult> ReplaceAsync<T>(Screen<T> screen, T arguments, CancellationToken token = default,
-            NavigationStamp? confirmation = null, SessionValues? sessions = null);
+            NavigationStamp? confirmation = null, SessionValues? sessions = null,
+            TransitionRequest? transition = null);
         Task<NavigationResult> ResetAsync<T>(Screen<T> root, T arguments, string tab = "Main",
-            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null);
+            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null,
+            TransitionRequest? transition = null);
         Task<NavigationResult> SelectTabAsync<T>(string tab, Screen<T> root, T arguments,
-            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null);
+            CancellationToken token = default, NavigationStamp? confirmation = null, SessionValues? sessions = null,
+            TransitionRequest? transition = null);
         Task<NavigationResult> BackAsync(CancellationToken token = default, object? returnValue = null,
-            NavigationStamp? confirmation = null);
+            NavigationStamp? confirmation = null, TransitionRequest? transition = null);
+        Task<NavigationResult> BackAsync(int steps, CancellationToken token = default, object? returnValue = null,
+            NavigationStamp? confirmation = null, TransitionRequest? transition = null);
         Task<Presentation<TResult>> PresentAsync<T, TResult>(SceneScope owner, Dialog<T, TResult> dialog,
-            T arguments, CancellationToken token = default, SessionValues? sessions = null);
+            T arguments, CancellationToken token = default, SessionValues? sessions = null,
+            TransitionRequest? transition = null);
         Task<NavigationPin> PreloadAsync(ScreenDefinition screen, CancellationToken token = default);
         NavigationSnapshot Inspect();
     }

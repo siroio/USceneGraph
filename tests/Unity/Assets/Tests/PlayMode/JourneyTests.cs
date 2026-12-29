@@ -3,6 +3,8 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
+using USceneGraph.Navigation;
 using USceneGraph.Fixtures;
 using USceneGraph.Streaming;
 using USceneGraph.Unity;
@@ -56,6 +58,83 @@ namespace USceneGraph.Tests
                 Object.Destroy(player);
                 Object.Destroy(map);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator NativeCancelRespectsTheControlThenModalThenPage() => Await(CheckCancel());
+
+        private async Task CheckCancel()
+        {
+            var go = new GameObject("Navigation input");
+            go.SetActive(false);
+            var settings = ScriptableObject.CreateInstance<PanelSettings>();
+            var theme = ScriptableObject.CreateInstance<ThemeStyleSheet>();
+            try
+            {
+                settings.themeStyleSheet = theme;
+                var document = go.AddComponent<UIDocument>();
+                document.panelSettings = settings;
+                go.SetActive(true);
+                await Awaitable.NextFrameAsync();
+                var panel = document.rootVisualElement;
+                var root = new VisualElement();
+                panel.Add(root);
+                var home = new Screen<int>("Home", (c, _) => new ToolkitScreen(c, root, new Label("Home")), root: true);
+                var party = new Screen<int>("Party", (c, _) => new ToolkitScreen(c, root, new Label("Party")));
+                var dialog = new Dialog<int, bool>("Modal", (c, _) => new ToolkitScreen(c, root, new Label("Modal")));
+                var map = new NavigationMap(new ScreenDefinition[] { home, party, dialog }, new Route(home, party));
+                var nav = _host.StartNavigation(map, backRoot: root);
+                Assert.That((await nav.ResetAsync(home, 0)).Succeeded);
+                Assert.That((await nav.PushAsync(party, 1)).Succeeded);
+                int bubbled = 0;
+                panel.RegisterCallback<NavigationCancelEvent>(_ => bubbled++);
+                void Send(VisualElement target)
+                {
+                    using var cancel = NavigationCancelEvent.GetPooled();
+                    cancel.target = target;
+                    target.SendEvent(cancel);
+                }
+                var control = root[0];
+                void Consume(NavigationCancelEvent evt) => evt.StopPropagation();
+                control.RegisterCallback<NavigationCancelEvent>(Consume);
+                Send(control);
+                await nav.WhenIdleAsync();
+                Assert.That(nav.Inspect().Entries.Count, Is.EqualTo(2));
+                control.UnregisterCallback<NavigationCancelEvent>(Consume);
+                var presented = await nav.PresentAsync(_host.Runtime.Root, dialog, 1);
+                Assert.That(presented.Change.Succeeded);
+                Send(root[1]);
+                await nav.WhenIdleAsync();
+                Assert.That(presented.Ticket.Result.IsCompleted);
+                Assert.That((await presented.Ticket.Result).End, Is.EqualTo(ModalEnd.Dismissed));
+                Assert.That(root.Q<Label>().text, Is.EqualTo("Party"));
+                Send(root[0]);
+                await nav.WhenIdleAsync();
+                Assert.That(root.Q<Label>().text, Is.EqualTo("Home"));
+                Assert.That(bubbled, Is.Zero);
+                Send(root[0]);
+                Assert.That(bubbled, Is.EqualTo(1), "unhandled root cancel");
+                await nav.DisposeAsync();
+                await Awaitable.NextFrameAsync();
+                Send(root);
+                Assert.That(bubbled, Is.EqualTo(2), "previous host disconnected");
+                Debug.Log("USG-TEST UI Toolkit cancel consumed by control, dialog, page, then bubbled at root and after shutdown");
+            }
+            finally
+            {
+                Object.Destroy(go);
+                Object.Destroy(settings);
+                Object.Destroy(theme);
+            }
+        }
+
+        [UnityTest, Category("TargetNavigation")]
+        public IEnumerator GeneratedNavigationOnTarget()
+        {
+            var sample = Resources.Load<PlayerGraph>("USceneGraphPlayerProbe");
+            Assert.That(sample && sample.catalog);
+            yield return Await(sample.VerifyAsync());
+            Debug.Log($"USG-TEST Target navigation passed platform={Application.platform} graphics={SystemInfo.graphicsDeviceType}");
         }
     }
 }

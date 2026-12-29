@@ -1,4 +1,4 @@
-# USceneGraph Roslyn Analyzer 1.0.0-rc.3
+# USceneGraph Roslyn Analyzer 1.0.0-rc.4
 
 Unity 6000.3 用の任意導入ツール。生成したシーン一覧とゲーム側の C# をコンパイル時に検査する。対象は .NET Standard 2.0、Microsoft.CodeAnalysis.CSharp 4.3.1。DLL 名は追加ファイルの識別に使うため、`USceneGraph.dll` のまま使う。
 

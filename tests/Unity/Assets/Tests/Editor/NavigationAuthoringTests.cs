@@ -233,5 +233,147 @@ namespace USceneGraph.Tests
             Assert.That(_asset.screens.Last().session, Is.EqualTo("Lobby"));
             _asset.Validate(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.JourneyCatalog).Build());
         }
+
+        [UnityTest]
+        public IEnumerator NativeNestedSessionsContainAndMoveTheirDescendants()
+        {
+            var edit = new NavigationGraphAuthoring(_asset);
+            edit.AddSession("Team", "Lobby", new[] { "Party" });
+            edit.AutoLayout();
+            var initial = _asset.screens.ToDictionary(s => s.id, s => s.position);
+            Assert.Throws<ArgumentException>(() => edit.Reparent(new[] { "Home" }, new[] { "Lobby" }, "Team"));
+            Assert.That(_asset.screens.Single(s => s.id == "Home").session, Is.EqualTo("Lobby"));
+            var window = ScriptableObject.CreateInstance<NavigationGraphWindow>();
+            try
+            {
+                if (GraphCapture.NativeWindows)
+                {
+                    window.Show();
+                    window.position = new Rect(10, 10, 1280, 760);
+                }
+                window.Use(_asset);
+                var root = window.rootVisualElement;
+                var graph = root.Q<NavigationCanvas>();
+                var groups = graph.graphElements.ToList().OfType<Group>().ToDictionary(g => (string)g.userData);
+                var outer = groups["Lobby"];
+                var child = groups["Team"];
+                Assert.That(outer.containedElements, Does.Contain(child));
+                Assert.That(child.containedElements.Single(), Is.SameAs(graph.Q<Node>("Party")));
+                string reason = "";
+                Assert.That(child.AcceptsElement(outer, ref reason), Is.False);
+                Assert.That(outer.AcceptsElement(outer, ref reason), Is.False);
+                if (!GraphCapture.NativeWindows || root.panel == null) yield break;
+                yield return GraphWindowTests.Until(() => child.worldBound.width > 200 &&
+                    outer.worldBound.Contains(child.worldBound.center), "session geometry");
+                for (int frame = 0; frame < 6; ++frame) yield return null;
+                Assert.That(outer.worldBound.Contains(child.worldBound.min));
+                Assert.That(outer.worldBound.Contains(child.worldBound.max));
+                Assert.That(outer.worldBound.Overlaps(graph.Q<Node>("Confirm").worldBound), Is.False);
+                yield return GraphCapture.Save(null, "Party", "navigation-sessions", nested: _asset);
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                var point = outer.Q<Label>("titleLabel").worldBound.center;
+                yield return GraphWindowTests.Drag(outer, point, point + new Vector2(48, 18));
+                Undo.FlushUndoRecordObjects();
+                Vector2 Delta(string id) => _asset.screens.Single(s => s.id == id).position - initial[id];
+                Assert.That(Delta("Home").x, Is.GreaterThan(30));
+                Assert.That((Delta("Party") - Delta("Home")).magnitude, Is.LessThan(1.5f));
+                Assert.That(Delta("Battle"), Is.EqualTo(Vector2.zero));
+                Assert.That(Delta("Confirm"), Is.EqualTo(Vector2.zero));
+                Undo.PerformUndo();
+                Assert.That(Delta("Party"), Is.EqualTo(Vector2.zero));
+                Assert.That(Delta("Home"), Is.EqualTo(Vector2.zero));
+                Debug.Log("USG-TEST Nested GraphView groups moved together, cycle rejected, undo restored both");
+            }
+            finally
+            {
+                if (window.rootVisualElement.panel != null) window.Close();
+                else Object.DestroyImmediate(window);
+            }
+        }
+
+        [Test]
+        public void EditorOnlyViewIsRejectedBeforeChangingTheCatalogOrWritingPlayerCode()
+        {
+            var script = AssetDatabase.LoadAssetAtPath<MonoScript>("Assets/Tests/Editor/EditorOnlyView.cs");
+            Assert.That(script.GetClass(), Is.EqualTo(typeof(EditorOnlyView)));
+            var edit = new NavigationGraphAuthoring(_asset);
+            var screen = _asset.screens.Single(s => s.id == "Home");
+            Assert.Throws<ArgumentException>(() => edit.SetView("Home", script));
+            Assert.That(screen.viewScript, Is.Null);
+            screen.viewScript = script;
+            Assert.Throws<ArgumentException>(() => new SceneBindingSource("Fixture.Invalid").Screen(screen));
+        }
+
+        [Test]
+        public void MonoScriptAssignmentIsTypedReusableAndDoesNotOverrideTheUsersFactory()
+        {
+            var script = AssetDatabase.LoadAssetAtPath<MonoScript>("Assets/Fixtures/SharedTaskView.cs");
+            Assert.That(script.GetClass(), Is.EqualTo(typeof(SharedTaskView)));
+            var edit = new NavigationGraphAuthoring(_asset);
+            edit.SetView("Home", script);
+            edit.SetView("Party", script);
+            Assert.Throws<ArgumentException>(() => edit.SetView("Confirm", script));
+            var writer = new SceneBindingSource("Fixture.Shared");
+            foreach (var screen in _asset.screens) writer.Screen(screen);
+            var code = writer.Build(Paths.Catalog());
+            Assert.That(code, Does.Contain("if (!bindings.HasScreen(Nav_Home.Id))"));
+            Assert.That(code, Does.Contain("if (!bindings.HasScreen(Nav_Party.Id))"));
+            Assert.That(code.Split(new[] { "new global::@USceneGraph.@Fixtures.@SharedTaskView(" },
+                StringSplitOptions.None).Length, Is.EqualTo(3));
+            Assert.That(_asset.screens.Single(s => s.id == "Confirm").viewScript, Is.Null);
+            Undo.FlushUndoRecordObjects();
+            Undo.IncrementCurrentGroup();
+            edit.SetView("Party", null);
+            Undo.FlushUndoRecordObjects();
+            Assert.That(!_asset.screens.Single(s => s.id == "Party").viewScript);
+            Undo.PerformUndo();
+            Assert.That(_asset.screens.Single(s => s.id == "Party").viewScript, Is.SameAs(script));
+        }
+
+        [UnityTest]
+        public IEnumerator MovingASessionIntoAnotherGroupReparentsOnlyTheSubtree()
+        {
+            var edit = new NavigationGraphAuthoring(_asset);
+            edit.AddSession("Popup", "", new[] { "Confirm" });
+            edit.AutoLayout();
+            var window = ScriptableObject.CreateInstance<NavigationGraphWindow>();
+            try
+            {
+                if (GraphCapture.NativeWindows)
+                {
+                    window.Show();
+                    window.position = new Rect(10, 10, 1290, 820);
+                }
+                window.Use(_asset);
+                var graph = window.rootVisualElement.Q<NavigationCanvas>();
+                var groups = graph.graphElements.ToList().OfType<Group>().ToDictionary(g => (string)g.userData);
+                var target = groups["Lobby"];
+                var moved = groups["Popup"];
+                if (GraphCapture.NativeWindows)
+                {
+                    yield return GraphWindowTests.Until(() => moved.worldBound.width > 200 && target.worldBound.width > 500, "groups");
+                    for (int frame = 0; frame < 5; ++frame) yield return null;
+                }
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                if (GraphCapture.NativeWindows)
+                    yield return GraphWindowTests.Drag(moved, moved.Q<Label>("titleLabel").worldBound.center,
+                        target.worldBound.center + new Vector2(0, 30));
+                else target.AddElement(moved);
+                Undo.FlushUndoRecordObjects();
+                Assert.That(_asset.sessions.Single(s => s.id == "Popup").parent, Is.EqualTo("Lobby"));
+                Assert.That(_asset.screens.Single(s => s.id == "Confirm").session, Is.EqualTo("Popup"));
+                Undo.PerformUndo();
+                Assert.That(_asset.sessions.Single(s => s.id == "Popup").parent, Is.Empty);
+                Assert.That(_asset.screens.Single(s => s.id == "Confirm").session, Is.EqualTo("Popup"));
+                Debug.Log("USG-TEST Session group drop and undo preserved screen membership");
+            }
+            finally
+            {
+                if (window.rootVisualElement.panel != null) window.Close();
+                else Object.DestroyImmediate(window);
+            }
+        }
     }
 }

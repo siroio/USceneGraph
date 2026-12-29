@@ -25,21 +25,21 @@ namespace USceneGraph.Fixtures
             var catalog = asset.Build();
             asset.navigation.Validate(catalog);
             var index = asset.world.Build();
-            var views = new NavigationBindings();
-            SceneBindings.BindSession_Lobby(views, null);
-            SceneBindings.Nav_Home.Bind(views, Home);
-            SceneBindings.Nav_Party.Bind(views, Party);
-            SceneBindings.Nav_Battle.Bind(views, Battle);
-            SceneBindings.Nav_Confirm.Bind(views, Confirm);
-            Program = asset.navigation.Bind(views, catalog);
             root.Add(_screens = new VisualElement { name = "journey-screens" });
+            Program = SceneBindings.CreateNavigation(asset.navigation, catalog, _screens, views =>
+            {
+                SceneBindings.Nav_Home.Bind(views, Home);
+                SceneBindings.Nav_Party.Bind(views, Party);
+                SceneBindings.Nav_Battle.Bind(views, Battle);
+                SceneBindings.Nav_Confirm.Bind(views, Confirm);
+            });
             root.Add(_log = new Label { enableRichText = false });
             Host = new UnitySceneHost(catalog);
             Quest = Host.Runtime.Root.CreateChild("Quest");
             _fallback = new NavigationRecovery(root, ResetAsync);
             var options = Program.Options;
             options.EmergencyDisplay = _fallback.Show;
-            Host.StartNavigation(Program);
+            Host.StartNavigation(Program, _screens);
             Host.StartWorld(index, asset.world.Options());
         }
 

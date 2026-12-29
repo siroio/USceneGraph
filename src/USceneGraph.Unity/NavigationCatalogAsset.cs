@@ -45,6 +45,8 @@ namespace USceneGraph.Unity
             public string[] scenes = Array.Empty<string>();
             public string[] requiredServices = Array.Empty<string>();
 #if UNITY_EDITOR
+            [Tooltip("同じビューを複数の画面で使用する場合に割り当てます。")]
+            public UnityEditor.MonoScript? viewScript;
             [HideInInspector] public Vector2 position;
             [HideInInspector] public bool positioned;
 #endif

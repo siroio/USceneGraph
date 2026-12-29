@@ -77,14 +77,16 @@ namespace USceneGraph.Navigation
             op.Abort.Token.ThrowIfCancellationRequested();
             if (op.Action == NavigationAction.Replan)
             {
-                _limits = (ScenePreloadLimits)op.Value!;
-                await ReplanAsync(op);
+                var limits = op.Value as ScenePreloadLimits ?? _limits;
+                var strategy = op.Value is ScenePreloadLimits ? _strategy : (IPreloadStrategy?)op.Value;
+                await ReplanAsync(op, limits, strategy);
                 return NavigationStatus.Success;
             }
             if (_emergency && op.Action != NavigationAction.Reset) return NavigationStatus.Emergency;
             if (op.Confirmation.HasValue && !op.Confirmation.Value.Equals(Stamp)) return NavigationStatus.Stale;
             if (op.Source != null && (_modals.Count > 0 || _current?.Context != op.Source || _current.Entry.Screen != op.Target))
                 return NavigationStatus.Stale;
+            if (op.BackSteps > 1 && _modals.Count != 0) return NavigationStatus.Blocked;
             if (op.Action == NavigationAction.Resolve || (op.Action == NavigationAction.Back && _modals.Count > 0))
                 return await CloseModalAsync(op);
             if (_modals.Count > 0 && op.Action != NavigationAction.Reset && op.Action != NavigationAction.Present)
@@ -107,9 +109,11 @@ namespace USceneGraph.Navigation
                     if (_current?.Entry.Screen.Accepts(op.Value) == false) return NavigationStatus.InvalidRoute;
                     if (!_tabs.TryGetValue(_tab, out var items) || items.Count < 2)
                         return NavigationStatus.Unhandled;
-                    for (int i = items.Count - 2; i >= 0; --i)
-                        if (Map.IsBackTarget(items[i].Screen)) { entry = items[i]; break; }
-                    if (entry == null) return NavigationStatus.Unhandled;
+                    var index = _router.BackIndex(Array.AsReadOnly(items.Select(x => x.Screen).ToArray()), op.BackSteps);
+                    if (index == -1) return NavigationStatus.Unhandled;
+                    if (index < 0 || index >= items.Count - 1 || !Map.IsBackTarget(items[index].Screen))
+                        return NavigationStatus.InvalidRoute;
+                    entry = items[index];
                     break;
                 case NavigationAction.Present:
                     if (op.Target?.IsModal != true || op.Owner == null || op.Owner.RuntimeId != _runtime.RuntimeId)
@@ -117,7 +121,8 @@ namespace USceneGraph.Navigation
                     if (!op.Owner.IsOpen) return NavigationStatus.OwnerEnded;
                     break;
                 default:
-                    if (_current == null || op.Target == null || !Map.Allows(_current.Entry.Screen, op.Target))
+                    if (_current == null || op.Target == null || !Map.Contains(op.Target) || op.Target.IsModal ||
+                        !_router.Allows(_current.Entry.Screen, op.Target))
                         return NavigationStatus.InvalidRoute;
                     break;
             }
@@ -219,7 +224,16 @@ namespace USceneGraph.Navigation
                 catch (Exception error) { Log(op, NavigationStatus.Failed, error); }
             }
             foreach (var slot in departed) await RetireAsync(op, slot);
-            if (!modal) await ReplanAsync(op);
+            if (!modal)
+            {
+                try { await ReplanAsync(op, _limits, _strategy); }
+                catch (Exception error)
+                {
+                    // The screen is already committed. A policy failure must never keep stale speculation.
+                    Log(op, NavigationStatus.Failed, error, NavigationEventKind.Diagnostic, "Preload");
+                    await DropPreloadsAsync(op);
+                }
+            }
             return NavigationStatus.Success;
         }
 
@@ -270,7 +284,7 @@ namespace USceneGraph.Navigation
                 request.ThrowIfCancellationRequested();
                 if (enter) { slot.View!.BeforeOpen(); slot.View.SetVisible(true); }
                 else slot.View!.BeforeClose();
-                using var animation = _mode == TransitionMode.Immediate ? null :
+                using var animation = Immediate(op) ? null :
                     CancellationTokenSource.CreateLinkedTokenSource(request);
                 try
                 {
@@ -342,10 +356,10 @@ namespace USceneGraph.Navigation
             if (answered && (top.Reply != op.Reply || top.Entry.Id != op.Reply!.EntryId)) return NavigationStatus.Stale;
             if (!answered && !top.Entry.Screen.DismissOnBack) return NavigationStatus.Blocked;
             EnsureCommit(op, next, top);
+            var run = new TransitionRun(this, op, next ?? top, top, false);
             try
             {
-                Suspend(op, top, next);
-                await AnimateAsync(op, top, null);
+                await run.DismissAsync(next);
                 EnsureCommit(op, next, top);
                 Activate(op, next);
                 lock (_gate)
@@ -365,6 +379,7 @@ namespace USceneGraph.Navigation
                 if (!_emergency) await RestoreAsync(op, top, true);
                 throw;
             }
+            finally { run.Finish(); }
             await RetireAsync(op, top);
             return NavigationStatus.Success;
         }

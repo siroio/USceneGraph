@@ -21,25 +21,65 @@ namespace USceneGraph.Unity.Editor
             return true;
         }
 
-        /// <summary>Create a user-owned partial once. Never replace an existing script or orphaned metadata.</summary>
-        public static string CreateView(SceneGenerationProfile profile, string screenId)
+        internal static string ViewPath(SceneGenerationProfile profile, string id)
         {
-            if (!profile || !profile.catalog) throw new ArgumentException("Scene Catalog を指定してください。");
-            var asset = profile.catalog.navigation;
-            var screen = asset ? asset.screens.SingleOrDefault(s => s.id == screenId) : null;
-            if (screen == null) throw new ArgumentException("登録されていない画面です。 " + screenId);
+            var folder = Path.GetDirectoryName(AssetDatabase.GetAssetPath(profile))?.Replace('\\', '/');
+            if (string.IsNullOrEmpty(folder) || folder != "Assets" && !folder.StartsWith("Assets/", StringComparison.Ordinal))
+                throw new ArgumentException("Assets 内に保存した生成設定を指定してください。");
+            return folder + "/" + SceneBindingSource.ViewName(id) + ".cs";
+        }
+
+        public static MonoScript FindView(SceneGenerationProfile profile, string screenId)
+        {
+            var screen = profile.catalog.navigation.screens.FirstOrDefault(s => s.id == screenId);
+            return screen != null && screen.viewScript ? screen.viewScript :
+                AssetDatabase.LoadAssetAtPath<MonoScript>(ViewPath(profile, screenId));
+        }
+
+        /// <summary>Create a user-owned partial once. Never replace an existing script or orphaned metadata.</summary>
+        public static string CreateView(SceneGenerationProfile profile, string screenId, bool generateBindings = false) =>
+            CreateViews(profile, screenId ?? throw new ArgumentNullException(nameof(screenId)), generateBindings).Single();
+
+        /// <summary>Preflight all paths before writing any script. Re-running preserves user edits.</summary>
+        public static string[] CreateMissingViews(SceneGenerationProfile profile, bool generateBindings = false) =>
+            CreateViews(profile, null, generateBindings);
+
+        private static string[] CreateViews(SceneGenerationProfile profile, string id, bool generateBindings)
+        {
+            if (!profile || !profile.catalog || !profile.catalog.navigation)
+                throw new ArgumentException("画面構成を持つ Scene Catalog を指定してください。");
+            var screens = profile.catalog.navigation.screens;
+            if (id != null && !screens.Any(s => s.id == id))
+                throw new ArgumentException("登録されていない画面です。 " + id);
             var source = new SceneBindingSource(profile.targetNamespace);
-            var view = source.View(screen, profile.viewTemplate ? profile.viewTemplate.text : null);
-            var directory = Path.GetDirectoryName(AssetDatabase.GetAssetPath(profile)).Replace('\\', '/');
-            var path = directory + "/" + view.Name + ".cs";
-            if (File.Exists(path) || File.Exists(path + ".meta") || Directory.Exists(path))
-                throw new IOException("同名のファイルがあります。 " + path);
+            var all = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var pending = new List<(string Path, string Content)>();
+            foreach (var screen in screens.OrderBy(s => s.id, StringComparer.Ordinal))
+            {
+                var path = ViewPath(profile, screen.id);
+                if (!all.Add(path)) throw new IOException("ビューのファイル名が重複しています。 " + path);
+                if (id != null && screen.id != id) continue;
+                if (id == null && (screen.viewScript || File.Exists(path))) continue;
+                if (screen.viewScript) throw new IOException("割り当て済みのビューがあります。 " + screen.id);
+                if (File.Exists(path) || File.Exists(path + ".meta") || Directory.Exists(path))
+                    throw new IOException("同名のファイルがあります。 " + path);
+                var view = source.View(screen, profile.viewTemplate ? profile.viewTemplate.text : null);
+                pending.Add((path, view.Content));
+            }
+            if (!generateBindings && pending.Count == 0) return Array.Empty<string>();
             if (EditorApplication.isCompiling || EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new InvalidOperationException("コンパイル終了後、編集モードで作成してください。");
-            Prepare(profile, EditorUserBuildSettings.activeBuildTarget).Verify();
-            if (!ProjectWindowUtil.CreateScriptAssetWithContent(path, view.Content))
-                throw new IOException("スクリプトを作成できません。 " + path);
-            return path;
+            var plan = Prepare(profile, EditorUserBuildSettings.activeBuildTarget);
+            bool changed = generateBindings && plan.Write();
+            if (!generateBindings) plan.Verify();
+            try
+            {
+                foreach (var item in pending)
+                    if (!ProjectWindowUtil.CreateScriptAssetWithContent(item.Path, item.Content))
+                        throw new IOException("スクリプトを作成できません。 " + item.Path);
+            }
+            finally { if (changed) AssetDatabase.Refresh(); }
+            return pending.Select(item => item.Path).ToArray();
         }
 
         public static void Verify(SceneGenerationProfile profile, BuildTarget target, bool development)
@@ -193,6 +233,8 @@ namespace USceneGraph.Unity.Editor
                 }
                 foreach (var screen in nav.screens.OrderBy(s => s.id, StringComparer.Ordinal))
                 {
+                    if (screen.viewScript)
+                        authoring.Input("view", screen.id, GuidOf(screen.viewScript), SceneBindingSource.ViewType(screen, screen.viewScript).FullName);
                     generator.Screen(screen, exits[screen.id]);
                     authoring.Input("screen", screen.id, screen.session, screen.root, screen.singleInstance,
                         screen.arguments, screen.result, screen.dismissOnBack, screen.skipBack, screen.treeParent,

@@ -19,12 +19,14 @@ namespace USceneGraph.Unity.Editor
         private readonly SceneCatalogAsset _catalog;
         private readonly NavigationCanvas _graph;
         private readonly Action<string> _selectSession;
-        private readonly Action<string> _selectScreen, _createView;
+        private readonly Action<string> _selectScreen, _createView, _openView;
+        private readonly Func<string, MonoScript> _viewScript;
         private readonly VisualElement _fields = new();
         private readonly Label _live;
 
         internal NavigationDetails(NavigationCatalogAsset asset, SceneCatalogAsset catalog, NavigationCanvas graph,
-            Action<string> selectSession, Action<string> selectScreen, Action<string> createView = null)
+            Action<string> selectSession, Action<string> selectScreen, Action<string> createView = null,
+            Func<string, MonoScript> viewScript = null, Action<string> openView = null)
         {
             name = "navigation-details";
             var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(
@@ -36,6 +38,8 @@ namespace USceneGraph.Unity.Editor
             _selectSession = selectSession;
             _selectScreen = selectScreen;
             _createView = createView;
+            _viewScript = viewScript;
+            _openView = openView;
             style.minWidth = 245;
             contentContainer.style.paddingLeft = contentContainer.style.paddingRight = 7;
             contentContainer.style.paddingBottom = 12;
@@ -59,6 +63,7 @@ namespace USceneGraph.Unity.Editor
         {
             if (selected is Spec page)
             {
+                ViewSource(page.id);
                 var path = _graph.SessionPath(page.session);
                 if (!string.IsNullOrEmpty(path))
                 {
@@ -185,6 +190,11 @@ namespace USceneGraph.Unity.Editor
                 (edit, v) => edit.AssignSession(new[] { id }, v));
             if (!string.IsNullOrEmpty(screen.session))
                 _fields.Add(new Button(() => _selectSession(screen.session)) { text = _graph.SessionPath(screen.session) });
+            Field<UnityEngine.Object>(new ObjectField("ビューの C#")
+            {
+                objectType = typeof(MonoScript), allowSceneObjects = false,
+                tooltip = "既存の NavigationView を共有する場合に指定します。未指定なら生成したビューを使います。"
+            }, "view-script", screen.viewScript, (edit, value) => edit.SetView(id, (MonoScript)value));
             Field(new Toggle("引数型を生成"), "generate-arguments", screen.generateArguments,
                 (edit, v) => edit.EditScreen(id, page => page.generateArguments = v));
             if (!screen.generateArguments)
@@ -223,16 +233,27 @@ namespace USceneGraph.Unity.Editor
             Text("演出 ID", "screen-effect", screen.effect, (edit, v) => edit.EditScreen(id, page => page.effect = v));
             Ownership(screen.scenes, screen.requiredServices, (edit, keys, services) =>
                 edit.EditScreen(id, page => { page.scenes = keys; page.requiredServices = services; }));
-            if (_createView != null && _graph.Writable)
-                _fields.Add(new Button(() => _createView(id))
-                {
-                    name = "new-view", text = "ビューの雛形を作成",
-                    tooltip = "C# 生成後に実行。プロファイルと同じフォルダーに作成します。既存ファイルは変更しません。"
-                });
+            ViewSource(id);
             if (screen.Modal) return;
             Title("遷移先");
             foreach (var link in _asset.routes.Where(r => r.from == id))
                 _fields.Add(new Button(() => _graph.SelectRoute(id, link.to)) { text = "→ " + link.to });
+        }
+
+        private void ViewSource(string id)
+        {
+            var script = _viewScript?.Invoke(id);
+            if (script && _openView != null)
+                _fields.Add(new Button(() => _openView(id))
+                {
+                    name = "open-view", text = "ビューを開く", tooltip = AssetDatabase.GetAssetPath(script)
+                });
+            else if (_createView != null && _graph.Writable)
+                _fields.Add(new Button(() => _createView(id))
+                {
+                    name = "new-view", text = "ビューの雛形を作成",
+                    tooltip = "登録コードを更新し、プロファイルと同じフォルダーに作成します。"
+                });
         }
 
         private void Session(string id)

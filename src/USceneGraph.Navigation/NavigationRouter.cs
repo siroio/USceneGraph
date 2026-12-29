@@ -27,7 +27,15 @@ namespace USceneGraph.Navigation
         }
     }
 
-    public sealed partial class NavigationMap
+    /// <summary>Custom routing operates on immutable definitions, never on the host's live history.</summary>
+    public interface IRouter
+    {
+        bool Allows(ScreenDefinition from, ScreenDefinition to);
+        /// <summary>Oldest first, current screen last. Return -1 for an unhandled Back.</summary>
+        int BackIndex(IReadOnlyList<ScreenDefinition> history, int steps);
+    }
+
+    public sealed partial class NavigationMap : IRouter
     {
         private readonly Dictionary<ScreenDefinition, ScreenRule> _rules = new();
         private readonly Dictionary<ScreenDefinition, ScreenDefinition> _parents = new();
@@ -38,6 +46,14 @@ namespace USceneGraph.Navigation
 
         public bool IsBackTarget(ScreenDefinition screen) =>
             Contains(screen) && !screen.IsModal && (!_rules.TryGetValue(screen, out var rule) || rule.BackTarget);
+
+        public int BackIndex(IReadOnlyList<ScreenDefinition> history, int steps)
+        {
+            if (steps <= 0) throw new ArgumentOutOfRangeException(nameof(steps));
+            for (int i = history.Count - 2; i >= 0; --i)
+                if (IsBackTarget(history[i]) && --steps == 0) return i;
+            return -1;
+        }
 
         public bool Allows(ScreenDefinition from, ScreenDefinition to)
         {

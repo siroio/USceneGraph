@@ -26,7 +26,8 @@ namespace USceneGraph.Tests
             SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
 
         internal static IEnumerator Save(GraphDocument graph, string id, string name, SceneCatalogAsset catalog = null,
-            Action<string> startTest = null, LiveGraph activity = null, SceneRuntime runtime = null)
+            Action<string> startTest = null, LiveGraph activity = null, SceneRuntime runtime = null,
+            NavigationCatalogAsset nested = null)
         {
             if (!Requested) yield break;
             Assert.That(SystemInfo.graphicsDeviceType, Is.Not.EqualTo(GraphicsDeviceType.Null));
@@ -60,6 +61,22 @@ namespace USceneGraph.Tests
             go.SetActive(false);
             NavigationGraphWindow navigationWindow = null;
             var screen = new Texture2D(width, height, TextureFormat.RGB24, false);
+            var folder = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../artifacts/unity"));
+            void Capture(string view)
+            {
+                var previous = RenderTexture.active;
+                try
+                {
+                    RenderTexture.active = target;
+                    screen.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                    screen.Apply();
+                }
+                finally { RenderTexture.active = previous; }
+                Assert.That(screen.GetPixels32().Distinct().Take(129).Count(), Is.GreaterThan(128));
+                Directory.CreateDirectory(folder);
+                File.WriteAllBytes(Path.Combine(folder, "graph-" + view + ".png"), screen.EncodeToPNG());
+            }
+
             var theme = ScriptableObject.CreateInstance<ThemeStyleSheet>();
             var font = Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", "Arial" }, 14);
             try
@@ -69,15 +86,21 @@ namespace USceneGraph.Tests
                 document.panelSettings = settings;
                 go.SetActive(true);
                 var root = document.rootVisualElement;
-                var common = Resources.FindObjectsOfTypeAll<StyleSheet>().FirstOrDefault(s =>
-                    s.name.StartsWith("DefaultCommon", StringComparison.Ordinal));
-                if (common) root.styleSheets.Add(common);
+                // A filtered batch run may not have opened an Editor panel yet. Resolve
+                // Unity's actual skin explicitly so split views have their normal geometry.
+                var skin = EditorGUIUtility.isProSkin ? "DefaultCommonDark" : "DefaultCommonLight";
+                var common = EditorGUIUtility.Load($"StyleSheets/Generated/{skin}.uss.asset") as StyleSheet;
+                if (!common) common = Resources.FindObjectsOfTypeAll<StyleSheet>().FirstOrDefault(s => s.name == skin);
+                Assert.That(common, Is.Not.Null, "Missing built-in Editor style sheet " + skin);
+                root.styleSheets.Add(common);
                 root.style.unityFont = font;
+                root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromFont(font));
                 root.style.fontSize = 13;
-                if (name == "navigation-edit")
+                Debug.Log($"USG-TEST {name} uses {skin}, font {font.name}");
+                if (name is "navigation-edit" or "navigation-sessions")
                 {
                     navigationWindow = ScriptableObject.CreateInstance<NavigationGraphWindow>();
-                    navigationWindow.Use(AssetDatabase.LoadAssetAtPath<NavigationCatalogAsset>(Paths.Navigation));
+                    navigationWindow.Use(nested ? nested : AssetDatabase.LoadAssetAtPath<NavigationCatalogAsset>(Paths.Navigation));
                     foreach (var element in navigationWindow.rootVisualElement.Children().ToArray()) root.Add(element);
                     for (int i = 0; i < 4; i++) yield return null;
                     var editor = root.Q<NavigationCanvas>();
@@ -85,18 +108,19 @@ namespace USceneGraph.Tests
                     navigationWindow.ShowScreen(id);
                     editor.UpdateViewTransform(Vector3.zero, Vector3.one);
                     for (int i = 0; i < 8; i++) yield return null;
+                    if (nested)
+                    {
+                        foreach (var group in editor.graphElements.ToList().OfType<Group>())
+                        {
+                            var label = group.Q<Label>("titleLabel");
+                            Debug.Log($"USG-TEST Session {group.userData} bounds={group.worldBound} title={label.text} rect={label.worldBound} visible={label.visible}");
+                            Assert.That(label.text, Is.EqualTo(group.userData));
+                            Assert.That(label.visible && label.worldBound.width > 0 && editor.worldBound.Contains(label.worldBound.min));
+                        }
+                    }
                     Assert.That(root.Q<DropdownField>("tree-parent"), Is.Not.Null);
                     Assert.That(root.Q<EnumField>("shortcut").worldBound.width, Is.GreaterThan(100));
-                    var previousTarget = RenderTexture.active;
-                    try
-                    {
-                        RenderTexture.active = target;
-                        screen.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                        screen.Apply();
-                    }
-                    finally { RenderTexture.active = previousTarget; }
-                    var output = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../artifacts/unity"));
-                    File.WriteAllBytes(Path.Combine(output, "graph-navigation-edit.png"), screen.EncodeToPNG());
+                    Capture(name);
                     yield break;
                 }
                 var panel = new GraphPanel(_ => { }, _ => { }, () => { });
@@ -139,7 +163,13 @@ namespace USceneGraph.Tests
                     .All(n => canvas.worldBound.Contains(n.worldBound.min) && canvas.worldBound.Contains(n.worldBound.max));
                 while (!AllVisible() && EditorApplication.timeSinceStartup < timeout) yield return null;
                 for (int i = 0; i < 5; ++i) yield return null;
-                Assert.That(AllVisible(), Is.True, "the initial frame should contain the selection or all nodes when they fit");
+                if (!AllVisible())
+                {
+                    var bounds = canvas.graphElements.ToList().Where(e => e is Node or Group)
+                        .Select(e => $"{e.name} {e.worldBound}");
+                    Assert.Fail($"Initial {name} frame {canvas.worldBound}, scale {canvas.scale} did not fit: " +
+                        string.Join(", ", bounds));
+                }
                 if (name is "route" or "route-compact")
                 {
                     Assert.That(canvas.scale, Is.GreaterThanOrEqualTo(.75f));
@@ -184,18 +214,7 @@ namespace USceneGraph.Tests
                     Assert.That(list.Query<Button>().ToList().Any(b =>
                         b.text.Contains(name == "stack" ? "Confirm" : "利用可能")), Is.True);
                 }
-                var restore = RenderTexture.active;
-                try
-                {
-                    RenderTexture.active = target;
-                    screen.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                    screen.Apply();
-                }
-                finally { RenderTexture.active = restore; }
-                var folder = Path.GetFullPath(Path.Combine(Application.dataPath, "../../../artifacts/unity"));
-                Directory.CreateDirectory(folder);
-                File.WriteAllBytes(Path.Combine(folder, "graph-" + name + ".png"), screen.EncodeToPNG());
-                Assert.That(screen.GetPixels32().Distinct().Take(129).Count(), Is.GreaterThan(128));
+                Capture(name);
                 if (activity != null)
                 {
                     var button = panel.Q<ListView>(name + "-list").Query<Button>().ToList()
@@ -234,14 +253,20 @@ namespace USceneGraph.Tests
                         Assert.That(node.worldBound.height, Is.GreaterThan(80), node.name);
                         Assert.That(routes.worldBound.Contains(node.worldBound.max), Is.True, node.name);
                     }
-                    try
-                    {
-                        RenderTexture.active = target;
-                        screen.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                        screen.Apply();
-                    }
-                    finally { RenderTexture.active = restore; }
-                    File.WriteAllBytes(Path.Combine(folder, "graph-navigation.png"), screen.EncodeToPNG());
+                    Capture("navigation");
+                    navigationWindow.ShowScreen("Battle");
+                    navigationWindow.Track();
+                    routes.UpdateViewTransform(Vector3.zero, Vector3.one);
+                    for (int i = 0; i < 6; i++) yield return null;
+                    var status = root.Q<NavigationDetails>().Query<Label>().ToList()
+                        .Single(label => label.text.Contains("要求元"));
+                    Assert.That(status.text, Does.Contain("Party → Battle").And.Contain("優先度 10")
+                        .And.Contain("スコープ #").And.Contain("B　Held").And.Contain("依存元　A")
+                        .And.Contain("依存元　B").And.Contain("所有者　App/Navigation/Preload").And.Contain("取得 #"));
+                    Assert.That(status.visible && status.worldBound.height > 0 &&
+                        root.worldBound.Contains(status.worldBound.center));
+                    Capture("navigation-preload");
+                    Debug.Log("USG-TEST GraphView shows Party to Battle preload edge, priority, scope and physical hold");
                 }
                 if (name == "live") yield return PointerInteraction(panel);
                 if (compact)

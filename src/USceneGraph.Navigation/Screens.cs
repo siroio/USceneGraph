@@ -244,10 +244,11 @@ namespace USceneGraph.Navigation
         }
 
         internal IReply? Reply { get; set; }
-        public Task<NavigationResult> AnswerAsync<TResult>(TResult answer, CancellationToken token = default)
+        public Task<NavigationResult> AnswerAsync<TResult>(TResult answer, CancellationToken token = default,
+            TransitionRequest? transition = null)
         {
             if (!(Reply is ModalTicket<TResult> ticket)) throw new InvalidOperationException("Unexpected dialog result type.");
-            return ticket.ResolveAsync(answer, token);
+            return ticket.ResolveAsync(answer, token, transition);
         }
 
         public void ReportDependencyLost() => _lost();

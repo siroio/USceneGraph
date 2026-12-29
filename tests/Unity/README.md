@@ -19,6 +19,9 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 # Windows での全試験と StandaloneWindows64 のビルド・実行
 ./tests/Unity/Verify.ps1 -WindowsPlayer
 
+# 同じ試験を Windows x64 の IL2CPP Player で実行
+./tests/Unity/Verify.ps1 -Il2CppOnly
+
 # グラフの操作と描画を追加する
 ./tests/Unity/Verify.ps1 -CaptureGraphs
 
@@ -59,6 +62,16 @@ $dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
 Windows で `-IntegrationsOnly` または `-Integrations` を指定する。[専用スクリプト](IntegrationProbe/Run.ps1) が `artifacts/nav-xxxxxxxx` に別プロジェクトを作る。OpenUPM の UniTask 2.5.10、VContainer 1.20.0、R3 1.3.0 は SHA-256 を照合する。NuGet の R3 と依存 DLL は [ロックファイル](IntegrationProbe/Dependencies/packages.lock.json) で復元する。初回はネットワークと .NET SDK が必要。
 
 Unity Package Manager で 3 パッケージを追加し、Confirm のビュー雛形を作成する。二重生成でファイルが変化しないことを検査する。再コンパイル後に [結合試験](IntegrationProbe/PlayMode.cs) が同じビューの作成・表示・終了、UniTask のフレーム待機、親子コンテナとセッションの共有、R3 の購読解除を調べる。標準の検証プロジェクトにはパッケージや雛形を残さない。
+
+同じ試験の中で `Install.PrepareMissing` が未作成のビューだけを追加し、`Install.PrepareScale` が合計 102 画面を組み立てる。最後の 2 画面は [同じ C# クラス](Assets/Fixtures/SharedTaskView.cs) に異なる値を渡す。`Integration-Scale.log` と `Integration-PlayMode.xml` を確認する。
+
+## 実機で同じ遷移を確認する
+
+[GeneratedNavigationOnTarget](Assets/Tests/PlayMode/JourneyTests.cs) を `TargetNavigation` カテゴリで選べる。保存済みの [検証アセット](Assets/Fixtures/Resources/USceneGraphPlayerProbe.asset) から共通音声と区画の共有、型付きの画面遷移、回答、2 階層戻り、転送、解放を実行する。検証アセットはテストプロジェクト内だけにある。
+
+対象プラットフォームの Unity モジュール、SDK、検証専用端末を用意する。作業用と別のテストプロジェクトで Build Profiles の対象を変更し、SceneGeneration の **生成** を実行して対象別のマニフェストを更新する。Unity Test Framework で対象の Player を選び、[公式のコマンドライン引数](https://docs.unity.com/ja-jp/engine/6000.3/manual/programming-environment/test-framework-introduction/reference-command-line) なら Android で `-runTests -testPlatform Android -testCategory TargetNavigation -testResults <XMLの絶対パス>` を使う。実機でアプリが起動するため、通常の配布検証では自動実行しない。
+
+結果に `USG-TEST Target navigation passed platform=Android` が記録されたこと、追加シーン数が実行前まで戻ったことを確認する。Editor 内の PlayMode や Windows の結果は実機試験と区別する。実ゲームの実機性能は同じ端末の Profiler で別に評価する。
 
 ## 画面遷移とワールドを一緒に試す
 

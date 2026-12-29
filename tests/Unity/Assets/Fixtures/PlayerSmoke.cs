@@ -24,6 +24,11 @@ namespace USceneGraph.Fixtures
                     Check(TestDesktop.IsolatedRun(), "The smoke Player must run on its own non-input desktop.");
                     Debug.Log("USG-TEST Windows Player verified non-input desktop");
                 }
+#if ENABLE_IL2CPP
+                Debug.Log("USG-TEST Backend IL2CPP");
+#else
+                Debug.Log("USG-TEST Backend Mono");
+#endif
                 var run = VerifyAsync();
                 if (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(75))) != run)
                     throw new TimeoutException("Scene cycle did not finish");
@@ -90,6 +95,10 @@ namespace USceneGraph.Fixtures
             await host.DisposeAsync();
             Check(SceneManager.GetActiveScene() == bootstrap && SceneManager.sceneCount == 1, "No scene leaks");
             Debug.Log($"USG-TEST Released scenes={SceneManager.sceneCount} active={bootstrap.path}");
+            var generated = Resources.Load<PlayerGraph>("USceneGraphPlayerProbe");
+            Check(generated && generated.catalog, "Missing test graph. Run Verify.ps1 -PrepareDemo.");
+            await generated.VerifyAsync();
+            Check(SceneManager.sceneCount == 1 && SceneManager.GetActiveScene() == bootstrap, "Generated program leaked");
             await PreloadAsync();
             await using (var journey = new UnitySceneHost(Paths.Catalog()))
                 await JourneySmoke.RunAsync(journey, 12);

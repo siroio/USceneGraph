@@ -60,6 +60,51 @@ namespace USceneGraph.IntegrationProbe
 
         private static async Task VerifyAsync()
         {
+#if UNITY_EDITOR
+            var asset = UnityEditor.AssetDatabase.LoadAssetAtPath<NavigationCatalogAsset>(Paths.Navigation);
+            await using (var generated = new UnitySceneHost(SceneBindings.CreateCatalog()))
+            {
+                var panelRoot = new VisualElement();
+                var program = SceneBindings.StartNavigation(generated, asset, panelRoot);
+                var navigator = generated.Navigation;
+                var sessions = SessionValues.For(SceneBindings.Session_Lobby(program), 7);
+                Assert.That((await navigator.ResetAsync(SceneBindings.Screen_Home(program), 0, sessions: sessions)).Succeeded);
+                Assert.That(panelRoot.Q<Label>().text, Is.EqualTo("Home"));
+                Assert.That((await navigator.PushAsync(SceneBindings.Nav_Home.Next.To_Party(program), 3)).Succeeded);
+                Assert.That(panelRoot.Q<Label>().text, Is.EqualTo("Party"));
+                Assert.That((await navigator.PushAsync(SceneBindings.Nav_Party.Next.To_Battle(program), 4)).Succeeded);
+                Assert.That(panelRoot.Q<Label>().text, Is.EqualTo("Battle"));
+                Assert.That((await navigator.BackAsync(2, transition: TransitionRequest.Immediate)).Succeeded);
+                Assert.That(panelRoot.Q<Label>().text, Is.EqualTo("Home"));
+                var response = await navigator.PresentAsync(generated.Runtime.Root, SceneBindings.Dialog_Confirm(program),
+                    new SceneBindings.Nav_Confirm.Parameter());
+                Assert.That(response.Change.Succeeded);
+                Assert.That((await response.Ticket.ResolveAsync(true)).Succeeded);
+                Assert.That((await response.Ticket.Result).Value);
+                Assert.That(program.Map.Screens.Count, Is.EqualTo(102));
+                Assert.That((await navigator.PushAsync(SceneBindings.Nav_Home.Next.To_DailyTask(program), 7)).Succeeded);
+                Assert.That(panelRoot.Q<Label>().text, Is.EqualTo("Task 7"));
+                Assert.That((await navigator.BackAsync()).Succeeded);
+                Assert.That((await navigator.PushAsync(SceneBindings.Nav_Home.Next.To_EventTask(program), 23)).Succeeded);
+                Assert.That(panelRoot.Q<Label>().text, Is.EqualTo("Task 23"));
+                Assert.That((await navigator.BackAsync()).Succeeded);
+                var entry = SceneBindings.Nav_Home.Next.To_Flow001(program);
+                for (int i = 1; i <= 96; i++)
+                {
+                    var page = i == 1 ? entry : program.Screen<int>("Flow" + i.ToString("D3"));
+                    Assert.That((await navigator.PushAsync(page, i)).Succeeded);
+                    Assert.That(panelRoot.childCount, Is.EqualTo(1));
+                    Assert.That(panelRoot.Q<Label>().text, Is.EqualTo(page.Id));
+                }
+                Assert.That(navigator.Inspect().Entries.Count, Is.EqualTo(97));
+                Assert.That((await navigator.BackAsync(96)).Succeeded);
+                Assert.That(navigator.Inspect().Entries.Count, Is.EqualTo(1));
+                Assert.That(panelRoot.Q<Label>().text, Is.EqualTo("Home"));
+                await navigator.DisposeAsync();
+                Assert.That(panelRoot.childCount, Is.Zero);
+            }
+            Debug.Log("USG-TEST Generated bootstrap, 100 automatic views and 2 assigned views, typed session, Back(2), Back(96) and reply passed");
+#endif
             using var root = new ContainerBuilder().Build();
             await using var host = new UnitySceneHost(Paths.Catalog());
             var parent = new Session("Common", lifecycle: () => new NavigationContainer(root,

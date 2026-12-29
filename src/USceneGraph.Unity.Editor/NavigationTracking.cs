@@ -15,7 +15,7 @@ namespace USceneGraph.Unity.Editor
             var progress = snapshot.Emergency ? "復旧待ち" : snapshot.Stage == NavigationStage.Idle
                 ? "待機中" : $"{snapshot.Stage}　{snapshot.WaitingFor}　{snapshot.Elapsed.TotalMilliseconds:F0} ms";
             var pending = snapshot.Quarantined == 0 ? "" : $"　解放待ち {snapshot.Quarantined}";
-            return $"{snapshot.Tab}　{progress}　常駐見積 {used}{cap}　先読み {snapshot.Preloads.Count} シーン　" +
+            return $"{snapshot.Tab}　{snapshot.Router}　{progress}　常駐見積 {used}{cap}　先読み {snapshot.Preloads.Count} シーン　" +
                 $"データ再利用 {snapshot.ResourceHits} / 読込 {snapshot.ResourceStarts}{pending}";
         }
 
@@ -33,6 +33,14 @@ namespace USceneGraph.Unity.Editor
                     text.AppendLine($"{entry.Tab}  #{entry.EntryId}　{state}");
                     if (entry.Owner != null) text.AppendLine("所有者　" + entry.Owner);
                 }
+                foreach (var hold in snapshot.PreloadReasons.Where(h => h.Screen == page.id))
+                {
+                    if (hold.RequestedBy != null) text.AppendLine($"要求元　{hold.RequestedBy} → {hold.Screen}");
+                    var reason = hold.Priority.HasValue ? "優先度 " + hold.Priority.Value :
+                        hold.Consumed ? "使用後の再訪に備えて保持" : "未使用で到達可能";
+                    text.AppendLine($"先読み　{hold.Key}　{hold.Distance} 手先　{reason}");
+                    text.AppendLine($"  {snapshot.PreloadStrategy}　スコープ #{hold.ScopeId}");
+                }
                 foreach (var item in snapshot.Resources.Where(r => r.Screen == page.id))
                 {
                     string hops = item.Distance < 0 ? "経路外" : item.Distance + " 手先";
@@ -42,14 +50,24 @@ namespace USceneGraph.Unity.Editor
                 if (runtime != null)
                 {
                     var keys = entries.SelectMany(e => e.Scenes).Concat(page.scenes.Select(k => new SceneKey(k)))
+                        .Concat(snapshot.PreloadReasons.Where(h => h.Screen == page.id).Select(h => h.Key))
                         .Where(key => runtime.Catalog.Contains(key));
                     foreach (var key in runtime.Catalog.RequiredScenes(keys))
                     {
                         var info = runtime.Explain(key);
                         text.AppendLine($"{key}　{info.Phase}");
                         foreach (var owner in info.Owners)
-                            text.AppendLine("  " + (owner.OwnerPath ?? owner.Parent?.Key.Value ?? owner.Reason) +
-                                (owner.LeaseId.HasValue ? "  #" + owner.LeaseId : ""));
+                        {
+                            if (owner.OwnerPath != null)
+                            {
+                                text.AppendLine($"  所有者　{owner.OwnerPath}");
+                                text.AppendLine($"  スコープ #{owner.ScopeId}" +
+                                    (owner.LeaseId.HasValue ? $"　取得 #{owner.LeaseId}" : ""));
+                            }
+                            else if (owner.Parent.HasValue)
+                                text.AppendLine($"  依存元　{owner.Parent.Value.Key}");
+                            else text.AppendLine("  " + owner.Reason);
+                        }
                     }
                 }
             }
