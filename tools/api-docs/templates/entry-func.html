@@ -1,0 +1,13 @@
+<dt{% if not func.has_details %} id="{{ func.id }}"{% endif %}>
+  <span class="m-doc-wrap-bumper">
+    {%- if func.is_protected %}protected {% endif -%}
+    {{ func.prefix }}{% if func.is_virtual %}virtual {% endif -%}
+    {% if func.type %}{{ WRAP(func.type) }} {% endif -%}
+    <a href="#{{ func.id }}" class="m-doc{% if not func.has_details %}-self{% endif %}">{{ WRAP(func.name) }}</a>(</span><span class="m-doc-wrap">
+    {%- for param in func.params -%}
+      {{ WRAP(param.type_name) }}{% if param.default %} = {{ param.default }}{% endif %}{% if not loop.last %}, {% endif %}
+    {%- endfor -%}
+    ){{ func.suffix }}
+  </span>
+</dt>
+<dd>{{ func.brief }}</dd>

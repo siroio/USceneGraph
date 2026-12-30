@@ -1,6 +1,7 @@
 <Project>
   <!-- Keep the SDK's generated source and assemblies out of the local Unity package. -->
   <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <BaseOutputPath>$(MSBuildThisFileDirectory)../artifacts/bin/$(MSBuildProjectName)/</BaseOutputPath>
     <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)../artifacts/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
   </PropertyGroup>

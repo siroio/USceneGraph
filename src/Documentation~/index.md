@@ -21,6 +21,8 @@ Unity 6000.3 用。まず [シーンの準備と Scene Graph](../README.md) に�
 
 `Window → USceneGraph → Scene Graph` で対象を選び、保持理由から所有者へたどる。「保持経路を表示」で直接の保持者から要求の起点まで確認できる。診断画面を開いても所有権は増えない。
 
+毎フレーム同じサービスを参照するときは、画面やクエストの開始時に `Run` を取得し、終了時に一度返却する。`Require` の結果を保持して `TryGet` で有効性を確かめる。長期の監視には `Observe` を使う。診断を更新するときは前回の結果を `runtime.CaptureDiagnostics(previous)` に渡す。`NavigationHost.Inspect()` と `WorldStream.Inspect()` は、変化のない確定済みの結果を内部で再利用する。
+
 ## サービスを公開する
 
 Scene Catalog の **Services** に一意の Name、提供シーンの Provider、公開名の Export Id、完全修飾型名の Contract を設定する。Required By に利用側のシーンキーを並べる。必須依存が既にあれば一本にまとめる。提供側は同じ名前・型の必須公開を用意する。SceneEntry の固定の公開と、起動処理での動的な公開に対応する。動的な公開は稼働時にも検査する。
@@ -132,7 +134,7 @@ await pin.DisposeAsync();
 - `Bind(host, ready)` の ready で地形、衝突判定などの利用条件を渡せる。`IsAreaReady` は現在の状態を再評価する。診断表示は最後の結果を使い、ゲームの判定を実行しない。`IsVisible` は表示対象の判定。実際の描画や AI の切り替えはゲーム側で行う。
 - 転送は旧位置を維持したまま、移動先と安全半径内を Hold → Run にする。`TransferAsync` の check で追加の非同期検証を行える。確認後に足場を再検査し、成功時だけ Transform を移す。後の転送が先の要求を取り消す。保存や報酬は `Arrived` 後に行う。
 - 物理移動や独自ループには `WorldStream.UpdateAsync(points, timeSeconds)` と `TransferAsync` の tryMove を使う。時間は単調非減少、観測点の順序は固定。tryMove は同期的に移動を確定させる。失敗時は位置を変えず false を返す。Ready や移動確定中に自分の完了を待たない。
-- 毎フレーム位置を送る場合は `WorldPoint[]` または `List<WorldPoint>` を再利用する。近傍探索の作業領域はストリーム内で再利用する。状態が変わらない区間でも `IsAreaReady` は呼び出しごとに Ready を再評価する。
+- 観測者が一人なら `await world.UpdateAsync(new WorldPoint(x, z), timeSeconds)` で位置を直接渡せる。複数人からこの呼び出しに切り替えると、添字 0 だけが残る。複数人なら `WorldPoint[]` または `List<WorldPoint>` の同じインスタンスを使い回す。列挙だけの入力は配列に変換する。全員を退出させるには `Array.Empty<WorldPoint>()` を渡す。
 - `MaxResidentMiB` は登録した見積もりと共有依存から行う受け入れ判定。World Map 上の 0 は制限なし。転送では新旧の同時保持を含める。停止中に UI など別の利用者が予算を使うと、次の観測で先読みや猶予中の保持を返せる。別の要求元と予算枠を排他的に予約する機能はない。実際のメモリは対象端末で測定する。
 
 ## 再生中にデバッグシーンだけを追加する
@@ -148,7 +150,7 @@ await pin.DisposeAsync();
 2. 変更したシーン、カタログ、プロファイルを保存し、Inspector の **生成** を押す。隣の `Generated` に `SceneBindings.g.cs`、`Scenes.USceneGraph.additionalfile`、`SceneSources.json`、`SceneManifest.json` を生成する。同じ入力での再生成はファイルを書き換えない。
 3. `SceneBindings.CreateCatalog()`、`SceneBindings.Scene_A`、`SceneBindings.Service_Sound`、`SceneBindings.Screen_Party(program)` などを利用できる。Unity でのビュー作成・バインドやワールドの観測は引き続きゲーム側で行う。
 4. **照合** で生成物をチェックする。シーン一覧・ビルド対象・原本を変更した場合は再生成する。Active For Build で古い出力、複数の有効なプロファイル、通常ビルドへのデバッグ定義混入をビルド前に拒否する。生成物は UTF-8 / LF で Git に保存し、チェックアウトで改行を変換しない。
-5. 任意の Roslyn 解析を使う場合、別配布の `USceneGraph.dll` を **Analyzer DLL を導入…** から選ぶ。再コンパイル後に **Roslyn の適用範囲を確認**。有効にするアセンブリを確認してから Require Analyzer を設定し、保存・再生成する。診断行は **グラフで表示** からたどれる。ファイルの重複や欠落は USG009。
+5. 任意の Roslyn 解析を使う場合、別配布の `USceneGraph.dll` を **診断と Roslyn → Analyzer DLL を導入…** から選ぶ。再コンパイル後に **Roslyn の適用範囲を確認**。有効にするアセンブリを確認してから Require Analyzer を設定し、保存・再生成する。診断行は **グラフで表示** からたどれる。ファイルの重複や欠落は USG009。
 
 ## 終了
 

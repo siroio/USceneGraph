@@ -78,6 +78,31 @@ public sealed class DiagnosticTests
     }
 
     [Test]
+    public async Task HistoryEvictsMaterializedAndUnreadEventsInSequenceWithoutMutatingSnapshots()
+    {
+        await using var runtime = new TestLoader().Create(new SceneRuntimeOptions { HistoryCapacity = 4 });
+        await using var anchor = await runtime.Root.AcquireAsync("Audio", Run, "anchor");
+        var first = runtime.History();
+        var last = first[^1];
+        var shared = await runtime.Root.AcquireAsync("Audio", Run, "map");
+        var second = runtime.History();
+        Assert.That(second[1], Is.SameAs(last));
+        Assert.That(second[2].Kind, Is.EqualTo(SceneEventKind.Requested));
+        Assert.That(second[2].RequestId, Is.EqualTo(shared.RequestId));
+        Assert.That(second[2].LeaseId, Is.Null);
+        Assert.That(second[3].LeaseId, Is.EqualTo(shared.LeaseId));
+
+        await shared.DisposeAsync();
+        for (int i = 0; i < 3; i++)
+            await (await runtime.Root.AcquireAsync("Audio", Run, "extra")).DisposeAsync();
+        var final = runtime.History();
+        Assert.That(final.Select(item => item.Sequence),
+            Is.EqualTo(Enumerable.Range(9, 4).Select(offset => last.Sequence + offset)));
+        Assert.That(last.LeaseId, Is.EqualTo(anchor.LeaseId));
+        Assert.That(first[^1].Reason, Is.EqualTo("anchor"));
+    }
+
+    [Test]
     public async Task UserCancellationExceptionsCannotBlockCleanup()
     {
         var loader = new TestLoader();

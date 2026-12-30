@@ -17,7 +17,8 @@ Windows、PowerShell 7.2 以上、Git、.NET 9 ランタイムと対応 SDK、np
 3. [Unity テスト](../tests/Unity/README.md) でコンパイラ診断を再現して修正し、古い生成物によるビルド拒否を確認する。EditMode、PlayMode、GraphView の操作・描画、通常ビルド、Windows Player を実行する。Windows の Unity と Player は入力を受けない専用デスクトップのみで実行する。
 4. 別の検証プロジェクトに Addressables 2.9.1 を導入する。生成、誤設定の拒否、実コンパイラでの直接ロード検査、Play Mode、ローカル Bundle を使う Windows Player の順に確認する。
 5. さらに独立したプロジェクトに UniTask、VContainer、R3 を導入する。Unity で画面の雛形を生成し、二重作成の拒否、再コンパイル、モーダルの表示と返却、親子スコープと購読の寿命を検査する。
-6. 3 プロジェクトの Editor が報告した UPM の供給元が `LocalTarball` であることを確認する。`package` 内に UPM、ソース ZIP、Roslyn ZIP がそろい、`verification-1.0.0-rc.4` に SHA256SUMS、検査ログの抜粋、テスト結果、グラフの画像が残る。外部への公開は行わない。
+6. Windows x64 の Mono Development Build で [割り当ての回帰試験](performance.md) を実行する。`verification.txt` の `[AllocationTests]` に .NET のバイト数、`[Allocation-Player.log]` に Unity の `GC.Alloc` 発生件数を記録する。
+7. 3 プロジェクトの Editor が報告した UPM の供給元が `LocalTarball` であることを確認する。`package` 内に UPM、ソース ZIP、Roslyn ZIP がそろい、`verification-1.0.0-rc.4` に SHA256SUMS、検査ログの抜粋、テスト結果、グラフの画像が残る。外部への公開は行わない。
 
 ## 受け入れ条件と確認箇所
 

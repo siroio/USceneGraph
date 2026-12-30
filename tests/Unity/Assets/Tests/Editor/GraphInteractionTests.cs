@@ -41,6 +41,102 @@ namespace USceneGraph.Tests
             Object.DestroyImmediate(_asset);
         }
 
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator NewProjectsOnlyOfferApplicableCatalogCommands()
+        {
+            var document = _panel.Document;
+            _panel.Mode(false, null);
+            _panel.Display(null, true);
+            Assert.That(_panel.ClassListContains("no-catalog"));
+            Assert.That(_panel.Q<Button>("new-catalog").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            _panel.Mode(false, _asset);
+            Assert.That(_panel.ClassListContains("no-catalog"), Is.False);
+            Assert.That(_panel.Q<Button>("new-catalog").style.display.value, Is.EqualTo(DisplayStyle.None));
+            yield return GraphCapture.Save(document, null, "empty-scene", _asset);
+            yield return GraphCapture.Save(null, null, "empty-navigation");
+        }
+
+        internal const string SourceKey = "FestivalTownNorthVillageMarketplaceIndoorStalls";
+        internal const string TerrainKey = "FestivalTownNorthVillageSharedTerrainAndLighting";
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator LongSceneKeysLeaveRoomForConnectorsAndActions()
+        {
+            var edit = new SceneGraphAuthoring(_asset);
+            edit.Rename("A", SourceKey);
+            edit.Rename("Terrain", TerrainKey);
+            edit.Connect(TerrainKey, "Audio", SceneLink.Required);
+            Refresh();
+            var reference = _canvas.edges.ToList().Single(e => e.output.portName.Contains("Door"));
+            Assert.That(reference.output.orientation, Is.EqualTo(Orientation.Vertical));
+            var input = Node(TerrainKey).Query<Port>().ToList().Single(p => p.portName == SourceKey);
+            Assert.That(input.tooltip, Does.Contain(SourceKey));
+            yield return GraphCapture.Save(_panel.Document, "scene/" + SourceKey, "scene-labels", _asset,
+                _ => Assert.Fail("Capturing the button must never start play"));
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator ManyDependenciesKeepPreloadReachableAndDisconnectOnlyTheChosenScene()
+        {
+            // This is an in-memory catalog. None of the test scenes are opened.
+            _asset.scenes = _asset.scenes.Concat(new[] { Paths.Bootstrap, Paths.Plain, Paths.Missing,
+                    Paths.Duplicate, Paths.Debug }
+                .Select(path => new SceneCatalogAsset.Entry(System.IO.Path.GetFileNameWithoutExtension(path), path)))
+                .ToArray();
+            var source = _asset.scenes.Single(s => s.key == "A");
+            var keys = _asset.scenes.Where(s => s != source).Select(s => s.key).ToArray();
+            source.requires = keys;
+            Refresh();
+            _panel.Edit(true);
+            _panel.Select("scene/A");
+            var list = _panel.Q<GraphInspector>().Q<ListView>();
+            Assert.That(list, Is.Not.Null, "long dependency list uses virtualized rows");
+            Assert.That(list.itemsSource.Count, Is.EqualTo(8));
+            yield return GraphCapture.Save(_panel.Document, "scene/A", "scene-hub", _asset,
+                _ => Assert.Fail("Deleting a link must not start a test run"));
+            if (GraphCapture.Requested)
+                Assert.That(source.requires, Is.EquivalentTo(keys.Except(new[] { "DebugOverlay" })));
+        }
+
+        [Test]
+        public void TraceOnlyShowsRelevantControlsAndRestoresTheUsersFilter()
+        {
+            var edit = new SceneGraphAuthoring(_asset);
+            edit.Connect("A", "B", SceneLink.Preload);
+            edit.SetLimits(1, 1, 15);
+            Refresh();
+            _panel.Edit(true);
+            _panel.Select("scene/A");
+            var filter = _panel.Q<Toggle>("filter-Preload");
+            bool before = filter.value;
+            Assert.That(_panel.Q<Foldout>("scene-settings").value, Is.False);
+            Assert.That(_panel.Q<Foldout>("preload-estimate").value, Is.False);
+            Assert.That(_panel.Q<Button>("remove-preload-B"), Is.Not.Null);
+            _panel.SetView(GraphArea.Owners);
+            Assert.That(filter.style.display.value, Is.EqualTo(DisplayStyle.None));
+            _panel.Search("A");
+            Assert.That(filter.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            _panel.Browse(true);
+            Assert.That(filter.style.display.value, Is.EqualTo(DisplayStyle.None));
+            _panel.Browse(false);
+            Assert.That(filter.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(filter.value, Is.EqualTo(before));
+        }
+
+        [Test]
+        public void SameColumnReferenceUsesNativeVerticalPortsAndLeavesNoStaleInputs()
+        {
+            var first = _canvas.edges.ToList().Single(e => e.output.portName.Contains("Door"));
+            Assert.That(first.output.orientation, Is.EqualTo(Orientation.Vertical));
+            Assert.That(first.input.node, Is.SameAs(Node("B")));
+            Refresh();
+            Assert.That(Node("B").Query<Port>("reference-in").ToList(), Has.Count.EqualTo(1));
+            _panel.SetView(GraphArea.Owners);
+            Assert.That(_canvas.Q<Port>("reference-in"), Is.Null);
+            _panel.SetView(GraphArea.All);
+            Assert.That(_canvas.Query<Port>("reference-in").ToList(), Has.Count.EqualTo(1));
+        }
+
         [Test]
         public void DeliveryControlsAreOptionalAndUseTheNativeGroupsMenu()
         {

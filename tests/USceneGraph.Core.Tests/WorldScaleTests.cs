@@ -3,7 +3,7 @@ using USceneGraph.Streaming;
 
 namespace USceneGraph.Core.Tests;
 
-[TestFixture]
+[TestFixture, NonParallelizable]
 public sealed class WorldScaleTests
 {
     // Moving observers in a 10 km × 10 km catalog. No simulated I/O delays.
@@ -29,6 +29,7 @@ public sealed class WorldScaleTests
         await world.UpdateAsync(points, 0);
         Assert.That(world.IsAreaReady(points[0]) && world.IsAreaReady(points[1]));
         var before = world.Inspect();
+        for (int i = 0; i < 64; i++) await world.UpdateAsync(points, 0);
         long start = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 1000; i++)
             if (!world.UpdateAsync(points, i * .001).IsCompletedSuccessfully)

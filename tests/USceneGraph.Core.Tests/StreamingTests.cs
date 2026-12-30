@@ -90,6 +90,59 @@ public sealed class StreamingTests
     }
 
     [Test]
+    public async Task InspectionReflectsReadinessAndGraceWithoutAReplan()
+    {
+        var loader = new TestLoader();
+        await using var runtime = loader.Create();
+        var options = Options(3);
+        bool ready = true;
+        options.Ready = (_, _) => ready;
+        await using var world = new WorldStream(runtime, Areas, options);
+        await world.UpdateAsync(East, 0);
+        var active = world.Inspect();
+        Assert.That(active.Areas.Single().Visible, Is.True);
+        Assert.That(world.Inspect(), Is.SameAs(active));
+        ready = false;
+        Assert.That(world.IsAreaReady(East), Is.False);
+        var waiting = world.Inspect();
+        Assert.That(waiting.Revision, Is.EqualTo(active.Revision));
+        Assert.That(waiting.Areas.Single().State, Is.EqualTo(AreaState.NotReady));
+        Assert.That(active.Areas.Single().Visible, Is.True);
+
+        await world.UpdateAsync(Outside, 1);
+        var first = world.Inspect();
+        await world.UpdateAsync(Outside, 2);
+        var second = world.Inspect();
+        Assert.That(second.Revision, Is.EqualTo(first.Revision));
+        Assert.That(first.Areas.Single().RemainingSeconds, Is.EqualTo(3));
+        Assert.That(second.Areas.Single().RemainingSeconds, Is.EqualTo(2));
+        await world.UpdateAsync(Outside, 4);
+        Assert.That(world.Inspect().Areas, Is.Empty);
+        Assert.That(world.Inspect().Observers, Is.EqualTo(1));
+        await world.DisposeAsync();
+        Assert.That(world.Inspect().Observers, Is.Zero);
+    }
+
+    [Test]
+    public async Task SingleObserverReplacesTheGroupAndTransfersUseIndexZero()
+    {
+        var loader = new TestLoader();
+        await using var runtime = loader.Create();
+        await using var world = new WorldStream(runtime, Areas, Options());
+        await world.UpdateAsync([East, West], 0);
+        await world.UpdateAsync(East, 1);
+        Assert.That(world.Inspect().Areas.Single().Observers, Is.EqualTo(1));
+        Assert.That(runtime.Explain("B").Phase, Is.EqualTo(ScenePhase.Absent));
+        Assert.That((await world.TransferAsync(0, West, 0, _ => true)).Arrived);
+        Assert.That(world.IsAreaReady(West));
+        await world.UpdateAsync([West, West], 2);
+        Assert.That(world.Inspect().Areas.Single().Observers, Is.EqualTo(2));
+        await world.UpdateAsync([], 3);
+        Assert.That(world.Inspect().Areas, Is.Empty);
+        Assert.That(runtime.Explain("Terrain").Phase, Is.EqualTo(ScenePhase.Absent));
+    }
+
+    [Test]
     public async Task RemovingAllObserversDropsGraceImmediatelyButLeavesAnIndependentPin()
     {
         var loader = new TestLoader();

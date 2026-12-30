@@ -60,7 +60,12 @@ namespace USceneGraph.Fixtures
                 }
                 return screen;
             }
-            var home = new Screen<int>("Home", (ctx, i) => View(ctx, new Label("Home")), root: true);
+            Func<NavigationNode> lifecycle = null;
+#if DEVELOPMENT_BUILD
+            lifecycle = static () => new PlayerAllocations.HomePage();
+#endif
+            var home = new Screen<int>("Home", (ctx, i) => View(ctx, new Label("Home")), root: true,
+                lifecycle: lifecycle);
             var party = new Screen<int>("Party", (ctx, i) => View(ctx, new Label("Party")));
             var confirm = new Dialog<int, bool>("Confirm", (ctx, i) => View(ctx, new Button()));
             await using var host = new UnitySceneHost(SceneBindings.CreateCatalog());
@@ -76,8 +81,15 @@ namespace USceneGraph.Fixtures
             Check((await nav.ResetAsync(home, 0)).Succeeded, "root");
             var start = new[] { JourneySession.East };
             var destination = new[] { JourneySession.West };
+#if DEVELOPMENT_BUILD
+            await PlayerAllocations.CheckPendingAsync(host, east, start);
+#endif
             await world.UpdateAsync(start, 0);
             await runtime.WhenIdleAsync();
+#if DEVELOPMENT_BUILD
+            PlayerAllocations.CheckFrame(host, start);
+            await PlayerAllocations.CheckIdleAsync();
+#endif
             var baseline = runtime.CaptureDiagnostics();
             var sceneCount = SceneManager.sceneCount;
             int gc = GC.CollectionCount(0);

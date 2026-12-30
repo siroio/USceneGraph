@@ -19,11 +19,17 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 # Windows での全試験と StandaloneWindows64 のビルド・実行
 ./tests/Unity/Verify.ps1 -WindowsPlayer
 
-# 同じ試験を Windows x64 の IL2CPP Player で実行
+# Windows x64 の Mono Development Build で GC.Alloc を検査する
+./tests/Unity/Verify.ps1 -AllocationsOnly
+
+# 通常の Player 試験を Windows x64 の IL2CPP で実行
 ./tests/Unity/Verify.ps1 -Il2CppOnly
 
 # グラフの操作と描画を追加する
 ./tests/Unity/Verify.ps1 -CaptureGraphs
+
+# 同じ論理サイズを 150% の UI Toolkit パネルに描画する
+./tests/Unity/Verify.ps1 -CaptureGraphs -GraphPanelScale 150
 
 # 任意の Addressables 連携だけを検証する。Windows Player のビルドを含む
 ./tests/Unity/Verify.ps1 -AddressablesOnly
@@ -42,6 +48,8 @@ $dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
 
 ### Windows でのフォーカス保護
 
+`-AllocationsOnly` は [開発用 Player](Assets/Fixtures/PlayerAllocations.cs) で、Unity の `GC.Alloc` マーカーをメインスレッドに限定して記録する。最初に配列を 1,000 個確保し、検出件数が一致しなければ失敗する。参照、変更のない Core・画面スタック・ワールドの診断、画面更新、区画をまたがない移動、同じロードの待機中の移動をそれぞれ 1,000 回実行する。さらに有効な画面とワールドがある状態で 60 フレーム測る。これらの件数は 0、共有の取得と返却は 1 往復あたり平均 3 件以下、毎回失効コールバックを登録する場合は平均 14 件以下とする。[計測条件と評価](../../docs/performance.md) を参照。
+
 [WindowsTestDesktop.cs](WindowsTestDesktop.cs) は各プロセスに専用の [Windows デスクトップ](https://learn.microsoft.com/en-us/windows/win32/winstation/desktops) を割り当てる。入力中のデスクトップは切り替えない。作成や確認に失敗した場合は検証を停止する。Editor、PlayMode、Windows Player でも [デスクトップ名と入力状態](Assets/Fixtures/TestDesktop.cs) を照合する。各ログに `verified non-input desktop` が残る。デスクトップの分離は画面と入力を対象とする。CPU、メモリ、GPU は共有する。
 
 通常は `-nographics` を付け、描画可能な環境で手動実行したときもグラフ試験は UI ツリーを画面に接続しない。実ウィンドウでの操作試験は `-CaptureGraphs` を指定し、バッチ実行と入力を受け取らない専用デスクトップの両方を確認した場合だけ行う。検索は Unity の `ISearchWindowProvider` に選択を渡し、ポップアップの表示やキーボードフォーカスに依存しない。
@@ -55,7 +63,7 @@ $dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
 3. [Play Mode](AddressablesProbe/PlayMode.cs) で東西の区別、Hold から初回起動、地形の共有と解放を確認する。
 4. [Windows Player](AddressablesProbe/DeliveryPlayer.cs) では `Pack Separately` のローカル Bundle を読み込む。異なるアセットを返す誤った GUID の回収、2 人の移動、転送の競合、クエストの固定、外部アンロード、キャンセルを試す。シーン数と `AssetBundle.GetAllLoadedAssetBundles()` の件数を初期化後の基準と照合する。`maxSettledScenes` は各移動が収束した時点の追加シーン数の最大値。ロード途中のピークは含まない。
 
-[1 万区画の .NET 試験](../USceneGraph.Core.Tests/WorldScaleTests.cs) は 2 人の経路、共有、返却、近傍探索の候補数を調べる。Player と共通の割り当て計測は、ウォームアップ後にシーンの出入りがない範囲で `UpdateAsync` と `IsAreaReady` を 1,000 回実行した時の現在のスレッドの値。ゲーム側の描画や物理、シーン入れ替え時の割り当ては対象に含めない。
+[1 万区画の .NET 試験](../USceneGraph.Core.Tests/WorldScaleTests.cs) は 2 人の経路、共有、返却、近傍探索の候補数を調べる。この試験は現在のスレッドの割り当てバイト数を測る。Addressables の通常版 Player は同一区画での移動と準備判定を 1,000 回検査する。GC の件数は専用の開発用 Player で測る。
 
 ## UniTask・VContainer・R3 とコード生成
 
@@ -75,9 +83,9 @@ Unity Package Manager で 3 パッケージを追加し、Confirm のビュー�
 
 ## 画面遷移とワールドを一緒に試す
 
-1. Bootstrap を単独で再生し **Tools → USceneGraph Demo → Journey → デモ開始**。**Scene Graph を開く** から右側の「画面」と「ワールド」を切り替える。画面は [JourneySession](Assets/Fixtures/JourneySession.cs) で UI Toolkit に結び付けている。
+1. Bootstrap を単独で再生し **Tools → USceneGraph Demo → Journey → デモ開始**。**Scene Graph を開く** から詳細の「画面」と「ワールド」を切り替える。画面タブでは「遷移履歴」で履歴に切り替えられる。**Navigation Graph を開く** で同じカタログの画面遷移を追跡できる。画面は [JourneySession](Assets/Fixtures/JourneySession.cs) で UI Toolkit に結び付けている。
 2. **編成へ** で数値を変更し **出撃を確認**。確認を閉じる前に **西区画へ** を押す。画面の Confirm 行は保持元の Quest に、ワールドの B 行は実際のシーンへ移動する。**出撃 → 編成に戻る** で選択値を確認し、**終了して解放**。
-3. 編集モードで [Navigation](Assets/Scenes/Navigation.asset) を開く。Tree の Home → Party では Cross、Party → Battle では OutIn が選ばれている。線を選択して手順を確認し、画面を選択して戻り先、先読み、必要なシーンを編集できる。**生成設定** でプロファイルを確認できる。[サンプル](Assets/Fixtures/JourneySession.cs) は Lobby にセッション引数を、[Confirm](Assets/Fixtures/JourneyParameters.cs) に確認文を渡し、Battle から結果を返す。[World Map](Assets/Scenes/WorldMap.asset) を選ぶと Scene ビューで区画を編集できる。
+3. 編集モードで [Navigation](Assets/Scenes/Navigation.asset) を開く。Tree の Home → Party では Cross、Party → Battle では OutIn が選ばれている。線を選択して手順を確認し、画面を選択して戻り先、先読み、必要なシーンを編集できる。**C# 生成 → 生成設定** でプロファイルを確認できる。[サンプル](Assets/Fixtures/JourneySession.cs) は Lobby にセッション引数を、[Confirm](Assets/Fixtures/JourneyParameters.cs) に確認文を渡し、Battle から結果を返す。[World Map](Assets/Scenes/WorldMap.asset) を選ぶと Scene ビューで区画を編集できる。
 4. [Generation Profile](Assets/Fixtures/SceneGeneration.asset) が [ZoneDemo](Assets/Scenes/ZoneDemo.asset) を参照する。生成物は StandaloneWindows64 用。別ターゲットでは保存後に **生成**。バッチで `-PrepareDemo` を指定すると、不足したデモ用アセットの作成と生成処理をテスト前に行う。専用のコピーで使う。
 5. `-AnalyzerDll` は [専用の検査プロジェクト](AnalyzerProbe/Run.ps1) をレポート配下に作る。元のプロジェクトには DLL を導入しない。`-AnalyzerOnly` は解析の検証後に終了する。`-WindowsPlayer` と併用すると意図的に `SceneSources.json` のバイト列を変え、ビルドが USG009 で拒否されることも確かめる。
 
@@ -89,7 +97,7 @@ Unity Package Manager で 3 パッケージを追加し、Confirm のビュー�
 
 ## World で先読みと引き継ぎを検証する
 
-1. `Bootstrap.unity` を単独で開き、[World.asset](Assets/Scenes/World.asset) をダブルクリックする。編集状態で開くので、必須と先読みのポート、`World` と `Common` のグループを確認する。`A` の右側にある「このシーンからの先読み」には `B` が 1 段、`Audio` が 2 段と表示される。`Terrain` は必須のため先読みの追加分には含めない。
+1. `Bootstrap.unity` を単独で開き、[World.asset](Assets/Scenes/World.asset) をダブルクリックする。編集状態で開くので、必須と先読みのポート、`World` と `Common` のグループを確認する。`A` を選んで詳細の「先読みの見積もり」を開くと、 `B` が 1 段、`Audio` が 2 段と表示される。`Terrain` は必須のため先読みの追加分には含めない。
 2. **テスト再生** で `A` を起動する。通常のゲーム用ホストが既にある場合はテスト用の取得を開始しない。テスト用ホストの `App/Preview` による `Run` と `App/AutoPreload` の `Hold` を確認する。
 3. `A` の **Hold を追加** を押す。`B` を選んで **ここへ移動** を押すと、`B` は同じ世代で `Held` から `Active` に変わり、`A` は `App/Pin` によって残る。`A` の **Hold を返却** で `A` が消えても `Terrain` は `B` が使っている。
 4. **テスト用ホストを閉じる** で取得を終了し、Unity の再生を停止する。編集時に `A` の **関連操作 → グループを開く (World)** を試すと `A`、`B`、`Terrain` が追加され、`Audio` は開かない。`World.asset` はテスト起点に `Bootstrap` を指定しているため、複数シーンを開いたまま「テスト再生」できる。通常再生では従来の起動設定を使う。
@@ -116,7 +124,22 @@ Unity Package Manager で 3 パッケージを追加し、Confirm のビュー�
 | 4 Release Quest | Absent | HUD の監視を残して A と地形が解放される。Audio は Active |
 | 5 Stop | ホスト終了 | Audio も解放される |
 
-`-CaptureGraphs` はグラフィックスデバイスが必要。[グラフ試験](Assets/Tests/Editor/GraphWindowTests.cs) は Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。Windows の専用デスクトップではポートのドラッグ、インスペクターからの接続、再検査中の解除、`MiniMap` の切り替え、一覧の並べ替え、検索欄から一覧への移動と選択決定も試す。キーとポインターのイベントは試験用パネル内だけに送る。 [描画試験](Assets/Tests/Editor/GraphCapture.cs) は同じ UI Toolkit パネルを固定サイズの RenderTexture に描画し、選択とドラッグを試す。`artifacts/unity/graph-{edit,live,owners,origin,held,released,blocked,authoring,docked,docked-live,workset,workset-compact,list,list-compact,list-live,route,route-compact,preload,sources,tracking,navigation,navigation-edit,stack,stream}.png` に出力する。全 24 枚のうち `navigation-edit` は Party の編集、`navigation` はモーダル表示中の所有者と先読み。`owners` は `Terrain` の保持経路、`origin` は保持の起点、`workset` は作業セットの切り替え前の差分。`list` は編集時の一覧、`list-live` は保持元と保持先、`route` は一つの要求に絞ったグラフ。`docked`、`docked-live`、`workset-compact`、`list-compact`、`route-compact` は幅 840 px の表示。画像保存用のパネルでは Editor 専用のミニマップを無効にしている。`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。通常の `-nographics` ではネイティブウィンドウを出さずに同じ UI ツリーと更新処理を検査する。
+`-CaptureGraphs` はグラフィックスデバイスが必要。[グラフ試験](Assets/Tests/Editor/GraphWindowTests.cs) は Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。Windows の専用デスクトップではポートのドラッグ、詳細からの接続、再検査中の解除、`MiniMap` の切り替え、一覧の並べ替え、検索欄からの移動と決定、複数ホストの切り替えも試す。キーとポインターのイベントは試験用パネル内だけに送る。
+
+[描画試験](Assets/Tests/Editor/GraphCapture.cs) では実際の UI Toolkit パネルを RenderTexture に描き、`artifacts/unity/graph-*.png` に保存する。[Verify.ps1](Verify.ps1) が今回の実行で更新された 40 枚を検査する。Editor 専用のミニマップは画像保存のパネルでのみ無効にする。通常の `-nographics` はネイティブウィンドウを開かず、描画を必要としない UI ツリーと状態の更新を検査する。
+
+`-GraphPanelScale` は `100`（既定）、`125`、`150`、`200` を指定できる。例えば `150` の場合、840 × 540 のドックは 1260 × 810 の PNG になり、`artifacts/unity/panel-150/` に保存される。変更するのはオフスクリーン描画の `PanelSettings.scale` と描画先の解像度だけ。OS と Unity Editor の倍率は変わらない。
+
+| 確認すること | 主な画像名（`graph-` と `.png` を省略） |
+| --- | --- |
+| 初回のカタログ作成、同名ファイル、長いキーと接続口 | `empty-scene`、`empty-navigation`、`list-compact`、`scene-labels`、`scene-links` |
+| シーンの編集、8 件の必須依存、設定の開閉、作業セットの差分 | `authoring`、`scene-hub`、`docked`、`docked-settings`、`workset-compact` |
+| 幅 480 px の縦配置と 660 px の横配置 | `scene-narrow`、`live-narrow`、`navigation-narrow`、`navigation-compact` |
+| 画面の編集、型指定、入れ子、9 経路のスクロール | `navigation-edit`、`navigation-options`、`navigation-sessions`、`navigation-hub` |
+| モーダルの所有者、先読み、計測値と履歴 | `navigation`、`navigation-preload`、`navigation-trace`、`stack`、`stack-history` |
+| 保持元と経路、複数の先読み起点、停止失敗 | `list-live`、`owners`、`origin`、`route-compact`、`sources`、`blocked` |
+
+`sources` は `Audio` の自動 `Hold` 一つに対して `A` と `B` の二つの `Run` が先読み範囲に入る例。`blocked` は `A` の停止失敗を意図的に発生させ、直接の利用者がいなくても `Terrain` を返せない理由を示す。試験後に回収を再試行する。[Editor UI の評価基準と比較](../../docs/editor-ui-review.md) も参照。
 
 ## 実際に読み込むシーン
 

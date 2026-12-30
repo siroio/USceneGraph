@@ -8,16 +8,26 @@ using Object = UnityEngine.Object;
 
 namespace USceneGraph.Unity.Editor
 {
-    // Keep only value data. No object from a closed preview scene may survive indexing.
+    /// <summary>シーンを閉じた後でも宣言元を探せるよう、Unity オブジェクトへの参照を使わずに記録したフィールドの位置。</summary>
     [Serializable]
     internal sealed class SceneLocation
     {
+        /// <summary>検査時の GameObject の階層名。</summary>
         public string ObjectPath;
+
+        /// <summary>参照が見つかったコンポーネントの型名。</summary>
         public string Component;
+
+        /// <summary>SerializedProperty が示すフィールドのパス。</summary>
         public string Field;
+
+        /// <summary>ルートと各階層での子の番号を順に並べた経路。</summary>
         public int[] Route;
+
+        /// <summary>同じ GameObject にある複数のコンポーネントを識別する位置。</summary>
         public int ComponentIndex;
 
+        /// <summary>参照元のコンポーネントとプロパティ名を再検索用の値へ変換する。</summary>
         internal static SceneLocation From(MonoBehaviour component, string field)
         {
             var route = new Stack<int>();
@@ -37,6 +47,7 @@ namespace USceneGraph.Unity.Editor
             };
         }
 
+        /// <summary>記録した位置をたどり、階層名と型名が現在も一致する場合だけコンポーネントを返す。</summary>
         internal Object Resolve(Scene scene)
         {
             if (!scene.isLoaded || Route.Length == 0) return null;
@@ -55,43 +66,76 @@ namespace USceneGraph.Unity.Editor
         }
     }
 
+    /// <summary>一つのシリアライズされたシーン参照と、それを宣言したフィールドの位置。</summary>
     [Serializable]
     internal sealed class IndexedReference
     {
+        /// <summary>参照先のシーンキー。</summary>
         public string Key;
+
+        /// <summary>参照先で公開されている値の ID。</summary>
         public string Id;
+
+        /// <summary>参照側が求める値の完全修飾型名。</summary>
         public string Contract;
+
+        /// <summary>設定を確認または修正するための参照元の位置。</summary>
         public SceneLocation Location;
     }
 
+    /// <summary>シーンの公開宣言を値として記録した検査結果。</summary>
     [Serializable]
     internal sealed class IndexedExport
     {
+        /// <summary>シーン内で重複が許されない公開 ID。</summary>
         public string Id;
+
+        /// <summary>公開値の型を表す完全修飾名。</summary>
         public string Contract;
+
+        /// <summary>実行時に有効な公開先を必要とする指定か。</summary>
         public bool Required;
     }
 
+    /// <summary>一つのシーンから取り出した公開宣言、参照、検査結果。閉じたプレビューシーンを保持しない。</summary>
     [Serializable]
     internal sealed class IndexedScene
     {
+        /// <summary>検査したシーンのプロジェクト内のアセットパス。</summary>
         public string Path;
+
+        /// <summary>保存された依存アセットも含めて変更を検出するハッシュ。</summary>
         public string Fingerprint;
+
+        /// <summary>保存前のシーンにある編集を含んだ結果か。</summary>
         public bool Unsaved;
+
+        /// <summary>再生中の実体を直接調べた結果か。保存用の検査記録には含めない。</summary>
         [NonSerialized] public bool Instance;
+
+        /// <summary>実行時の公開処理を担当するコントローラーがあるか。</summary>
         public bool HasController;
+
+        /// <summary>シーン内の各コンポーネントで見つかったシーン間の参照。</summary>
         public List<IndexedReference> References = new();
+
+        /// <summary>このシーンが宣言した公開先。</summary>
         public List<IndexedExport> Exports = new();
+
+        /// <summary>シーン構造や公開宣言の検査で検出した問題。</summary>
         public List<string> Errors = new();
     }
 
+    /// <summary>シーンを必要なときだけ検査し、保存済みの宣言は再生開始時のドメイン再読み込みをまたいで利用する。</summary>
     internal sealed class SceneIndex
     {
+        /// <summary>現在のドメインで読み取ったシーンごとの保存済み検査結果。</summary>
         private readonly Dictionary<string, IndexedScene> _saved = new(StringComparer.Ordinal);
 
-        // Persist inspected, saved declarations across the domain reload on entering Play.
+        /// <summary>検査形式の版とパスから SessionState の保存先を決める。</summary>
         private static string CacheKey(string path) => "USceneGraph.Index.2." + path;
 
+        /// <summary>メモリまたは SessionState から最後に保存した検査結果を取得する。</summary>
         internal IndexedScene Cached(string path)
         {
             if (_saved.TryGetValue(path, out var saved)) return saved;
@@ -100,6 +144,7 @@ namespace USceneGraph.Unity.Editor
             return _saved[path] = JsonUtility.FromJson<IndexedScene>(json);
         }
 
+        /// <summary>未保存の編集を優先し、保存済みで依存ハッシュが一致していれば再検査を省く。</summary>
         internal IndexedScene Read(string path, bool force = false)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
@@ -133,6 +178,7 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        /// <summary>シーンの入口とコントローラーの配置、公開宣言、シーン間参照を検査する。</summary>
         internal static IndexedScene Inspect(Scene scene, string path, bool unsaved)
         {
             var info = new IndexedScene { Path = path, Unsaved = unsaved };
@@ -172,6 +218,7 @@ namespace USceneGraph.Unity.Editor
             return info;
         }
 
+        /// <summary>公開 ID の重複と、対象がコンテンツの配下にあることを検証して記録する。</summary>
         private static void ReadObjects(SerializedObject data, IndexedScene info, SceneEntry entry)
         {
             var objects = data.FindProperty("objects");
@@ -194,6 +241,7 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        /// <summary>入れ子のフィールドからシーン参照を探す。マネージ参照は ID で訪問を管理して循環を避ける。</summary>
         private static void ReadLinks(SerializedObject data, MonoBehaviour script, IndexedScene info)
         {
             using var field = data.GetIterator();

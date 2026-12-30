@@ -7,20 +7,36 @@ using System.Threading.Tasks;
 
 namespace USceneGraph.Navigation
 {
-    /// <summary>Score each outgoing edge. Null excludes, larger priorities win. Called on the navigation
-    /// thread, possibly twice per change. Keep this function pure. The host always enforces limits.</summary>
+    /// <summary>自動先読みで各経路を候補に含めるかを決める。容量や件数の上限はホストが適用する。</summary>
     public interface IPreloadStrategy
     {
+        /// <summary>遷移先の優先度を計算する。同一の遷移でも複数回呼ばれるため副作用を持たせない。</summary>
+        /// <param name="current">探索の起点となる画面。</param>
+        /// <param name="candidate">評価する経路。</param>
+        /// <param name="depth">起点から何段目の経路か。最初の一段は 1。</param>
+        /// <returns>同じ深さでは大きい値を優先し、null の経路は除外する。</returns>
         int? Priority(ScreenDefinition current, Route candidate, int depth);
     }
 
+    /// <summary>ホストの生成から現在までに自動先読みした物理シーンの集計。</summary>
     public readonly struct NavigationPreloadStats
     {
+        /// <summary>取得を開始した件数。処理中のものも含む。</summary>
         public int Started { get; }
+
+        /// <summary>実際の表示に利用して先読み用の保持を返した件数。</summary>
         public int Used { get; }
+
+        /// <summary>表示に利用せずに返した件数。</summary>
         public int Unused { get; }
+
+        /// <summary>取得に失敗したか、保持中に失われた件数。</summary>
         public int Failed { get; }
+
+        /// <summary>終了した先読みについて、開始から終了までの経過時間を合計した値。</summary>
         public TimeSpan TotalLifetime { get; }
+
+        /// <summary>シーン先読みの開始件数、使用結果、合計保持時間を一時点の値にまとめる。</summary>
         internal NavigationPreloadStats(int started, int used, int unused, int failed, TimeSpan age)
         {
             Started = started;
@@ -33,23 +49,47 @@ namespace USceneGraph.Navigation
 
     public sealed partial class NavigationHost
     {
+        /// <summary>一つのシーンに対して複数の遷移候補が共有する実際の先読み。</summary>
         private sealed class Speculation
         {
+            /// <summary>このシーンの保持を他の要求と独立して解除するためのスコープ。</summary>
             internal readonly SceneScope Scope;
+
+            /// <summary>取得したシーン参照が失効した場合の通知登録。</summary>
             internal CancellationTokenRegistration Lifetime;
+
+            /// <summary>先読みの開始から解放までの時間を測る時計。</summary>
             internal readonly Stopwatch Age = Stopwatch.StartNew();
+
+            /// <summary>先読み専用のスコープを保持して計測を開始する。</summary>
             internal Speculation(SceneScope scope) => Scope = scope;
         }
 
+        /// <summary>シーンキーごとに共有する実際の先読みの索引。</summary>
         private readonly Dictionary<SceneKey, Speculation> _preloads = new();
+
+        /// <summary>画面がシーンを先読みする理由。同じシーンに複数の画面が対応することがある。</summary>
         private readonly struct RetainedScene
         {
+            /// <summary>シーンを必要とする遷移先の画面。</summary>
             internal readonly ScreenDefinition Screen;
+
+            /// <summary>保持するシーンの識別子。</summary>
             internal readonly SceneKey Key;
+
+            /// <summary>この画面で既に使用したシーンを引き続き保持しているか。</summary>
             internal readonly bool Used;
+
+            /// <summary>現在地から対象画面までの経路長。</summary>
             internal readonly int Distance;
+
+            /// <summary>経路の選択に使った優先度。</summary>
             internal readonly int? Priority;
+
+            /// <summary>この先読みを要求した経路の起点。</summary>
             internal readonly string? RequestedBy;
+
+            /// <summary>遷移先と共有シーンの対応に、距離と採用理由を添える。</summary>
             internal RetainedScene(ScreenDefinition screen, SceneKey key, bool used, int distance, int? priority = null,
                 string? requestedBy = null)
             {
@@ -61,10 +101,17 @@ namespace USceneGraph.Navigation
                 RequestedBy = requestedBy;
             }
         }
+
+        /// <summary>計画に残った画面とシーンの組。物理的な保持が一つでも理由は複数残す。</summary>
         private List<RetainedScene> _retained = new();
+
+        /// <summary>次の先読み計画に適用する件数と容量の上限。</summary>
         private ScenePreloadLimits _limits;
+
+        /// <summary>経路上の候補を絞り込むアプリ側の戦略。</summary>
         private IPreloadStrategy? _strategy;
-        // Read under _gate. A single physical Hold can serve several planned destinations.
+
+        /// <summary>ロック内で保持中のシーンを各候補に対応付け、スコープごとの保持理由を返す。</summary>
         private NavigationPreloadInfo[] PreloadReasons()
         {
             var reasons = new List<NavigationPreloadInfo>();
@@ -75,152 +122,42 @@ namespace USceneGraph.Navigation
             return reasons.ToArray();
         }
 
-        private int _started, _used, _unused, _failed;
+        /// <summary>シーン単位で先読みを開始した回数。</summary>
+        private int _started;
+
+        /// <summary>実際に使われてから解除された先読みの件数。</summary>
+        private int _used;
+
+        /// <summary>使われずに解除された先読みの件数。</summary>
+        private int _unused;
+
+        /// <summary>取得に失敗したか、予期せず失効した先読みの件数。</summary>
+        private int _failed;
+
+        /// <summary>終了した先読みの保持時間の合計。</summary>
         private TimeSpan _lifetime;
 
+        /// <summary>自動先読みの開始、利用、未使用、失敗の累積値。</summary>
         public NavigationPreloadStats PreloadStats
         {
             get { lock (_gate) return new NavigationPreloadStats(_started, _used, _unused, _failed, _lifetime); }
         }
 
+        /// <summary>自動先読みの上限を変更し、現在の画面から再計画する。</summary>
+        /// <param name="limits">探索深度、件数と容量の上限。</param>
+        /// <param name="token">再計画のキャンセル要求。</param>
+        /// <returns>上限変更と再計画の結果。</returns>
         public Task<NavigationResult> SetPreloadLimitsAsync(ScenePreloadLimits limits, CancellationToken token = default) =>
             Start(new Change(NavigationAction.Replan, token, value: limits ?? throw new ArgumentNullException(nameof(limits))));
 
-        /// <summary>Re-evaluates even the same strategy. Null restores graph settings.</summary>
+        /// <summary>戦略を差し替えて再計画する。同じインスタンスでも優先度を再評価する。</summary>
+        /// <param name="strategy">優先度を計算する戦略。null で経路上の設定に戻す。</param>
+        /// <param name="token">再計画のキャンセル要求。</param>
+        /// <returns>戦略変更と再計画の結果。</returns>
         public Task<NavigationResult> SetPreloadStrategyAsync(IPreloadStrategy? strategy, CancellationToken token = default) =>
             Start(new Change(NavigationAction.Replan, token, value: strategy));
 
-        private Dictionary<ScreenDefinition, int> Distances(ScreenDefinition start)
-        {
-            var result = new Dictionary<ScreenDefinition, int> { [start] = 0 };
-            var queue = new Queue<ScreenDefinition>();
-            queue.Enqueue(start);
-            while (queue.Count > 0)
-            {
-                var node = queue.Dequeue();
-                foreach (var edge in Map.Exits(node))
-                    if (result.TryAdd(edge.To, result[node] + 1)) queue.Enqueue(edge.To);
-            }
-            return result;
-        }
-
-        private (List<SceneKey> Scenes, HashSet<ScreenDefinition> Data, Dictionary<ScreenDefinition, int> Distance)
-            Plan(ScreenDefinition start, ScenePreloadLimits limits, IPreloadStrategy? strategy, out List<RetainedScene> kept)
-        {
-            var planned = new List<SceneKey>();
-            var retained = kept = new List<RetainedScene>();
-            var data = new HashSet<ScreenDefinition>();
-            var existing = PreparedItems();
-            var enabled = limits.Depth > 0 && limits.MaxScenes > 0 && limits.BudgetMiB > 0;
-            var distances = enabled || existing.Length > 0 ? Distances(start) : new Dictionary<ScreenDefinition, int>();
-            int Hops(Prepared item) => distances.TryGetValue(item.Screen, out var hops) ? hops : -1;
-            if (!enabled) return (planned, data, distances);
-            var catalog = _runtime.Catalog;
-            var accounted = new HashSet<SceneKey>();
-            catalog.AddRequired(accounted, start.Required);
-            var residents = _runtime.ResidentKeys();
-            long residentData = DataSize();
-            long available = limits.BudgetMiB;
-            var cached = existing.ToDictionary(item => item.Screen);
-            // A marked return edge can select an existing Hold before the retention pass below.
-            // Preserve consumption per (screen, scene), including when other pages share a scene.
-            var usedKeys = new HashSet<(ScreenDefinition, SceneKey)>(
-                _retained.Where(r => r.Used).Select(r => (r.Screen, r.Key)));
-
-            var attributed = new HashSet<(ScreenDefinition, SceneKey)>();
-            bool Full() => planned.Count + data.Count >= limits.MaxScenes;
-            void ConsiderScene(ScreenDefinition page, SceneKey key, bool used, int? priority = null, string? from = null)
-            {
-                if (!attributed.Add((page, key))) return;
-                var reason = new RetainedScene(page, key, used, distances[page], priority, from);
-                if (planned.Contains(key))
-                {
-                    retained.Add(reason);
-                    return;
-                }
-                if (Full() || accounted.Contains(key)) return;
-                var extra = new HashSet<SceneKey>();
-                catalog.AddRequired(extra, new[] { key });
-                extra.ExceptWith(accounted);
-                var size = catalog.EstimatedSize(extra);
-                if (size > available || _budget != long.MaxValue &&
-                    catalog.EstimatedSize(residents.Union(extra)) > _budget - residentData) return;
-                available -= size;
-                accounted.UnionWith(extra);
-                residents.UnionWith(extra);
-                planned.Add(key);
-                retained.Add(reason);
-            }
-
-            void Consider(ScreenDefinition screen, int? priority, string? from = null)
-            {
-                if (screen == start)
-                {
-                    if (_adjacentDepth > 0) data.Add(screen);
-                    return;
-                }
-                if (priority.HasValue)
-                    foreach (var key in screen.Required)
-                    {
-                        bool used = usedKeys.Contains((screen, key));
-                        if (!used || distances[screen] <= _adjacentDepth) ConsiderScene(screen, key, used, priority, from);
-                    }
-                if (screen.Preparation == null || Full() || data.Contains(screen)) return;
-                cached.TryGetValue(screen, out var item);
-                if (item != null && item.Consumed && Hops(item) > _adjacentDepth) return;
-                var cost = screen.Preparation.EstimatedMiB;
-                var extraData = item == null ? cost : 0;
-                if (cost > available || _budget != long.MaxValue &&
-                    catalog.EstimatedSize(residents) > _budget - residentData - extraData) return;
-                available -= cost;
-                residentData += extraData;
-                data.Add(screen);
-            }
-
-            var visited = new HashSet<ScreenDefinition> { start };
-            var frontier = new List<ScreenDefinition> { start };
-            for (int depth = 1; frontier.Count != 0 && depth <= limits.Depth; depth++)
-            {
-                var next = new List<ScreenDefinition>();
-                var routes = frontier.SelectMany(Map.Exits)
-                    .Select(r => (Route: r, Priority: strategy != null ? strategy.Priority(start, r, depth)
-                        : r.Preload ? (int?)r.Priority : null))
-                    .Where(r => r.Priority.HasValue)
-                    .OrderByDescending(r => r.Priority).ThenBy(r => r.Route.To.Id, StringComparer.Ordinal);
-                foreach (var candidate in routes)
-                {
-                    var route = candidate.Route;
-                    if (!visited.Add(route.To)) continue;
-                    next.Add(route.To);
-                    Consider(route.To, candidate.Priority, route.From.Id);
-                }
-                frontier = next;
-            }
-            // An active Run temporarily replaces its Hold. Remember the origin, not a second lease.
-            var filterRetained = strategy != null || _strategy != null;
-            var pending = PreloadKeys();
-            foreach (var previous in _retained)
-            {
-                if (filterRetained && !visited.Contains(previous.Screen)) continue;
-                if (!distances.TryGetValue(previous.Screen, out int hops)) continue;
-                if (hops == 0)
-                {
-                    if (_adjacentDepth > 0) retained.Add(new RetainedScene(start, previous.Key, true, 0));
-                    continue;
-                }
-                if (previous.Used && hops > _adjacentDepth) continue;
-                if (residents.Contains(previous.Key) || pending.Contains(previous.Key))
-                    ConsiderScene(previous.Screen, previous.Key, previous.Used);
-            }
-            // Unused data may stay reachable beyond automatic expansion. Consumed data must also
-            // be within the return radius. Shortcuts never reduce the measured distance.
-            foreach (var item in existing.Where(i => i.Auto && Hops(i) >= 0 &&
-                         (!filterRetained || visited.Contains(i.Screen)) &&
-                         (!i.Consumed || Hops(i) <= _adjacentDepth)).OrderBy(Hops))
-                Consider(item.Screen, null);
-            return (planned, data, distances);
-        }
-
+        /// <summary>旧画面を先に手放す場合に残る依存と新画面の必要量を合わせて予算内か判定する。</summary>
         private bool CanFitAfterRelease(Slot? old, ScreenDefinition target)
         {
             if (_budget == long.MaxValue || Fits(target)) return true;
@@ -245,14 +182,15 @@ namespace USceneGraph.Navigation
             return _runtime.Catalog.EstimatedSize(required) <= _budget - data;
         }
 
+        /// <summary>現在の常駐分を維持したまま次の画面とその依存を追加できるか調べる。</summary>
         private bool Fits(ScreenDefinition screen)
         {
             var resident = new HashSet<SceneKey>();
             _runtime.Catalog.AddRequired(resident, screen.Required);
-            resident.UnionWith(_runtime.ResidentKeys());
-            return _runtime.Catalog.EstimatedSize(resident) <= _budget - DataSize(screen);
+            return _runtime.ResidentMiB(resident) <= _budget - DataSize(screen);
         }
 
+        /// <summary>予算が足りなければ先読みの保持を減らし、表示に必要な分が収まるか再判定する。</summary>
         private async Task<bool> FitsAsync(Change op, ScreenDefinition screen)
         {
             if (_budget == long.MaxValue || Fits(screen)) return true;
@@ -273,30 +211,35 @@ namespace USceneGraph.Navigation
             return false;
         }
 
+        /// <summary>現在の先読みを終了処理からも列挙できるようキーを複製する。</summary>
         private SceneKey[] PreloadKeys()
         {
             lock (_gate) return _preloads.Keys.ToArray();
         }
 
+        /// <summary>使用済みのシーンのうち、新しい現在地からも近いものを選び直す。</summary>
         private async Task RetainAdjacentAsync(Change op, ScreenDefinition start)
         {
             if (_adjacentDepth == 0 || !_retained.Any(r => r.Used) || _stopping) return;
-            // After close and commit, but before the old view returns Run, take only the Holds
-            // that still fit. A return trip must not unload/reload the same physical scene.
-            var (wanted, _, _) = Plan(start, _limits, _strategy, out _);
-            foreach (var key in wanted)
+            var plan = Plan(start, _limits, _strategy);
+            foreach (var key in plan.Scenes)
                 if (_retained.Any(r => r.Used && r.Key == key)) await StartHoldAsync(op, key);
         }
 
+        /// <summary>計画と現在の保持の差分から、シーンと準備データの取得または解放を行う。</summary>
         private async Task ReplanAsync(Change op, ScenePreloadLimits limits, IPreloadStrategy? strategy)
         {
             var screen = _current?.Entry.Screen;
             if (screen == null)
             {
-                lock (_gate) { _limits = limits; _strategy = strategy; }
+                lock (_gate)
+                {
+                    _limits = limits;
+                    _strategy = strategy;
+                }
                 return;
             }
-            var (wanted, data, distance) = Plan(screen, limits, strategy, out var kept);
+            var plan = Plan(screen, limits, strategy);
             if (!op.Committed) op.Abort.Token.ThrowIfCancellationRequested();
             var prepared = PreparedItems();
             lock (_gate)
@@ -304,24 +247,25 @@ namespace USceneGraph.Navigation
                 _limits = limits;
                 _strategy = strategy;
                 foreach (var item in prepared)
-                    item.Distance = distance.TryGetValue(item.Screen, out var hops) ? hops : -1;
-                _retained = kept;
+                    item.Distance = plan.Distance.TryGetValue(item.Screen, out var hops) ? hops : -1;
+                _retained = plan.Reasons;
             }
             foreach (var held in PreparedItems())
-                if (held.Auto && !data.Contains(held.Screen)) await RelinquishAsync(held, Interest.Auto);
-            foreach (var target in data)
+                if (held.Auto && !plan.Data.Contains(held.Screen)) await RelinquishAsync(held, Interest.Auto);
+            foreach (var target in plan.Data)
             {
                 if (_stopping) return;
                 var retained = Retain(target, Interest.Auto);
-                if (retained != null) lock (_gate) retained.Distance = distance[target];
+                if (retained != null) lock (_gate) retained.Distance = plan.Distance[target];
             }
             var used = new HashSet<SceneKey>();
             _runtime.Catalog.AddRequired(used, screen.Required);
             foreach (var key in PreloadKeys())
-                if (!wanted.Contains(key)) await DropAsync(op, key, used.Contains(key));
-            foreach (var key in wanted) _ = StartHoldAsync(op, key);
+                if (!plan.Scenes.Contains(key)) await DropAsync(op, key, used.Contains(key));
+            foreach (var key in plan.Scenes) _ = StartHoldAsync(op, key);
         }
 
+        /// <summary>同じキーの先読みがなければ専用スコープを登録し、保持を開始する。</summary>
         private Task StartHoldAsync(Change op, SceneKey key)
         {
             if (!_scope.IsOpen || _stopping) return Task.CompletedTask;
@@ -336,6 +280,7 @@ namespace USceneGraph.Navigation
             return PreloadAsync(op, key, item);
         }
 
+        /// <summary>先読み用の参照を取得して失効通知を登録し、失敗時は同じ世代の要求だけを片付ける。</summary>
         private async Task PreloadAsync(Change op, SceneKey key, Speculation item)
         {
             try
@@ -369,6 +314,7 @@ namespace USceneGraph.Navigation
             await ReleaseScopeAsync(op, item.Scope);
         }
 
+        /// <summary>失効した保持を索引から外し、再取得済みの同じキーを巻き込まずに後処理へ渡す。</summary>
         private void PreloadLost(SceneKey key, Speculation item)
         {
             lock (_gate)
@@ -381,6 +327,7 @@ namespace USceneGraph.Navigation
             _ = CloseLostAsync(key, item);
         }
 
+        /// <summary>失効したスコープを閉じ、先読みの失敗を診断に記録する。</summary>
         private async Task CloseLostAsync(SceneKey key, Speculation item)
         {
             var failure = new Change(NavigationAction.Replan, default) { Destination = key.Value };
@@ -392,6 +339,7 @@ namespace USceneGraph.Navigation
             finally { failure.Abort.Dispose(); }
         }
 
+        /// <summary>計画に基づくシーンと準備データの自動保持を解除する。</summary>
         private async Task DropPreloadsAsync(Change op)
         {
             lock (_gate) _retained.Clear();
@@ -400,6 +348,7 @@ namespace USceneGraph.Navigation
                 if (item.Auto) await RelinquishAsync(item, Interest.Auto);
         }
 
+        /// <summary>一件の保持を解除し、使用の有無と保持時間を統計へ反映する。</summary>
         private async Task DropAsync(Change op, SceneKey key, bool used)
         {
             Speculation item;
@@ -407,7 +356,8 @@ namespace USceneGraph.Navigation
             {
                 if (!_preloads.TryGetValue(key, out item!)) return;
                 _preloads.Remove(key);
-                if (used) _used++; else _unused++;
+                if (used) _used++;
+                else _unused++;
                 _lifetime += item.Age.Elapsed;
             }
             item.Lifetime.Dispose();

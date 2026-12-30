@@ -1,0 +1,99 @@
+#harbor {
+    --ink: rgb(239, 244, 249);
+    --muted: rgb(171, 188, 202);
+    --line: rgb(62, 75, 87);
+    --panel: rgb(30, 39, 48);
+    --selection: rgb(45, 70, 87);
+    --accent: rgb(112, 217, 208);
+    flex-grow: 1;
+    flex-direction: row;
+    color: var(--ink);
+    font-size: 16px;
+}
+#sea { flex-grow: 1; flex-basis: 0; min-width: 0; padding: 26px 32px; }
+#title { font-size: 32px; -unity-font-style: bold; letter-spacing: 0.5px; }
+#sea .port {
+    position: absolute;
+    translate: -50% 0;
+    padding: 4px 12px;
+    border-radius: 4px;
+    background-color: rgba(19, 65, 80, .84);
+    display: none;
+}
+#harbor.running #sea .port { display: flex; }
+#sea .unity-label { color: rgb(244, 255, 255); }
+#sea #message { margin-top: 2px; white-space: normal; }
+#panel { width: 376px; flex-shrink: 0; background-color: var(--panel); }
+#panel-content { padding: 16px 22px 12px; }
+#panel .unity-label { white-space: normal; color: var(--muted); }
+#panel .section, #panel .heading { -unity-font-style: bold; color: var(--ink); }
+#panel .section { font-size: 17px; flex-grow: 1; }
+#panel .heading { font-size: 22px; margin-bottom: 7px; }
+#panel .actions, #teams { flex-direction: row; align-items: center; }
+#panel .block {
+    margin-top: 15px;
+    padding-top: 14px;
+    border-top-width: 1px;
+    border-top-color: var(--line);
+}
+#panel .unity-button {
+    margin: 0;
+    padding: 4px 10px;
+    min-height: 36px;
+    background-color: rgb(52, 66, 78);
+    color: var(--ink);
+    border-width: 0;
+    border-radius: 4px;
+    flex-grow: 1;
+}
+#panel .unity-button:hover { background-color: rgb(69, 87, 101); }
+#panel .unity-button:active { background-color: rgb(34, 51, 65); }
+#panel .unity-button:focus { border-width: 1px; border-color: var(--accent); }
+#panel .unity-button.primary { background-color: var(--accent); color: rgb(15, 47, 52); -unity-font-style: bold; }
+#panel .unity-button.primary:hover { background-color: rgb(146, 235, 225); }
+#panel .unity-button.primary:active { background-color: rgb(86, 180, 179); }
+#panel #end { flex-grow: 0; flex-shrink: 0; min-height: 30px; font-size: 14px; }
+#panel #pages { margin-top: 12px; }
+#harbor.running #panel #pages { min-height: 153px; }
+#panel #closed { display: none; margin-top: 12px; }
+#panel #world .actions > .unity-button { flex-basis: 0; }
+#panel #pages .page { background-color: var(--panel); }
+#panel #pages .page > .unity-button, #panel #pages .actions { margin-top: 12px; }
+#panel #pages #Confirm { position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
+#panel #pages #Confirm .heading { font-size: 18px; }
+#panel #home, #panel #cancel, #panel #bell, #panel #team-2, #panel #team-3 { margin-left: 8px; }
+#panel #teams .unity-button { flex-basis: 0; }
+#panel #teams .selected { color: var(--accent); border-width: 1px; border-color: var(--accent); }
+#panel #world .actions { margin-top: 10px; margin-bottom: 8px; }
+#panel #world .unity-toggle { min-height: 30px; margin: 0; }
+#panel #world .unity-toggle__text { margin-left: 9px; color: var(--ink); }
+#panel #world .unity-toggle__checkmark { width: 17px; height: 17px; }
+#panel .column { font-size: 14px; }
+#panel .phase { width: 74px; -unity-text-align: middle-left; }
+#panel .count { width: 51px; -unity-text-align: middle-right; }
+#panel #ledger .actions { padding: 0 10px 6px 8px; }
+#panel .scene { flex-direction: row; padding: 3px 10px 3px 8px; align-items: center; background-color: transparent; height: 39px; }
+#panel .scene .scene-name { flex-grow: 1; color: var(--ink); -unity-text-align: middle-left; }
+#panel .scene.selected { background-color: var(--selection); }
+#panel .scene.selected:hover { background-color: rgb(56, 87, 106); }
+#panel .scene .run { color: var(--accent); }
+#panel .scene .hold { color: rgb(250, 200, 120); }
+#panel #owners { font-size: 15px; margin: 9px 8px 0; }
+#harbor.narrow { flex-direction: column; }
+#harbor.narrow #sea { padding: 10px 16px; }
+#harbor.narrow #title { font-size: 23px; }
+#harbor.narrow #panel { width: auto; height: 56%; }
+
+#harbor.paired #panel { height: 52%; }
+#harbor.paired #panel-content { flex-direction: row; }
+#harbor.paired #controls { flex-basis: 0; flex-grow: 1; }
+#harbor.paired #ledger {
+    flex-basis: 0;
+    flex-grow: 1;
+    margin: 0 0 0 16px;
+    padding: 0 0 0 16px;
+    border-top-width: 0;
+    border-left-width: 1px;
+    border-left-color: var(--line);
+}
+#harbor.paired #ledger .actions { padding-top: 2px; }

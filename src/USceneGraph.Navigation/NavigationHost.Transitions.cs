@@ -8,9 +8,11 @@ namespace USceneGraph.Navigation
 {
     public sealed partial class NavigationHost
     {
+        /// <summary>遷移の結果を確定し、必要な復旧や停止を次の操作として直列に処理する。</summary>
         private async Task DriveAsync(Change first)
         {
-            var completed = new List<(Change Op, NavigationResult Result)>();
+            List<(Change Op, NavigationResult Result)>? prior = null;
+            NavigationResult result;
             var op = first;
             while (true)
             {
@@ -35,30 +37,38 @@ namespace USceneGraph.Navigation
                 {
                     if (!op.Committed && op.Invalid.HasValue) outcome = Cause(op.Invalid.Value);
                     Log(op, outcome, op.Error, NavigationEventKind.End);
-                    completed.Add((op, new NavigationResult(outcome, op.Id, Stamp, op.Error)));
-                    if (_stopping && !_closed) Enter(op = new Change(NavigationAction.Shutdown, default));
-                    else if (!_closed && (Top?.Invalid != null || _current?.Invalid != null))
-                        Enter(op = new Change(NavigationAction.Recover, default));
-                    else
+                    result = new NavigationResult(outcome, op.Id, Stamp, op.Error);
+                    if (_closed || (!_stopping && Top?.Invalid == null && _current?.Invalid == null))
                     {
                         _active = null;
                         break;
                     }
+
+                    (prior ??= new()).Add((op, result));
+                    var action = _stopping ? NavigationAction.Shutdown : NavigationAction.Recover;
+                    Enter(op = new Change(action, default));
                 }
             }
-            // Publish outside the gate. A modal result continuation may start a new transition immediately.
-            foreach (var item in completed)
-            {
-                item.Op.Abort.Dispose();
-                foreach (var reply in item.Op.Replies) reply();
-                item.Op.Done.TrySetResult(item.Result);
-            }
+            if (prior != null)
+                foreach (var item in prior) CompleteChange(item.Op, item.Result);
+            CompleteChange(op, result);
             if (_closed) _retired.TrySetResult(true);
         }
 
+        /// <summary>復旧や停止も終えてから、モーダルへの回答と遷移の結果を呼び出し側へ返す。</summary>
+        private static void CompleteChange(Change op, NavigationResult result)
+        {
+            op.Abort.Dispose();
+            if (op.Replies != null)
+                foreach (var reply in op.Replies) reply.Ticket.Complete(reply.End, reply.Value);
+            op.Done.TrySetResult(result);
+        }
+
+        /// <summary>モーダルが失効した理由を遷移の結果に変換する。</summary>
         private static NavigationStatus Cause(ModalEnd cause) =>
             cause == ModalEnd.OwnerEnded ? NavigationStatus.OwnerEnded : NavigationStatus.DependencyLost;
 
+        /// <summary>中断、所有者の終了、依存の喪失などを区別して失敗理由を決める。</summary>
         private NavigationStatus Failure(Change op, Exception error)
         {
             lock (_gate)
@@ -70,6 +80,7 @@ namespace USceneGraph.Navigation
                 error is OperationCanceledException ? NavigationStatus.Cancelled : NavigationStatus.Failed;
         }
 
+        /// <summary>要求の有効性を確認し、復旧、再計画、モーダルの終了、画面の表示に振り分ける。</summary>
         private async Task<NavigationStatus> ExecuteAsync(Change op)
         {
             if (op.Action == NavigationAction.Shutdown) return await ShutdownAsync(op);
@@ -92,56 +103,69 @@ namespace USceneGraph.Navigation
             if (_modals.Count > 0 && op.Action != NavigationAction.Reset && op.Action != NavigationAction.Present)
                 return NavigationStatus.Blocked;
 
-            Entry? entry = null;
+            var (status, entry) = ResolveTarget(op);
+            if (entry == null) return status;
+            return await ShowAsync(op, entry);
+        }
+
+        /// <summary>要求に応じて履歴を復元するか、新しい項目を用意する。表示の変更が不要なときは結果だけを返す。</summary>
+        private (NavigationStatus Status, Entry? Entry) ResolveTarget(Change op)
+        {
             switch (op.Action)
             {
                 case NavigationAction.Reset:
                 case NavigationAction.SelectTab:
                     if (string.IsNullOrWhiteSpace(op.Tab) || op.Target?.IsRoot != true || !Map.Contains(op.Target))
-                        return NavigationStatus.InvalidRoute;
+                        return (NavigationStatus.InvalidRoute, null);
                     if (op.Action == NavigationAction.SelectTab && _tabs.TryGetValue(op.Tab!, out var previous))
                     {
-                        if (_tab == op.Tab) return NavigationStatus.Success;
-                        entry = previous[previous.Count - 1];
+                        if (_tab == op.Tab) return (NavigationStatus.Success, null);
+                        return (NavigationStatus.Success, previous[previous.Count - 1]);
                     }
                     break;
                 case NavigationAction.Back:
-                    if (_current?.Entry.Screen.Accepts(op.Value) == false) return NavigationStatus.InvalidRoute;
-                    if (!_tabs.TryGetValue(_tab, out var items) || items.Count < 2)
-                        return NavigationStatus.Unhandled;
-                    var index = _router.BackIndex(Array.AsReadOnly(items.Select(x => x.Screen).ToArray()), op.BackSteps);
-                    if (index == -1) return NavigationStatus.Unhandled;
-                    if (index < 0 || index >= items.Count - 1 || !Map.IsBackTarget(items[index].Screen))
-                        return NavigationStatus.InvalidRoute;
-                    entry = items[index];
-                    break;
+                    return ResolveBackTarget(op);
                 case NavigationAction.Present:
                     if (op.Target?.IsModal != true || op.Owner == null || op.Owner.RuntimeId != _runtime.RuntimeId)
-                        return NavigationStatus.InvalidRoute;
-                    if (!op.Owner.IsOpen) return NavigationStatus.OwnerEnded;
+                        return (NavigationStatus.InvalidRoute, null);
+                    if (!op.Owner.IsOpen) return (NavigationStatus.OwnerEnded, null);
                     break;
                 default:
                     if (_current == null || op.Target == null || !Map.Contains(op.Target) || op.Target.IsModal ||
                         !_router.Allows(_current.Entry.Screen, op.Target))
-                        return NavigationStatus.InvalidRoute;
+                        return (NavigationStatus.InvalidRoute, null);
                     break;
             }
-            if (entry == null)
-            {
-                if (op.Target == null || !Map.Contains(op.Target)) return NavigationStatus.InvalidRoute;
-                var inherited = op.Action == NavigationAction.Reset || op.Action == NavigationAction.SelectTab
-                    ? null : Top?.Entry.Values;
-                entry = new Entry(++_nextEntry, op.Target, op.Value, SessionValues.Select(op.Target, op.Sessions, inherited));
-            }
-            return await ShowAsync(op, entry);
+
+            if (op.Target == null || !Map.Contains(op.Target)) return (NavigationStatus.InvalidRoute, null);
+            var inherited = op.Action == NavigationAction.Reset || op.Action == NavigationAction.SelectTab
+                ? null : Top?.Entry.Values;
+            var id = ++_nextEntry;
+            var values = SessionValues.Select(op.Target, op.Sessions, inherited);
+            return (NavigationStatus.Success, new Entry(id, op.Target, op.Value, values));
         }
 
+        /// <summary>戻り値の契約を照合し、ルーターが選んだ添字が履歴内の有効な戻り先か確かめる。</summary>
+        private (NavigationStatus Status, Entry? Entry) ResolveBackTarget(Change op)
+        {
+            if (_current?.Entry.Screen.Accepts(op.Value) == false) return (NavigationStatus.InvalidRoute, null);
+            if (!_tabs.TryGetValue(_tab, out var items) || items.Count < 2)
+                return (NavigationStatus.Unhandled, null);
+
+            var history = Array.AsReadOnly(items.Select(entry => entry.Screen).ToArray());
+            var index = _router.BackIndex(history, op.BackSteps);
+            if (index == -1) return (NavigationStatus.Unhandled, null);
+            if (index < 0 || index >= items.Count - 1 || !Map.IsBackTarget(items[index].Screen))
+                return (NavigationStatus.InvalidRoute, null);
+            return (NavigationStatus.Success, items[index]);
+        }
+
+        /// <summary>遷移先を準備し、ガードと演出を通過したら履歴を確定する。確定前の失敗時は以前の表示を復元する。</summary>
         private async Task<NavigationStatus> ShowAsync(Change op, Entry entry)
         {
             var screen = entry.Screen;
             op.Destination = screen.Id;
             var old = Top;
-            bool modal = screen.IsModal;
             bool rebuild = _emergency && op.Action == NavigationAction.Reset;
             lock (_gate)
                 if (screen.SingleInstance && (_quarantined.Any(s => s.Entry.Screen == screen) ||
@@ -165,43 +189,7 @@ namespace USceneGraph.Navigation
                 }
                 var path = PlanTree(op, entry);
                 await run.PlayAsync(intent);
-                old = run.Previous;
-                EnsureCommit(op, candidate, old);
-                Activate(op, candidate);
-                lock (_gate)
-                {
-                    EnsureCommit(op, candidate, old);
-                    MarkConsumed(candidate);
-                    entry.State = candidate.State;
-                    if (modal) _modals.Add(candidate);
-                    else
-                    {
-                        if (op.Action == NavigationAction.Reset)
-                        {
-                            for (int i = _modals.Count - 1; i >= 0; i--)
-                            {
-                                var closing = _modals[i];
-                                departed.Add(closing);
-                                FinishModal(op, closing, ModalEnd.Dismissed, null);
-                            }
-                            _modals.Clear();
-                            _tabs.Clear();
-                        }
-                        if (_current != null)
-                        {
-                            // Only values saved before departure belong to this entry. Ignore writes
-                            // from a stale context or a delayed DisposeAsync after it has left.
-                            _current.Entry.State = new Dictionary<string, object?>(_current.State);
-                            departed.Add(_current);
-                        }
-                        CommitPath(op, entry, path);
-                        _current = candidate;
-                        _revision++;
-                    }
-                    _candidate = null;
-                    _input = candidate;
-                    op.Committed = true;
-                }
+                CommitScreen(op, candidate, run.Previous, path, departed);
             }
             catch (Exception failure)
             {
@@ -212,31 +200,83 @@ namespace USceneGraph.Navigation
             }
             finally { run.Finish(); }
 
+            await FinishScreenAsync(op, screen, departed);
+            return NavigationStatus.Success;
+        }
+
+        /// <summary>アプリ側の有効化処理をロックの外で呼び、戻った時点で所有者の有効性を再確認して入力先を切り替える。</summary>
+        private void CommitScreen(Change op, Slot candidate, Slot? previous, List<Entry>? path, List<Slot> departed)
+        {
+            EnsureCommit(op, candidate, previous);
+            Activate(op, candidate);
+            lock (_gate)
+            {
+                EnsureCommit(op, candidate, previous);
+                MarkConsumed(candidate);
+                candidate.Entry.State = candidate.State;
+                if (candidate.Entry.Screen.IsModal)
+                    _modals.Add(candidate);
+                else
+                    ReplaceScreen(op, candidate, path, departed);
+
+                _candidate = null;
+                _input = candidate;
+                op.Committed = true;
+            }
+        }
+
+        /// <summary>通常画面の履歴を確定する。離脱後の書き込みが履歴を変えないよう、現在の状態を複製する。</summary>
+        private void ReplaceScreen(Change op, Slot candidate, List<Entry>? path, List<Slot> departed)
+        {
+            if (op.Action == NavigationAction.Reset)
+            {
+                for (int i = _modals.Count - 1; i >= 0; i--)
+                {
+                    var closing = _modals[i];
+                    departed.Add(closing);
+                    FinishModal(op, closing, ModalEnd.Dismissed, null);
+                }
+                _modals.Clear();
+                _tabs.Clear();
+            }
+
+            if (_current != null)
+            {
+                _current.Entry.State = new Dictionary<string, object?>(_current.State);
+                departed.Add(_current);
+            }
+
+            CommitPath(op, candidate.Entry, path);
+            _current = candidate;
+            _revision++;
+        }
+
+        /// <summary>確定後に旧画面を解放し、先読みを更新する。再計画の失敗時は新しい画面を残し、古い先読みを破棄する。</summary>
+        private async Task FinishScreenAsync(Change op, ScreenDefinition screen, List<Slot> departed)
+        {
             if (_emergency)
             {
                 lock (_gate) _emergency = false;
                 try { _emergencyDisplay?.Invoke(false); }
                 catch (Exception error) { Emergency(op, error); }
             }
-            if (!modal && departed.Count != 0)
+            if (!screen.IsModal && departed.Count != 0)
             {
                 try { await RetainAdjacentAsync(op, screen); }
                 catch (Exception error) { Log(op, NavigationStatus.Failed, error); }
             }
             foreach (var slot in departed) await RetireAsync(op, slot);
-            if (!modal)
+            if (screen.IsModal) return;
+
+            try { await ReplanAsync(op, _limits, _strategy); }
+            catch (Exception error)
             {
-                try { await ReplanAsync(op, _limits, _strategy); }
-                catch (Exception error)
-                {
-                    // The screen is already committed. A policy failure must never keep stale speculation.
-                    Log(op, NavigationStatus.Failed, error, NavigationEventKind.Diagnostic, "Preload");
-                    await DropPreloadsAsync(op);
-                }
+                Log(op, NavigationStatus.Failed, error, NavigationEventKind.Diagnostic, "Preload");
+                await DropPreloadsAsync(op);
             }
-            return NavigationStatus.Success;
         }
 
+        /// <summary>確定前にキャンセルと新旧の画面の有効性を確認する。</summary>
         private void EnsureCommit(Change op, Slot? next, Slot? old)
         {
             op.Abort.Token.ThrowIfCancellationRequested();
@@ -250,6 +290,7 @@ namespace USceneGraph.Navigation
             }
         }
 
+        /// <summary>入力先を一時的に空にし、次の画面へ引き継げない処理を停止する。</summary>
         private void Suspend(Change op, Slot? old, Slot? next)
         {
             lock (_gate) _input = null;
@@ -257,6 +298,7 @@ namespace USceneGraph.Navigation
             old?.View?.SetInput(false);
         }
 
+        /// <summary>待機対象を記録しながら、アプリ側の演出を非同期で実行する。</summary>
         private async Task EffectAsync(Change op, string description, Func<Task> run)
         {
             Log(op, kind: NavigationEventKind.EffectBegin, target: description);
@@ -273,6 +315,7 @@ namespace USceneGraph.Navigation
             }
         }
 
+        /// <summary>開閉する画面の演出を追跡し、期限を超えた処理が触れるビューを保護する。</summary>
         private async Task AnimateAsync(Change op, Slot? closing, Slot? opening)
         {
             var slot = opening ?? closing!;
@@ -282,7 +325,11 @@ namespace USceneGraph.Navigation
             {
                 var request = op.Abort.Token;
                 request.ThrowIfCancellationRequested();
-                if (enter) { slot.View!.BeforeOpen(); slot.View.SetVisible(true); }
+                if (enter)
+                {
+                    slot.View!.BeforeOpen();
+                    slot.View.SetVisible(true);
+                }
                 else slot.View!.BeforeClose();
                 using var animation = Immediate(op) ? null :
                     CancellationTokenSource.CreateLinkedTokenSource(request);
@@ -293,7 +340,11 @@ namespace USceneGraph.Navigation
                             () => enter ? slot.View!.OpenAsync(animation.Token) : slot.View!.CloseAsync(animation.Token));
                     request.ThrowIfCancellationRequested();
                     if (enter) slot.View!.AfterOpen();
-                    else { slot.View!.SetVisible(false); slot.View.AfterClose(); }
+                    else
+                    {
+                        slot.View!.SetVisible(false);
+                        slot.View.AfterClose();
+                    }
                 }
                 finally { Cancel(animation); }
             }
@@ -306,6 +357,7 @@ namespace USceneGraph.Navigation
             await slot.Effect;
         }
 
+        /// <summary>旧画面の入力を復元し、必要に応じて開く演出もやり直す。</summary>
         private async Task RestoreAsync(Change op, Slot? slot, bool reOpen)
         {
             if (slot == null || !slot.Valid || _stopping) return;
@@ -346,6 +398,7 @@ namespace USceneGraph.Navigation
             }
         }
 
+        /// <summary>最前面のモーダルと回答先を照合し、閉じる演出を経て下の画面へ入力を戻す。</summary>
         private async Task<NavigationStatus> CloseModalAsync(Change op)
         {
             if (_modals.Count == 0) return NavigationStatus.Stale;
@@ -384,10 +437,11 @@ namespace USceneGraph.Navigation
             return NavigationStatus.Success;
         }
 
+        /// <summary>遷移が終わってから呼び出し元へ返す回答または終了理由を登録する。</summary>
         private static void FinishModal(Change op, Slot slot, ModalEnd end, object? answer)
         {
             var terminal = slot.Invalid ?? end;
-            op.Replies.Add(() => slot.Reply!.Complete(terminal, answer));
+            (op.Replies ??= new()).Add((slot.Reply!, terminal, answer));
         }
     }
 }

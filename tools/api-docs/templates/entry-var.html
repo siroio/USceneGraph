@@ -1,0 +1,6 @@
+<dt{% if not var.has_details %} id="{{ var.id }}"{% endif %}>
+  {% if var.is_static and not var.type.startswith("const ") %}static {% endif %}{{ WRAP(var.type) }}
+  <a href="#{{ var.id }}" class="m-doc{% if not var.has_details %}-self{% endif %}">{{ var.name|e }}</a>
+  {%- if var.id in ACCESSORS %} {{ ACCESSORS[var.id] }}{% endif %}
+</dt>
+<dd>{{ var.brief }}</dd>

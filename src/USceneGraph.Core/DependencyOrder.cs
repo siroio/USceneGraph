@@ -4,9 +4,10 @@ using System.Linq;
 
 namespace USceneGraph
 {
-    /// <summary>Shared by Core and the standalone analyzer. The input keys and their edges are sorted.</summary>
+    /// <summary>Core と Roslyn が共用する依存順序と循環経路の計算。キーと隣接リストは整列済みのものを受け取る。</summary>
     internal static class DependencyOrder
     {
+        /// <summary>Kosaraju 法で強連結成分を識別し、複数の頂点を含む成分ごとに一つの循環を報告する。閉路がなければ最初の走査結果がロード順になる。</summary>
         internal static List<T> Compute<T>(T[] keys, Dictionary<T, List<T>> children, IComparer<T> comparer,
             Action<T[]> onCycle) where T : notnull
         {
@@ -15,7 +16,6 @@ namespace USceneGraph
                 foreach (var child in pair.Value) parents[child].Add(pair.Key);
             var cycles = new List<T[]>();
             var order = Postorder(keys, children);
-            // Second pass of Kosaraju. For a DAG, the first pass already gives the load order.
             var seen = new HashSet<T>();
             var component = new HashSet<T>();
             var stack = new Stack<T>();
@@ -42,6 +42,7 @@ namespace USceneGraph
             return order;
         }
 
+        /// <summary>再帰を使わず、すべての依存先を訪れた後にその要求元を記録する。</summary>
         private static List<T> Postorder<T>(T[] keys, Dictionary<T, List<T>> children) where T : notnull
         {
             var order = new List<T>(keys.Length);

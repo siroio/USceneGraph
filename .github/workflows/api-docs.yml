@@ -1,0 +1,58 @@
+name: API documentation
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: GitHub Pages に公開する
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install m.css dependencies
+        run: |
+          python -m pip install --only-binary=:all: -r tools/api-docs/requirements.txt
+      - name: Generate API documentation
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --output doxygen.tar.gz \
+            https://www.doxygen.nl/files/doxygen-1.18.0.linux.bin.tar.gz
+          echo '14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90  doxygen.tar.gz' | sha256sum --check
+          tar -xzf doxygen.tar.gz doxygen-1.18.0/bin/doxygen
+          cd "$GITHUB_WORKSPACE"
+          DOXYGEN="$RUNNER_TEMP/doxygen-1.18.0/bin/doxygen" python tools/api-docs/build.py
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: artifacts/reference
+
+  deploy:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

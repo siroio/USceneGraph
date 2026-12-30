@@ -43,6 +43,31 @@ public sealed class ExportTests
     }
 
     [Test]
+    public async Task ClosingTheBorrowerInsideTheLivenessProbeInvalidatesTheRead()
+    {
+        Action? close = null;
+        var loader = new TestLoader
+        {
+            Starting = (activation, _) =>
+            {
+                activation.Publish("bell", "live", isAlive: _ => { close?.Invoke(); return true; });
+                return Task.CompletedTask;
+            }
+        };
+        await using var runtime = loader.Create();
+        await using var lease = await runtime.Root.AcquireAsync("Audio", Run, "music");
+        var scope = runtime.Root.CreateChild("Map");
+        var bell = new SceneRef<string>("Audio", "bell");
+        Assert.That(scope.TryResolve(bell, out var borrowed), Is.True);
+        close = () => _ = scope.DisposeAsync();
+        Assert.That(borrowed.TryGet(out var value), Is.False);
+        Assert.That(value, Is.Null);
+        close = null;
+        await scope.DisposeAsync();
+        Assert.That(lease.Require(bell).TryGet(out _), Is.True);
+    }
+
+    [Test]
     public async Task OldHandleDoesNotRevive()
     {
         var loader = WithDoor();

@@ -7,14 +7,17 @@ using UnityEngine.SceneManagement;
 
 namespace USceneGraph.Unity.Editor
 {
+    /// <summary>グラフで指定したシーンや参照元を Unity のシーン編集画面と Project ウィンドウで開く操作。</summary>
     internal static class SceneNavigation
     {
+        /// <summary>選択したシーンと必須の依存先だけをまとめて開く。</summary>
         internal static bool OpenRequired(GraphNode start)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || start.IsScope || start.State != null) return false;
             return OpenAll(GraphQuery.Trace(start).ToArray());
         }
 
+        /// <summary>同じグループのシーンを抽出してまとめて開く。</summary>
         internal static bool OpenGroup(GraphDocument document, string group)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || document.Sample != null ||
@@ -23,9 +26,9 @@ namespace USceneGraph.Unity.Editor
             return nodes.Length != 0 && OpenAll(nodes);
         }
 
+        /// <summary>対象の全シーンを先に確認し、参照だけの相手を自動で開かずに必要なものを追加する。</summary>
         private static bool OpenAll(GraphNode[] nodes)
         {
-            // Preflight the entire closure before opening anything. A reference never opens its target.
             if (nodes.Any(n => n.Missing || !AssetDatabase.LoadAssetAtPath<SceneAsset>(n.Path)))
             {
                 EditorWindow.focusedWindow?.ShowNotification(new GUIContent("必須シーンのパスを確認してください。"));
@@ -46,6 +49,7 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        /// <summary>シーンアセットを Project ウィンドウで示す。</summary>
         internal static void Ping(string path)
         {
             var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(path);
@@ -54,6 +58,7 @@ namespace USceneGraph.Unity.Editor
             EditorGUIUtility.PingObject(scene);
         }
 
+        /// <summary>開いているシーンを再利用し、未ロードなら既存の構成を残したまま追加で開く。</summary>
         internal static Scene Open(string path)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || !AssetDatabase.LoadAssetAtPath<SceneAsset>(path))
@@ -62,6 +67,7 @@ namespace USceneGraph.Unity.Editor
             return scene.isLoaded ? scene : EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
         }
 
+        /// <summary>参照を宣言したシーンを開き、記録した位置から元のコンポーネントを選択する。</summary>
         internal static void SelectSource(GraphEdge edge)
         {
             Scene scene = default;

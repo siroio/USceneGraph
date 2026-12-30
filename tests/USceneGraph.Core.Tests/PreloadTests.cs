@@ -26,6 +26,30 @@ public sealed class PreloadTests
     }
 
     [Test]
+    public async Task FirstDirectRunOfAnActiveDependencyStartsPreloadingUntilTheLastDirectReturn()
+    {
+        var catalog = new SceneCatalog([new SceneDefinition("Game", "A"), Area("A", 1, "B"), Area("B", 1)],
+            new ScenePreloadLimits(1, 1, 2));
+        await using var runtime = new SceneRuntime(catalog, new TestLoader());
+        await using var game = await runtime.Root.AcquireAsync("Game", SceneMode.Run, "play");
+        Assert.That(runtime.Explain("B").Phase, Is.EqualTo(ScenePhase.Absent));
+
+        var first = await runtime.Root.AcquireAsync("A", SceneMode.Run, "first");
+        await runtime.WhenIdleAsync();
+        var held = runtime.Explain("B");
+        Assert.That(held.Phase, Is.EqualTo(ScenePhase.Held));
+        var second = await runtime.Root.AcquireAsync("A", SceneMode.Run, "second");
+        await first.DisposeAsync();
+        Assert.That(runtime.Explain("B").InstanceId, Is.EqualTo(held.InstanceId));
+        Assert.That(runtime.Explain("B").Owners.Count, Is.EqualTo(1));
+
+        await second.DisposeAsync();
+        await runtime.WhenIdleAsync();
+        Assert.That(runtime.Explain("B").Phase, Is.EqualTo(ScenePhase.Absent));
+        Assert.That(runtime.Explain("A").Phase, Is.EqualTo(ScenePhase.Active));
+    }
+
+    [Test]
     public void ALongCyclicWorldIsTraversedOnceAndStillRespectsTheSceneLimit()
     {
         const int count = 10000;

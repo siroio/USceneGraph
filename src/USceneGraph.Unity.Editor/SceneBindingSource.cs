@@ -10,27 +10,53 @@ using USceneGraph.Navigation;
 
 namespace USceneGraph.Unity.Editor
 {
-    // Only verified CLR types and escaped string literals are emitted into the generated file.
+    /// <summary>検証済みの型名とエスケープした文字列から、カタログを利用するための C# ソースを組み立てる。</summary>
     internal sealed class SceneBindingSource
     {
+        /// <summary>生成コードの識別子として検証した出力先の名前空間。</summary>
         private readonly string _namespace;
-        private readonly HashSet<string> _identifiers = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, Type> _types = new(StringComparer.Ordinal);
-        private readonly StringBuilder _members = new(), _scenes = new(), _services = new();
 
+        /// <summary>キーを識別子に変換した後の名前の衝突を検出する集合。</summary>
+        private readonly HashSet<string> _identifiers = new(StringComparer.Ordinal);
+
+        /// <summary>この生成中に解決した完全修飾名と CLR 型の対応。</summary>
+        private readonly Dictionary<string, Type> _types = new(StringComparer.Ordinal);
+
+        /// <summary>型付きのシーンキー、公開値、画面操作を宣言するコードの出力先。</summary>
+        private readonly StringBuilder _members = new();
+
+        /// <summary>カタログのシーン定義を構築するコードの出力先。</summary>
+        private readonly StringBuilder _scenes = new();
+
+        /// <summary>サービスと提供元を登録するコードの出力先。</summary>
+        private readonly StringBuilder _services = new();
+
+        /// <summary>セッションと画面の既定の実装を登録するコードの出力先。</summary>
         private readonly StringBuilder _register = new();
+
+        /// <summary>生成する UI Toolkit ビューの親要素の型名。</summary>
         private const string Element = "global::UnityEngine.UIElements.VisualElement";
+
+        /// <summary>生成する画面遷移コードから参照するカタログの型名。</summary>
         private const string Asset = "global::USceneGraph.Unity.NavigationCatalogAsset";
+
+        /// <summary>生成した定義を開始する Unity ホストの型名。</summary>
         private const string Host = "global::USceneGraph.Unity.UnitySceneHost";
 
+        /// <summary>出力先が空でないことを確認し、名前空間を C# で表記できる形にする。</summary>
         internal SceneBindingSource(string name)
         {
             if (string.IsNullOrEmpty(name)) throw new ArgumentException("名前空間が空です。");
             _namespace = Qualified(name);
         }
 
+        /// <summary>生成する識別子の先頭に使える文字か判定する。</summary>
         private static bool Letter(char c) => c == '_' || char.IsLetter(c);
+
+        /// <summary>生成する識別子の二文字目以降に使える文字か判定する。</summary>
         private static bool Valid(char c) => Letter(c) || char.IsDigit(c);
+
+        /// <summary>修飾名を要素ごとに検証し、C# の予約語と衝突しない形に変換する。</summary>
         private static string Qualified(string name)
         {
             var parts = name.Split('.');
@@ -39,6 +65,7 @@ namespace USceneGraph.Unity.Editor
             return string.Join(".", parts.Select(part => "@" + part));
         }
 
+        /// <summary>実際の CLR 型を一意に解決し、生成側から参照できる完全修飾名を返す。</summary>
         private string TypeName(string name, bool reference = false)
         {
             if (!_types.TryGetValue(name, out var type))
@@ -55,9 +82,11 @@ namespace USceneGraph.Unity.Editor
             return "global::" + Qualified(type.FullName.Replace('+', '.'));
         }
 
+        /// <summary>接頭辞を付けてシーンや画面の ID を C# の識別子に変換する。</summary>
         private static string Identifier(string prefix, string id) =>
             prefix + "_" + new string(id.Select(c => Valid(c) ? c : '_').ToArray());
 
+        /// <summary>変換した識別子を登録し、既に使用済みなら生成前にエラーにする。</summary>
         private string Symbol(string prefix, string id)
         {
             string member = Identifier(prefix, id);
@@ -65,6 +94,7 @@ namespace USceneGraph.Unity.Editor
             return member;
         }
 
+        /// <summary>カタログの値を引用符や改行を含めて安全な C# 文字列リテラルに変換する。</summary>
         private static string Literal(string value)
         {
             var result = new StringBuilder("\"");
@@ -76,9 +106,11 @@ namespace USceneGraph.Unity.Editor
             return result.Append('"').ToString();
         }
 
+        /// <summary>依存するシーンのキーを初期化する配列式を生成する。</summary>
         private static string Keys(IEnumerable<SceneKey> keys) =>
             "new global::USceneGraph.SceneKey[] { " + string.Join(", ", keys.Select(k => Literal(k.Value))) + " }";
 
+        /// <summary>一つのシーンについて型付きキーと読み込み元、必須依存の定義を出力する。</summary>
         internal void Scene(SceneDefinition item)
         {
             string key = Symbol("Scene", item.Key.Value);
@@ -89,15 +121,18 @@ namespace USceneGraph.Unity.Editor
                 FormattableString.Invariant($".WithPreload({item.EstimatedMiB}, {item.PreloadPriority}, {Keys(item.PreloadTargets)}),"));
         }
 
+        /// <summary>シーンが公開する値に対応した型付きの参照を出力する。</summary>
         internal void Export(string scene, string export, string contract) =>
             Reference(Symbol("Export", scene + "_" + export), scene, export, contract);
 
+        /// <summary>シーンキーと公開 ID を指定して値にアクセスするための宣言を出力する。</summary>
         private void Reference(string name, string scene, string export, string contract)
         {
             var type = "global::USceneGraph.SceneRef<" + TypeName(contract, true) + ">";
             _members.AppendLine($"        public static readonly {type} {name} = new {type}({Literal(scene)}, {Literal(export)});");
         }
 
+        /// <summary>サービス名、提供シーン、利用側を結ぶ定義を出力する。</summary>
         internal void Service(SceneService service)
         {
             Reference(Symbol("Service", service.Name), service.Provider.Value, service.ExportId, service.Contract);
@@ -105,19 +140,25 @@ namespace USceneGraph.Unity.Editor
                 $"{Literal(service.Provider.Value)}, {Literal(service.ExportId)}, {Literal(service.Contract)}, {Keys(service.RequiredBy)}),");
         }
 
+        /// <summary>生成コードから参照する画面遷移 API の名前空間。</summary>
         private const string Nav = "global::USceneGraph.Navigation.";
+
+        /// <summary>画面遷移を組み立てるプログラムの型名。</summary>
         private const string Program = "global::USceneGraph.Unity.NavigationProgram";
+
+        /// <summary>画面やセッションの実装を登録するオブジェクトの型名。</summary>
         private const string Bindings = "global::USceneGraph.Unity.NavigationBindings";
 
+        /// <summary>自動生成する引数型またはカタログで明示された引数型の名前を返す。</summary>
         private string Parameter(NavigationCatalogAsset.ScreenSpec spec) =>
             spec.generateArguments ? Identifier("Nav", spec.id) + ".Parameter" : TypeName(spec.arguments);
 
-        // Unity rebuilds the script domain when assemblies or the active build target change.
+        /// <summary>対象の切り替えや再コンパイルで更新される Player 用のアセンブリ名の集合。</summary>
         private static readonly Lazy<HashSet<string>> PlayerAssemblies = new(() =>
             new HashSet<string>(CompilationPipeline.GetAssemblies(AssembliesType.PlayerWithoutTestAssemblies)
                 .Select(a => a.name), StringComparer.Ordinal));
 
-        // Only the Editor inspects constructors. Generated Player code uses a direct new expression.
+        /// <summary>Editor 上でビューの型とコンストラクターを検証し、Player では直接生成できるようにする。</summary>
         internal static Type ViewType(NavigationCatalogAsset.ScreenSpec screen, MonoScript script)
         {
             var type = script.GetClass();
@@ -140,8 +181,10 @@ namespace USceneGraph.Unity.Editor
             throw new ArgumentException(screen.id + " のビューに (ScreenContext, 引数型, VisualElement) の公開コンストラクターが必要です。");
         }
 
+        /// <summary>画面 ID をビューファイルと生成クラスで共通の名前に変換する。</summary>
         internal static string ViewName(string id) => Identifier("Nav", id);
 
+        /// <summary>プロジェクト固有の雛形がない場合に使う最小限の UI Toolkit ビュー。</summary>
         private const string StarterView =
             "using UnityEngine.UIElements;\nusing USceneGraph.Navigation;\nusing USceneGraph.Unity;\n\n" +
             "namespace #NAMESPACE#\n{\n    public static partial class SceneBindings\n    {\n" +
@@ -151,6 +194,7 @@ namespace USceneGraph.Unity.Editor
             "            {\n                var page = new VisualElement();\n                page.Add(new Label(Id));\n" +
             "                return new ToolkitScreen(context, parent, page);\n            }\n        }\n    }\n}\n";
 
+        /// <summary>必須の置換位置を確認し、指定した画面の名前と引数を雛形へ反映する。</summary>
         internal (string Name, string Content) View(NavigationCatalogAsset.ScreenSpec screen, string template = null)
         {
             template ??= StarterView;
@@ -164,6 +208,7 @@ namespace USceneGraph.Unity.Editor
             return (name, source);
         }
 
+        /// <summary>通常画面とモーダルで異なる引数型と結果型を含む型名を組み立てる。</summary>
         private string PageType(NavigationCatalogAsset.ScreenSpec spec)
         {
             var result = spec.Modal ? spec.result : spec.backResult;
@@ -171,6 +216,7 @@ namespace USceneGraph.Unity.Editor
                 (string.IsNullOrEmpty(result) ? "" : ", " + TypeName(result)) + ">";
         }
 
+        /// <summary>セッションを取得し、既定の実装を登録するためのコードを出力する。</summary>
         internal void Session(NavigationCatalogAsset.SessionSpec spec)
         {
             var name = Symbol("Session", spec.id);
@@ -184,6 +230,7 @@ namespace USceneGraph.Unity.Editor
                 .AppendLine($"            bindings.{kind}({Literal(spec.id)}, lifecycle{(args == null ? "" : ", identity")});");
         }
 
+        /// <summary>画面の型、ビューの登録処理、遷移可能な画面へのアクセサーを出力する。</summary>
         internal void Screen(NavigationCatalogAsset.ScreenSpec spec, IEnumerable<NavigationCatalogAsset.ScreenSpec> exits = null)
         {
             var symbol = Symbol(spec.Modal ? "Dialog" : "Screen", spec.id);
@@ -237,6 +284,7 @@ namespace USceneGraph.Unity.Editor
                 .AppendLine("        }");
         }
 
+        /// <summary>登録されたビューとセッションから画面遷移を構成する生成コードを返す。</summary>
         private string NavigationFactory()
         {
             if (_register.Length == 0) return "";
@@ -268,6 +316,7 @@ namespace USceneGraph.Unity.Editor
                 .AppendLine("        }").ToString();
         }
 
+        /// <summary>各定義とファクトリーを名前空間内で一つの生成ファイルにまとめる。</summary>
         internal string Build(SceneCatalog catalog)
         {
             var limits = catalog.PreloadLimits;

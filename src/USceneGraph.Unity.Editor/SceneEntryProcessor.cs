@@ -5,16 +5,16 @@ using UnityEngine.SceneManagement;
 
 namespace USceneGraph.Unity.Editor
 {
-    // The Editor supplies the build copy. Never dirty or save the authored scene.
+    /// <summary>ビルド用シーンのコンテンツを、所有者が実行を開始するまで非アクティブにしておく処理。</summary>
     [BuildCallbackVersion(2)]
     internal sealed class SceneEntryProcessor : IProcessSceneWithReport
     {
+        /// <summary>Unity がビルド用のシーンを処理する順番。</summary>
         public int callbackOrder => 0;
 
+        /// <summary>編集中のシーンを保存せず、ビルド用の複製で SceneEntry 直下のコンテンツだけを無効にする。バンドルのビルドではレポートが空の場合もある。</summary>
         public void OnProcessScene(Scene scene, BuildReport report)
         {
-            // Scriptable Build Pipeline also passes a null report for scene bundles.
-            // In Play Mode SceneEntry.Awake is earlier than this callback.
             if (report == null && EditorApplication.isPlayingOrWillChangePlaymode) return;
             foreach (var root in scene.GetRootGameObjects())
             foreach (var entry in root.GetComponentsInChildren<SceneEntry>(true))

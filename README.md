@@ -6,18 +6,25 @@
 
 **1.0.0-rc.4** の [Navigation Graph](src/Documentation~/navigation.md) は Unity の GraphView と UI Toolkit を使用します。セッションを入れ子にして編集し、登録コードと不足しているビューをまとめて生成できます。複数画面で同じビュークラスを使うこともできます。再生中は入力中の画面、先読み先、保持スコープと解放を待つ理由を追跡できます。
 
+[Editor UI の比較と検証](docs/editor-ui-review.md) に、狭いドックでの表示、設定の場所、再生中の調べ方と実測結果をまとめています。
+
 [Addressables](src/README.md#addressables-のシーンを使う) も任意で使えます。たとえば共通地形は Scene List、東西の区画は Addressables に登録し、同じカタログから取得できます。シーンの保持者や先読みの理由はどちらも Scene Graph で確認できます。既存の Scene List だけの構成もそのまま動きます。
+
+## API リファレンス
+
+[初回の準備](docs/api-reference.md) を済ませて、リポジトリ直下で `python tools/api-docs/build.py` を実行します。`artifacts/reference/index.html` から公開 API と Shared Harbor の使用例を検索できます。Doxygen 1.18.0 と [m.css](https://mcss.mosra.cz/documentation/doxygen/) を使い、GitHub Pages とオフラインで同じ内容を読めます。
 
 ## Unity で動かす
 
+- 最初に試すなら [Shared Harbor](samples/SharedHarbor/README.md) を Unity 6000.3.21f1 で開き、**Tools → Shared Harbor → デモシーンを開く** から再生します。東西の港が地形を共有する様子、画面遷移による先読み、保持元と解放を Game ビューと Scene Graph で確認できます。[最小のコード例](samples/SharedHarbor/Assets/Harbor/SharedTerrainExample.cs) だけを読むこともできます。
 - 既存プロジェクトには Package Manager の **Install package from disk** から [src/package.json](src/package.json) を指定します。[シーン構成と利用例](src/README.md) を参照してください。
-- サンプルを操作するときは Unity 6000.3.21f1 で [tests/Unity](tests/Unity) を開きます。自動検証は [Verify.ps1](tests/Unity/Verify.ps1) で実行できます。Windows では検証専用の非入力デスクトップを使用します。[実行方法](tests/Unity/README.md) に、開発中の Editor と分けて試す手順があります。
+- 開発用の Journey デモと自動検証には [tests/Unity](tests/Unity) を使います。[Verify.ps1](tests/Unity/Verify.ps1) は Windows では検証専用の非入力デスクトップを使用します。[実行方法](tests/Unity/README.md) に、開発中の Editor と分けて試す手順があります。
 
 東西の区画が共通の地形を利用し、常駐の音声も読み込む試験では、起動シーンを含めて 5 シーンが同時に存在します。西区画、東区画、地形を返却しても音声は使用できます。セッション終了後は起動シーンだけが残ります。
 
 ほかのプロジェクト向けにローカル配布用のアーカイブを作る場合は、リポジトリのルートで `npm pack ./src --offline --ignore-scripts` を実行し、生成された `.tgz` を Package Manager の **Install package from tarball** で指定します。
 
-## まず一周試す
+## 開発用デモ Journey を試す
 
 [Bootstrap.unity](tests/Unity/Assets/Scenes/Bootstrap.unity) だけを開いて再生し、**Tools → USceneGraph Demo → Journey** で **デモ開始** を押します。**Scene Graph を開く** でグラフを横に置きます。ゲームに組み込む場合のコードは [導入ガイド](src/Documentation~/index.md) にあります。
 
@@ -48,7 +55,7 @@ Journey の再生中に `DebugOverlay` ノードを選ぶと、**デバッグ追
 ## グラフで先読みを試す
 
 1. [検証プロジェクト](tests/Unity) で [Bootstrap.unity](tests/Unity/Assets/Scenes/Bootstrap.unity) を単独で開き、[World.asset](tests/Unity/Assets/Scenes/World.asset) をダブルクリックします。
-2. `A` を選ぶと、右側に `B` と `Audio` の追加見積もりが合計 11 MiB と表示されます。「先読み」の「＋ 追加…」で接続先を検索できます。未登録のシーンもその場で登録して接続できます。深さ・件数・予算は上部の「設定」にあります。
+2. `A` を選ぶと、詳細の「先読みの見積もり」に `B` と `Audio` の追加見積もりが合計 11 MiB と表示されます。「先読み」の「＋ 追加…」で接続先を検索できます。未登録のシーンもその場で登録して接続できます。深さ・件数・予算は上部の「設定」にあります。
 3. `A` の「テスト再生」を押します。`A` と共通地形は稼働し、`B` と `Audio` は自動で `Hold` されます。`B` を選び「ここへ移動」を押すと、先ほど読み込んだ実体がそのまま稼働します。
 4. 元の `A` を残したいときは、移動前に `A` で「Hold を追加」を押します。移動後に `A` の保持理由を確認し、「Hold を返却」で解放できます。Unity の再生を停止すると、再生前に選んでいたシーンに戻ります。
 
@@ -87,6 +94,12 @@ release home | Audio Absent |
 ```
 
 ホームが画面用の `Run` と復帰用の `Hold` を持っていても、音声側ではホーム1件と数えます。バトルを終了すると音声は停止し、最後の `Hold` を返すと解放されます。監視だけの利用者は音声を保持しません。
+
+## 毎フレームの割り当てを抑える
+
+観測者が一人なら `await world.UpdateAsync(position, timeSeconds)` に直接 `WorldPoint` を渡せます。複数なら `WorldPoint[]` を使い回します。シーンを使い続ける間は取得を保持し、公開物には `SceneHandle<T>.TryGet` でアクセスします。
+
+[計測結果と再現手順](docs/performance.md) に、Unity Player の `GC.Alloc` 件数と .NET の割り当て量、遷移やロードで残るコストをまとめています。
 
 ## 配布前の検査
 
@@ -129,6 +142,6 @@ flowchart LR
 
 プレイヤーはすでに B に移動しています。マップは A の宝箱を非表示にします。A をメモリに残しているのはクエストです。クエストが終わると A は解放され、B が使う地形と常駐の音声は残ります。
 
-編集時はグラフの「必須依存も開く」で、選択したシーンと必須依存を追加で開けます。
+編集時はグラフの「関連操作 → 必須依存も開く」で、選択したシーンと必須依存を追加で開けます。
 
 設計の出発点は [Sumzap Engineering Blog の Unity ナビゲーション基盤の記事](https://tech.sumzap.co.jp/entry/unity-navigation-framework-design-and-implementation)です。

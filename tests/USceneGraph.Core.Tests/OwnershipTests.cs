@@ -100,6 +100,45 @@ public sealed class OwnershipTests
     }
 
     [Test]
+    public async Task ReentrantSharedReturnWaitsForLifetimeCallbacks()
+    {
+        await using var runtime = new TestLoader().Create();
+        await using var anchor = await runtime.Root.AcquireAsync("Audio", Run, "anchor");
+        var lease = await runtime.Root.AcquireAsync("Audio", Run, "temporary");
+        var token = lease.Lifetime;
+        Task? nested = null;
+        bool pending = false;
+        using var subscription = token.Register(() =>
+        {
+            nested = lease.DisposeAsync().AsTask();
+            pending = !nested.IsCompleted && lease.Lifetime.IsCancellationRequested;
+        });
+
+        var returned = lease.DisposeAsync().AsTask();
+        await returned;
+        Assert.That(pending);
+        Assert.AreSame(nested, returned);
+        Assert.AreEqual(token, lease.Lifetime);
+        Assert.False(anchor.Lifetime.IsCancellationRequested);
+    }
+
+    [Test]
+    public async Task FirstLifetimeReadAfterReleaseReturnsACancelledTokenForThatLease()
+    {
+        await using var runtime = new TestLoader().Create();
+        var first = await runtime.Root.AcquireAsync("Audio", Run, "first");
+        var second = await runtime.Root.AcquireAsync("Audio", Run, "second");
+        await first.DisposeAsync();
+        await second.DisposeAsync();
+
+        var late = first.Lifetime;
+        Assert.True(late.IsCancellationRequested);
+        Assert.AreEqual(late, first.Lifetime);
+        Assert.True(second.Lifetime.IsCancellationRequested);
+        Assert.AreNotEqual(late, second.Lifetime);
+    }
+
+    [Test]
     public async Task CancelAndRejoin()
     {
         using var entered = new Gate();

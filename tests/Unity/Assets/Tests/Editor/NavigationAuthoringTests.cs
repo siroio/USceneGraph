@@ -17,6 +17,7 @@ namespace USceneGraph.Tests
 {
     public sealed class NavigationAuthoringTests
     {
+        internal const string LongScreen = "ShopCampaignSeasonLimitedSelectionPreview";
         private NavigationCatalogAsset _asset;
         [SetUp]
         public void SetUp() => _asset = Object.Instantiate(AssetDatabase.LoadAssetAtPath<NavigationCatalogAsset>(Paths.Navigation));
@@ -50,6 +51,44 @@ namespace USceneGraph.Tests
                 Assert.That(program.Map.Mode, Is.EqualTo(RouterMode.Tree));
             }
             finally { Undo.ClearUndo(draft); Object.DestroyImmediate(draft); }
+        }
+
+        [Test]
+        public void BusyScreenKeepsTwoQuickPreloadsAndAllRoutesInSelection()
+        {
+            var edit = new NavigationGraphAuthoring(_asset);
+            for (int i = 0; i < 8; i++) edit.Add("Shop" + i, "Home");
+            var graph = new NavigationCanvas(_asset, message => Assert.That(message, Is.Empty));
+            var home = graph.Q<Node>("Home");
+            Assert.That(home.Query<IntegerField>().ToList().Count, Is.EqualTo(2));
+            Assert.That(home.Q<IntegerField>("priority-Party"), Is.Not.Null);
+            Assert.That(home.Q<Button>("show-routes").text, Does.Contain("9"));
+            Assert.That(home.Q<DropdownField>(), Is.Null, "The session group already identifies the parent.");
+            var labels = home.extensionContainer.Query<Label>().ToList().Select(label => label.text).ToArray();
+            Assert.That(labels.Count(label => label.Contains("起点")), Is.EqualTo(1));
+            Assert.That(labels.Any(label => label.Contains("なし") || label.Contains("System.")), Is.False);
+
+            var details = new NavigationDetails(_asset, null, graph, _ => { }, _ => { });
+            details.Show(home.userData);
+            Assert.That(details.Q("routes").Q<ListView>().itemsSource.Count, Is.EqualTo(9));
+            Assert.That(details.Q<Foldout>("routes").value, Is.False);
+            Assert.That(details.Q<Toggle>("root").value);
+            Assert.That(details.Q<Toggle>("single").value);
+            Assert.That(details.Q<DropdownField>("session").value, Is.EqualTo("Lobby"));
+            Assert.That(details.Q<Foldout>("view-options").value, Is.False);
+            Assert.That(details.Q<TextField>("arguments").value, Is.EqualTo("System.Int32"));
+        }
+
+        [UnityTest]
+        public IEnumerator OverflowReopensTheInspectorAndCanSelectTheLastRoute()
+        {
+            if (!GraphCapture.NativeWindows) yield break;
+            var edit = new NavigationGraphAuthoring(_asset);
+            edit.Add(LongScreen, "Home");
+            for (int i = 1; i < 8; i++) edit.Add("Shop" + i, "Home");
+            yield return GraphCapture.Save(null, "Home", "navigation-hub", nested: _asset);
+            if (GraphCapture.Requested)
+                Assert.That(_asset.routes.Single(r => r.to == LongScreen).preload);
         }
 
         [Test]
@@ -138,6 +177,10 @@ namespace USceneGraph.Tests
                     add.SendEvent(submit);
                 }
                 yield return GraphWindowTests.Until(() => root.Q<Node>("Shop") != null, "screen in selected session");
+                for (int i = 0; i < 4; i++) yield return null;
+                Assert.That(root.Q<NavigationCanvas>().selection, Does.Contain(root.Q<Node>("Shop")),
+                    "GraphView must keep the new screen selected through its first layout");
+                Assert.That(root.Q<NavigationDetails>().Q<DropdownField>("session")?.value, Is.EqualTo("Lobby"));
                 Assert.That(_asset.screens.Single(s => s.id == "Shop").session, Is.EqualTo("Lobby"));
                 Assert.That(_asset.routes, Has.Length.EqualTo(2));
                 Undo.PerformUndo();
@@ -198,9 +241,22 @@ namespace USceneGraph.Tests
                 owner.SetActive(true);
                 document.rootVisualElement.Add(panel);
                 panel.Show(_asset.screens.Single(s => s.id == "Home"));
+                var options = panel.Q<Foldout>("view-options");
+                options.value = true;
+                panel.Q<Toggle>("single").value = false;
+                Assert.That(_asset.screens.Single(s => s.id == "Home").singleInstance, Is.False);
+                panel.Show(_asset.screens.Single(s => s.id == "Home"));
+                Assert.That(panel.Q<Foldout>("view-options").value, Is.True);
                 panel.Q<Toggle>("preload-all").value = true;
                 Assert.That(_asset.screens.Single(s => s.id == "Home").preloadAll);
+                var route = _asset.routes.First();
+                new NavigationGraphAuthoring(_asset).SetPreload(route.from, route.to, false, route.priority);
                 panel.Show(_asset.routes.First());
+                var inherited = panel.Q<Toggle>("route-preload");
+                Assert.That(inherited.value && !inherited.enabledSelf, "Reflect the screen's preload-all setting");
+                panel.Q<IntegerField>("route-priority").value = 42;
+                Assert.That(_asset.routes.First().preload, Is.False);
+                Assert.That(_asset.routes.First().priority, Is.EqualTo(42));
                 panel.Q<EnumField>("route-order").value = TransitionOrder.OutIn;
                 Assert.That(_asset.routes[0].order, Is.EqualTo(TransitionOrder.OutIn));
                 panel.Show("Lobby");

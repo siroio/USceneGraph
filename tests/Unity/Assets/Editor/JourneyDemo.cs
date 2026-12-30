@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 using USceneGraph.Fixtures;
@@ -38,21 +39,33 @@ namespace USceneGraph.Tests
             _refresh = null;
             var root = rootVisualElement;
             root.Clear();
+            var toolbar = new Toolbar();
+            toolbar.Add(new ToolbarButton(SceneGraphWindow.Open) { text = "Scene Graph を開く" });
+            toolbar.Add(new ToolbarButton(() => NavigationGraphWindow.Open(
+                AssetDatabase.LoadAssetAtPath<NavigationCatalogAsset>(Paths.Navigation))) { text = "Navigation Graph を開く" });
+            root.Add(toolbar);
+
+            var scroll = new ScrollView();
+            root.Add(scroll);
+            var content = scroll.contentContainer;
+            content.style.paddingLeft = content.style.paddingRight = 8;
+            content.style.paddingTop = content.style.paddingBottom = 8;
             if (!EditorApplication.isPlaying)
             {
-                root.Add(new HelpBox("Bootstrap シーンで再生すると開始できます。", HelpBoxMessageType.Info));
+                content.Add(new HelpBox("Bootstrap シーンで再生すると開始できます。", HelpBoxMessageType.Info));
                 return;
             }
 
-            var body = new VisualElement();
-            var status = new Label("Scene Graph の右側で「画面」と「ワールド」を切り替えられます。");
-            status.style.whiteSpace = WhiteSpace.Normal;
-            root.Add(status);
-            root.Add(new Button(SceneGraphWindow.Open) { text = "Scene Graph を開く" });
+            var body = new VisualElement { style = { marginTop = 8 } };
+            var status = new Label("Scene Graph の「画面」と「ワールド」で状態を確認できます。")
+                { style = { whiteSpace = WhiteSpace.Normal, marginBottom = 6 } };
+            content.Add(status);
+            var commands = new VisualElement { style = { flexDirection = FlexDirection.Row, flexWrap = Wrap.Wrap } };
+            content.Add(commands);
             Button Command(string text, Func<Task> action)
             {
-                var button = new Button(() => Perform(action)) { text = text };
-                root.Add(button);
+                var button = new Button(() => Perform(action)) { text = text, style = { flexGrow = 1, minHeight = 22 } };
+                commands.Add(button);
                 return button;
             }
             var start = Command("デモ開始", async () =>
@@ -70,13 +83,16 @@ namespace USceneGraph.Tests
             var east = Command("東区画へ", () => _demo.TravelAsync(JourneySession.East));
             var west = Command("西区画へ", () => _demo.TravelAsync(JourneySession.West));
             var stop = Command("終了して解放", StopAsync);
-            root.Add(body);
+            content.Add(body);
             void Refresh()
             {
-                start.SetEnabled(!_busy && _demo == null);
-                east.SetEnabled(!_busy && _demo != null);
-                west.SetEnabled(!_busy && _demo != null);
-                stop.SetEnabled(!_busy && _demo != null);
+                bool running = _demo != null;
+                start.style.display = status.style.display = running ? DisplayStyle.None : DisplayStyle.Flex;
+                east.style.display = west.style.display = stop.style.display = running ? DisplayStyle.Flex : DisplayStyle.None;
+                start.SetEnabled(!_busy && !running);
+                east.SetEnabled(!_busy && running);
+                west.SetEnabled(!_busy && running);
+                stop.SetEnabled(!_busy && running);
             }
             _refresh = Refresh;
             Refresh();

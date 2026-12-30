@@ -6,11 +6,10 @@ using UnityEngine.UIElements;
 
 namespace USceneGraph.Unity.Editor
 {
-    // The port describes the relationship. GraphView manages the connection and its rendering.
+    /// <summary>GraphView 標準の Port と Edge に関係の種類と説明を割り当てる。</summary>
     internal static class GraphWire
     {
-        // GraphView draws the wires from the two native port colors. Text remains
-        // meaningful when color is not available or a selected edge is highlighted.
+        /// <summary>関係の種類に対応する端子の色を返す。</summary>
         internal static Color Tint(Relation kind)
         {
             bool dark = EditorGUIUtility.isProSkin;
@@ -23,15 +22,38 @@ namespace USceneGraph.Unity.Editor
             };
         }
 
+        /// <summary>線の色が判別できない場合にも関係が分かるよう、端子に文字と補足を付ける。</summary>
         private static void Describe(Port port, Relation kind, string label, string tooltip)
         {
+            port.AddToClassList("scene-port");
             port.portColor = Tint(kind);
             port.portName = label;
             port.tooltip = tooltip;
             port.Q<Label>()?.AddToClassList("port-name");
         }
 
-        internal static Edge Connect(Node from, Node to, WireGroup group, GraphQuery query)
+        /// <summary>端子の接続部分と余白を除いた実際の幅に合わせてラベルを収める。</summary>
+        internal static void FitLabels(Node node)
+        {
+            var input = node.inputContainer;
+            var output = node.outputContainer;
+            const float nodeBorder = 10, socket = 34, relationName = 50;
+            bool both = input.childCount > 0 && output.childCount > 0;
+            float labels = node.style.width.value.value - nodeBorder - (both ? 2 : 1) * socket;
+            float right = both ? Mathf.Max(relationName, labels * .5f) : labels;
+            Limit(input, both ? labels - right : labels);
+            Limit(output, right);
+
+            static void Limit(VisualElement container, float width)
+            {
+                foreach (var child in container.Children())
+                    if (child is Port port && port.Q<Label>() is Label label)
+                        label.style.maxWidth = width;
+            }
+        }
+
+        /// <summary>既存の関係を表す入出力端子を作り、GraphView の線で接続する。</summary>
+        internal static Edge Connect(Node from, Node to, WireGroup group, GraphQuery query, bool vertical)
         {
             var edge = group.Edge;
             if (query.Authoring && query.Shows(edge) && (edge.Kind is Relation.Dependency or Relation.Preload) &&
@@ -61,14 +83,15 @@ namespace USceneGraph.Unity.Editor
             var tip = $"{edge.From.Key} → {edge.To.Key}\n{kind}\n{edge.Demand?.Reason ?? edge.Contract}";
             var relation = claim && edge.Kind == Relation.Lease && edge.Demand.Preload != null
                 ? Relation.Preload : edge.Kind;
-            var output = Terminal(from, Direction.Output, relation, kind, tip);
-            var input = Terminal(to, Direction.Input, relation, edge.From.Key, tip);
+            var output = Terminal(from, Direction.Output, relation, kind, tip, vertical);
+            var input = Terminal(to, Direction.Input, relation, edge.From.Key, tip, vertical);
             var connection = output.ConnectTo(input);
             connection.capabilities = Capabilities.Selectable;
             connection.tooltip = tip;
             return connection;
         }
 
+        /// <summary>カタログを編集するときに新しい関係を結べる端子を追加する。</summary>
         internal static void AddConnectors(Node node, SceneLink kind)
         {
             bool required = kind == SceneLink.Required;
@@ -85,13 +108,25 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
-        private static Port Terminal(Node node, Direction direction, Relation kind, string label, string tip)
+        /// <summary>既存の関係を表示する端子を指定された向きで作る。</summary>
+        private static Port Terminal(Node node, Direction direction, Relation kind, string label, string tip, bool vertical)
         {
-            var port = node.InstantiatePort(Orientation.Horizontal, direction, Port.Capacity.Multi, typeof(SceneKey));
-            // These are facts from the catalog and runtime. Users may move nodes, never rewire facts.
+            var orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
+            var port = node.InstantiatePort(orientation, direction, Port.Capacity.Multi, typeof(SceneKey));
             port.RemoveManipulator(port.edgeConnector);
             Describe(port, kind, label, tip);
             var parent = direction == Direction.Input ? node.inputContainer : node.outputContainer;
+            if (vertical)
+            {
+                port.AddToClassList("vertical-link");
+                if (direction == Direction.Input)
+                {
+                    port.name = "reference-in";
+                    node.mainContainer.Insert(0, port);
+                    return port;
+                }
+                parent = node.extensionContainer;
+            }
             parent.Add(port);
             return port;
         }

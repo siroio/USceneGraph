@@ -4,6 +4,7 @@ param(
     [string]$UnityCli = 'unity',
     [switch]$WindowsPlayer,
     [switch]$Il2CppOnly,
+    [switch]$AllocationsOnly,
     [string]$Il2CppEditor,
     [switch]$PrepareDemo,
     [switch]$CaptureGraphs,
@@ -12,10 +13,16 @@ param(
     [switch]$Addressables,
     [switch]$Integrations,
     [switch]$IntegrationsOnly,
-    [switch]$AddressablesOnly
+    [switch]$AddressablesOnly,
+    [ValidateSet('100', '125', '150', '200')][string]$GraphPanelScale = '100'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($AllocationsOnly -and ($Il2CppOnly -or $WindowsPlayer -or $CaptureGraphs -or
+    $AnalyzerOnly -or $IntegrationsOnly -or $AddressablesOnly)) {
+    throw 'Use -AllocationsOnly as a separate Player run.'
+}
+if (!$CaptureGraphs -and $GraphPanelScale -ne '100') { throw '-GraphPanelScale requires -CaptureGraphs.' }
 $project = $PSScriptRoot
 # Never attach to the user's running project, even for a headless test.
 $projectLock = Join-Path $project 'Temp/UnityLockfile'
@@ -29,7 +36,7 @@ if (Test-Path -LiteralPath $projectLock) {
 }
 $windows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 if (!$windows -and ($Addressables -or $AddressablesOnly)) { throw 'Addressables verification requires Windows.' }
-if (!$windows -and ($WindowsPlayer -or $Il2CppOnly)) { throw 'The Windows Player check needs a Windows host.' }
+if (!$windows -and ($WindowsPlayer -or $Il2CppOnly -or $AllocationsOnly)) { throw 'The Windows Player check needs a Windows host.' }
 if ($windows -and !('USceneGraph.Verification.WindowsTestDesktop' -as [type])) {
     Add-Type -Path "$project/WindowsTestDesktop.cs", "$project/Assets/Fixtures/TestDesktop.cs"
 }
@@ -80,14 +87,15 @@ if ($AnalyzerDll) {
 }
 if ($AnalyzerOnly) { return }
 
-$modes = if (!$Il2CppOnly) { @('EditMode', 'PlayMode') }
+$modes = if (!$Il2CppOnly -and !$AllocationsOnly) { @('EditMode', 'PlayMode') }
 foreach ($mode in $modes) {
     $xml = Join-Path $reports "$mode.xml"
     $log = Join-Path $reports "$mode.log"
     $options = @('test', $project, '--mode', $mode, '--output', $xml, '--timeout', '420', '--')
     if ($CaptureGraphs -and $mode -eq 'EditMode') {
         $started = [DateTime]::UtcNow
-        $options += '-usgCaptureGraphs'
+        $options += @('-usgCaptureGraphs', '-usgPanelScale', $GraphPanelScale)
+        $capturePath = if ($GraphPanelScale -eq '100') { $output } else { Join-Path $output "panel-$GraphPanelScale" }
     } else {
         $options += '-nographics'
     }
@@ -111,32 +119,40 @@ foreach ($mode in $modes) {
     }
     Select-String -LiteralPath $log -Pattern '^USG-TEST' | ForEach-Object Line
     if ($CaptureGraphs -and $mode -eq 'EditMode') {
-        foreach ($view in @('edit', 'live', 'owners', 'origin', 'held', 'released', 'blocked', 'authoring', 'docked', 'docked-live', 'workset', 'workset-compact', 'list', 'list-compact', 'list-live', 'route', 'route-compact', 'preload', 'sources', 'tracking', 'stack', 'stream', 'navigation', 'navigation-edit', 'navigation-sessions', 'navigation-preload')) {
-            $file = Get-Item -LiteralPath (Join-Path $output "graph-$view.png")
+        foreach ($view in @(
+            'empty-scene', 'empty-navigation', 'edit', 'authoring', 'docked', 'docked-settings', 'scene-narrow',
+            'scene-labels', 'scene-links', 'scene-hub', 'workset', 'workset-compact', 'list', 'list-compact', 'list-live',
+            'live', 'docked-live', 'live-narrow', 'owners', 'origin', 'held', 'released', 'blocked',
+            'route', 'route-compact', 'preload', 'sources', 'tracking', 'stack', 'stack-history', 'stream',
+            'navigation', 'navigation-edit', 'navigation-sessions', 'navigation-options', 'navigation-compact',
+            'navigation-narrow', 'navigation-hub', 'navigation-preload', 'navigation-trace'
+        )) {
+            $file = Get-Item -LiteralPath (Join-Path $capturePath "graph-$view.png")
             if ($file.Length -eq 0 -or $file.LastWriteTimeUtc -lt $started) { throw "Missing graph capture for $view" }
             Write-Output $file.FullName
         }
     }
 }
 
-if (!$WindowsPlayer -and !$Il2CppOnly) { return }
+if (!$WindowsPlayer -and !$Il2CppOnly -and !$AllocationsOnly) { return }
 
 $backend = if ($Il2CppOnly) { 'IL2CPP' } else { 'Mono' }
-$folder = if ($Il2CppOnly) { 'Windows-IL2CPP' } else { 'Windows' }
+$folder = if ($Il2CppOnly) { 'Windows-IL2CPP' } elseif ($AllocationsOnly) { 'Windows-Allocations' } else { 'Windows' }
 $directory = Join-Path $output $folder
 New-Item -ItemType Directory -Path $directory -Force | Out-Null
 $exe = Join-Path $directory 'USceneGraphSmoke.exe'
 $buildLog = Join-Path $reports 'Build.log'
 Write-Output "Building Windows Player ($backend)..."
-if ($Il2CppOnly) {
+if ($Il2CppOnly -or $AllocationsOnly) {
+    $method = if ($Il2CppOnly) { 'BuildIl2Cpp' } else { 'BuildAllocationProbe' }
     $options = @('run', $project, '--timeout', '1500')
-    if ($Il2CppEditor) { $options += @('--editor-path', (Resolve-Path -LiteralPath $Il2CppEditor).Path) }
-    $options += @('--', '-nographics', '-executeMethod', 'USceneGraph.Tests.Il2CppPlayer.Build',
+    if ($Il2CppOnly -and $Il2CppEditor) { $options += @('--editor-path', (Resolve-Path -LiteralPath $Il2CppEditor).Path) }
+    $options += @('--', '-nographics', '-executeMethod', "USceneGraph.Tests.SmokePlayerBuilder.$method",
         '-usgOutput', $exe, '-logFile', $buildLog)
     $buildExit = Invoke-UnityVerificationProcess $cli $options $project 1560 -CheckDesktop
-    if ($buildExit -ne 0 -or !(Test-Path -LiteralPath "$directory/GameAssembly.dll") -or
-        !(Select-String -LiteralPath $buildLog -Pattern '^USG-TEST IL2CPP build verified non-input desktop' -Quiet)) {
-        throw "IL2CPP build failed. See $buildLog"
+    if ($buildExit -ne 0 -or ($Il2CppOnly -and !(Test-Path -LiteralPath "$directory/GameAssembly.dll")) -or
+        !(Select-String -LiteralPath $buildLog -Pattern "^USG-TEST ${backend}.* build verified non-input desktop" -Quiet)) {
+        throw "$backend build failed. See $buildLog"
     }
 } else {
     $options = @('build', $project, '--target', 'StandaloneWindows64', '--output', $exe, '--timeout', '720',
@@ -151,6 +167,8 @@ Write-Output 'Running Windows Player in batch mode...'
 $playerExit = Invoke-UnityVerificationProcess $exe $arguments $directory 95 -CheckDesktop
 Select-String -LiteralPath $playerLog -Pattern '^USG-TEST' | ForEach-Object Line
 if ($playerExit -ne 0 -or
+    ($AllocationsOnly -and !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Alloc Control samples=1000 count=1000$' -Quiet)) -or
+    ($AllocationsOnly -and !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Alloc Idle frames=60 count=0$' -Quiet)) -or
     !(Select-String -LiteralPath $playerLog -Pattern "^USG-TEST Backend $backend" -Quiet) -or
     !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Windows Player verified non-input desktop' -Quiet) -or
     !(Select-String -LiteralPath $playerLog -SimpleMatch 'USG-TEST Generated navigation typed session, answer, Cross Back(2)' -Quiet) -or

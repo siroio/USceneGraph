@@ -76,6 +76,14 @@ public sealed class RecoveryTests
         Assert.That(acquired, Is.EqualTo(delayB ? new SceneKey[] { "C", "B" } : new SceneKey[] { "B", "C" }));
         Assert.That(released, Is.EqualTo(acquired.AsEnumerable().Reverse()));
         Assert.AreEqual("default", environment);
+
+        acquired.Clear();
+        released.Clear();
+        Fault<SceneOperationException>(runtime.Root.AcquireAsync("Parent", mode, "retry"));
+        await runtime.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(acquired, Is.EqualTo(new SceneKey[] { "B", "C" }));
+        Assert.That(released, Is.EqualTo(new SceneKey[] { "C", "B" }));
+        Assert.AreEqual("default", environment);
     }
 
     [Test]

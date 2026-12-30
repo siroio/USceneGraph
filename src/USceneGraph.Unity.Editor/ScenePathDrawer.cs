@@ -3,9 +3,11 @@ using UnityEngine;
 
 namespace USceneGraph.Unity.Editor
 {
+    /// <summary>文字列で保存するシーンパスを Inspector 上で SceneAsset として選択するための描画処理。</summary>
     [CustomPropertyDrawer(typeof(ScenePathAttribute))]
     internal sealed class ScenePathDrawer : PropertyDrawer
     {
+        /// <summary>アセットの変更時だけパスと配信 GUID を同期し、参照切れの場合は元のパスを示す。</summary>
         public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
         {
             var path = property.stringValue;

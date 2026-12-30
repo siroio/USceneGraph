@@ -6,6 +6,7 @@ namespace USceneGraph.Navigation
 {
     public sealed partial class NavigationHost
     {
+        /// <summary>失効した表示を取り除き、入力を戻せる有効な画面を探す。</summary>
         private async Task<NavigationStatus> RecoverAsync(Change op)
         {
             var removed = new List<Slot>();
@@ -61,6 +62,7 @@ namespace USceneGraph.Navigation
             return NavigationStatus.Emergency;
         }
 
+        /// <summary>モーダルに終了理由を渡し、通常画面とタブの履歴を片付ける。</summary>
         private async Task ClearStackAsync(Change op, ModalEnd reason)
         {
             var removed = new List<Slot>();
@@ -83,6 +85,7 @@ namespace USceneGraph.Navigation
             await DropPreloadsAsync(op);
         }
 
+        /// <summary>停止時の表示、ピン、先読みの解放を進める。</summary>
         private async Task<NavigationStatus> ShutdownAsync(Change op)
         {
             _shutdown.Dispose();
@@ -104,6 +107,7 @@ namespace USceneGraph.Navigation
             return NavigationStatus.Success;
         }
 
+        /// <summary>残った解放処理を待ち、停止後の回収完了を通知する。</summary>
         private async Task FinishShutdownAsync(Change op)
         {
             await AwaitReclamationAsync();

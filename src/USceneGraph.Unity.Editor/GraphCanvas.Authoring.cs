@@ -10,13 +10,25 @@ namespace USceneGraph.Unity.Editor
 {
     internal sealed partial class GraphCanvas
     {
+        /// <summary>グラフに表示中の Unity 標準のグループ。</summary>
         private readonly List<Group> _groups = new();
+
+        /// <summary>編集操作を受け付けるカタログ。閲覧中は空。</summary>
         private SceneGraphAuthoring _edit;
+
+        /// <summary>編集を受け付けられなかった理由の通知先。</summary>
         internal Action<string> OnError;
+
+        /// <summary>編集後のグラフで選択し直すキーの通知先。</summary>
         internal Action<string> FocusAfterEdit;
+
+        /// <summary>選択中のシーンを作業セットに追加する操作。</summary>
         internal Action AddToWorkset;
+
+        /// <summary>挿入元と接続種別、画面座標を指定して検索ウィンドウを開く操作。</summary>
         internal Action<string, SceneLink, Vector2> OpenSearch;
 
+        /// <summary>閲覧と編集を切り替え、前の表示に固有の一時座標をリセットする。</summary>
         internal void SetAuthoring(SceneGraphAuthoring edit)
         {
             _edit = edit;
@@ -25,6 +37,7 @@ namespace USceneGraph.Unity.Editor
             _placements.Clear();
         }
 
+        /// <summary>GraphView の変更、グループ操作、アセットのドロップを編集操作に対応付ける。</summary>
         private void ConfigureAuthoring()
         {
             graphViewChanged += OnChange;
@@ -51,9 +64,11 @@ namespace USceneGraph.Unity.Editor
             });
         }
 
+        /// <summary>現在の編集状態でドラッグ中のシーンアセットを受け付けられるか調べる。</summary>
         private bool CanDrop() => _edit != null &&
             DragAndDrop.objectReferences.Length > 0 && DragAndDrop.objectReferences.All(item => item is SceneAsset);
 
+        /// <summary>カタログの更新を試み、検証に失敗したら理由を表示側へ返す。</summary>
         internal bool TryEdit(Action<SceneGraphAuthoring> action)
         {
             if (_edit == null || _synchronizing) return false;
@@ -69,8 +84,10 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        /// <summary>表示用ノードが表すシーンまたはスコープを取り出す。</summary>
         private static GraphNode Model(Node node) => (GraphNode)node.userData;
 
+        /// <summary>接続先候補から自分自身、重複、必須依存の循環を生む相手を除く。</summary>
         public override List<Port> GetCompatiblePorts(Port startPort, NodeAdapter adapter)
         {
             if (_edit == null || startPort.userData is not SceneLink kind) return new List<Port>();
@@ -79,6 +96,7 @@ namespace USceneGraph.Unity.Editor
                 !excluded.Contains(Model(p.node).Key)).ToList();
         }
 
+        /// <summary>ユーザーが編集した接続とノードだけをカタログに反映する。診断用の線の削除や削除後のグループ通知を編集として扱わない。</summary>
         private GraphViewChange OnChange(GraphViewChange change)
         {
             if (_synchronizing) return change;
@@ -99,7 +117,6 @@ namespace USceneGraph.Unity.Editor
 
             if (change.elementsToRemove == null) return change;
             var removed = change.elementsToRemove;
-            // Never translate removal of a diagnostic edge into a change to a component or a runtime.
             removed.RemoveAll(e => _edit == null || (e.capabilities & Capabilities.Deletable) == 0);
             var keys = new HashSet<string>(removed.OfType<Node>().Select(n => Model(n).Key));
             if (keys.Count > 0 && !TryEdit(edit => edit.RemoveScenes(keys)))
@@ -109,8 +126,6 @@ namespace USceneGraph.Unity.Editor
             }
             if (keys.Count > 0)
             {
-                // GraphView also detaches deleted nodes from their groups. Do not translate
-                // that notification into a second catalog edit on already removed keys.
                 foreach (var group in _groups)
                 {
                     var deleted = group.containedElements.OfType<Node>().Where(n => keys.Contains(Model(n).Key)).ToList();
@@ -128,13 +143,12 @@ namespace USceneGraph.Unity.Editor
             return change;
         }
 
+        /// <summary>移動直後の座標を記録する。レイアウト確定前は GraphView が返す旧座標より直接指定された位置を優先する。</summary>
         private void Remember(IEnumerable<Node> moved)
         {
             var positions = new Dictionary<string, Vector2>();
             foreach (var node in moved)
             {
-                // Node.SetPosition writes the inline style immediately. GetPosition reads the
-                // previous resolved layout until UI Toolkit runs its next layout pass.
                 var position = new Vector2(node.style.left.value.value, node.style.top.value.value);
                 if (_edit == null) _placements[node.name] = position;
                 else if (!Model(node).Missing) positions[Model(node).Key] = position;
@@ -142,6 +156,7 @@ namespace USceneGraph.Unity.Editor
             if (positions.Count > 0) TryEdit(edit => edit.Move(positions));
         }
 
+        /// <summary>メンバーのシーンを残したまま表示用のグループを取り除く。</summary>
         private void RemoveGroups()
         {
             foreach (var group in _groups)
@@ -152,6 +167,7 @@ namespace USceneGraph.Unity.Editor
             _groups.Clear();
         }
 
+        /// <summary>カタログの所属情報からグループを復元し、表示中のメンバーを登録する。</summary>
         private void AddGroups()
         {
             foreach (var members in _nodes.Values.Where(n => !string.IsNullOrWhiteSpace(Model(n).Layout.group))
@@ -170,6 +186,7 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        /// <summary>一度の編集で複数のシーンを指定したグループに移す。</summary>
         private void Assign(IEnumerable<Node> members, string title)
         {
             if (_edit == null || _synchronizing) return;
@@ -178,6 +195,7 @@ namespace USceneGraph.Unity.Editor
             TryEdit(edit => edit.SetGroup(nodes.Select(n => Model(n).Key), title));
         }
 
+        /// <summary>見えていないメンバーにも新しいグループ名が反映されるよう定義を更新する。</summary>
         private void RenameGroup(Group group, string title)
         {
             string before = group.userData as string;
@@ -190,11 +208,14 @@ namespace USceneGraph.Unity.Editor
             group.userData = title.Trim();
         }
 
+        /// <summary>選択中のグループに含まれるノードも展開し、重複を除く。</summary>
         private Node[] SelectedNodes() => selection.OfType<Node>().Concat(selection.OfType<Group>()
             .SelectMany(g => g.containedElements.OfType<Node>())).Distinct().Where(n => !Model(n).Missing).ToArray();
 
+        /// <summary>選択したノードから保持元スコープを除いてシーンだけを返す。</summary>
         internal IEnumerable<GraphNode> SelectedScenes() => SelectedNodes().Select(Model).Where(n => !n.IsScope);
 
+        /// <summary>選択中のシーンを新しいグループにまとめる。</summary>
         internal void GroupSelection()
         {
             if (_edit == null) return;
@@ -205,8 +226,10 @@ namespace USceneGraph.Unity.Editor
             Assign(selected, name);
         }
 
+        /// <summary>選択中のシーンの所属を解除する。</summary>
         internal void UngroupSelection() => Assign(SelectedNodes(), "");
 
+        /// <summary>現在の選択と編集可否に応じて GraphView の右クリックメニューを構成する。</summary>
         public override void BuildContextualMenu(ContextualMenuPopulateEvent evt)
         {
             base.BuildContextualMenu(evt);
@@ -227,6 +250,7 @@ namespace USceneGraph.Unity.Editor
             evt.menu.AppendAction("グループから外す", _ => UngroupSelection());
         }
 
+        /// <summary>画面座標または接続元を基準に、新しいノードを置くグラフ座標を求める。</summary>
         internal Vector2 InsertionPoint(string source, Vector2? screen)
         {
             if (screen.HasValue)

@@ -75,6 +75,33 @@ public sealed class DiagnosticSnapshotTests
     }
 
     [Test]
+    public async Task StableDescriptionsRefreshAfterAcquisitionObservationAndClosureWithoutHistory()
+    {
+        await using var runtime = new TestLoader().Create(new SceneRuntimeOptions { HistoryCapacity = 0 });
+        var first = runtime.CaptureDiagnostics();
+        var audio = await runtime.Root.AcquireAsync("Audio", Run, "music");
+        var owner = runtime.Explain("Audio");
+        var next = runtime.CaptureDiagnostics(first);
+        Assert.That(next.Scenes["A"], Is.SameAs(first.Scenes["A"]));
+        Assert.That(owner.Owners.Single().LeaseId, Is.EqualTo(audio.LeaseId));
+        Assert.That(runtime.Explain("Audio"), Is.SameAs(owner));
+
+        var borrowed = runtime.Root.CreateChild("Map");
+        var shared = await borrowed.AcquireAsync("Audio", Hold, "return");
+        using var subscription = borrowed.Observe(new SceneRef<string>("A", "bell"), _ => { }, () => { });
+        var observing = runtime.CaptureDiagnostics(next);
+        Assert.That(observing.Scenes["A"].ObserverCount, Is.EqualTo(1));
+        Assert.That(next.Scenes["A"].ObserverCount, Is.Zero);
+        Assert.That(runtime.Explain("Audio").Owners.Count, Is.EqualTo(2));
+
+        await borrowed.DisposeAsync();
+        Assert.That(shared.IsValid, Is.False);
+        Assert.That(runtime.Explain("Audio").Owners.Count, Is.EqualTo(1));
+        Assert.That(runtime.CaptureDiagnostics(observing).Scenes["A"].ObserverCount, Is.Zero);
+        Assert.That(observing.Scenes["Audio"].Owners.Count, Is.EqualTo(2));
+    }
+
+    [Test]
     public async Task AFailedShutdownRemainsInspectableUntilCleanupFinishes()
     {
         var loader = new TestLoader { Unloading = (_, _) => throw new IOException("busy") };

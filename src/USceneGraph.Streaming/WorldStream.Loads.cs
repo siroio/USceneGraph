@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -8,19 +7,37 @@ namespace USceneGraph.Streaming
 {
     public sealed partial class WorldStream
     {
+        /// <summary>計画の反映担当だけが参照する取得順のコピー。反映中も観測側は次の計画を作れる。</summary>
+        private readonly List<Need> _desired = new();
+
+        /// <summary>保持一覧の列挙を終えてから取り除き、ロック外で返す区画。</summary>
+        private readonly List<Claim> _retiring = new();
+
+        /// <summary>計画の反映担当が同時に待つ一組の取得または返却。</summary>
+        private readonly List<Task> _batch = new();
+
+        /// <summary>予算検査中に必須依存を展開するスタック。計画のロック下でのみ使用する。</summary>
+        private readonly Stack<SceneKey> _budgetRoots = new();
+
+        /// <summary>同じ必須依存を二重に数えないための予算検査用の集合。</summary>
+        private readonly HashSet<SceneKey> _budgetKeys = new();
+
+        /// <summary>足元と稼働対象を優先し、反映中に更新された場合は最新の計画を取り直す。</summary>
         private async Task PumpAsync()
         {
             while (true)
             {
-                Need[] desired;
                 lock (_gate)
                 {
                     _dirty = false;
-                    desired = _wanted.Values.OrderByDescending(n => n.Underfoot)
-                        .ThenByDescending(n => n.Mode == SceneMode.Run && !n.Until.HasValue)
-                        .ThenByDescending(n => n.Area.Priority).ThenBy(n => n.Distance).ThenBy(n => n.Key).ToArray();
+                    _desired.Clear();
+                    foreach (var need in _wanted.Values) _desired.Add(need);
                 }
-                try { await ReconcileAsync(desired); }
+                try
+                {
+                    _desired.Sort();
+                    await ReconcileAsync();
+                }
                 catch (Exception error)
                 {
                     lock (_gate)
@@ -28,6 +45,11 @@ namespace USceneGraph.Streaming
                         _lastError = error.Message;
                         _nextReview = Math.Min(_nextReview, _time + _options.RetrySeconds);
                     }
+                }
+                finally
+                {
+                    _retiring.Clear();
+                    _batch.Clear();
                 }
                 lock (_gate)
                 {
@@ -39,41 +61,74 @@ namespace USceneGraph.Streaming
             }
         }
 
-        private bool Fits(IEnumerable<SceneKey> targets)
+        /// <summary>追加の区画、移動先、または現在必須の区画を、ロード中と常駐中のシーンに加えて予算を調べる。</summary>
+        private bool Fits(SceneKey? candidate = null, WorldArea[]? destination = null)
         {
             if (_options.MaxResidentMiB == long.MaxValue) return true;
-            var keys = new HashSet<SceneKey>();
-            _runtime.Catalog.AddRequired(keys, targets.Concat(_loading.Keys));
-            keys.UnionWith(_runtime.ResidentKeys());
-            return _runtime.Catalog.EstimatedSize(keys) <= _options.MaxResidentMiB;
+            _budgetKeys.Clear();
+            _budgetRoots.Clear();
+            if (candidate.HasValue)
+                _budgetRoots.Push(candidate.Value);
+            else if (destination != null)
+            {
+                foreach (var area in destination) _budgetRoots.Push(area.Key);
+            }
+            else
+            {
+                foreach (var need in _desired)
+                    if (need.Required) _budgetRoots.Push(need.Key);
+            }
+            foreach (var key in _loading.Keys) _budgetRoots.Push(key);
+            _runtime.Catalog.ExpandRequired(_budgetKeys, _budgetRoots);
+            return _runtime.WithinResidentBudget(_options.MaxResidentMiB, _budgetKeys);
         }
 
-        private async Task ReconcileAsync(Need[] desired)
+        /// <summary>予算が不足する場合は、退出猶予中や先読みの区画を優先して返却対象にする。</summary>
+        private void CollectReturns()
         {
-            var returns = new List<Claim>();
+            bool pressure = !Fits();
+            foreach (var item in _claims)
+            {
+                if (_wanted.TryGetValue(item.Key, out var need) && item.Value.Lease.IsValid)
+                {
+                    if (!pressure || need.Required) continue;
+                    if (need.Until.HasValue)
+                    {
+                        _wanted.Remove(item.Key);
+                        _errors.Remove(item.Key);
+                    }
+                }
+                _retiring.Add(item.Value);
+            }
+            foreach (var claim in _retiring) _claims.Remove(claim.Lease.InstanceId.Key);
+        }
+
+        /// <summary>空の組や一件だけの処理に追加の待機用タスクを作らない。</summary>
+        private Task WaitForBatch()
+        {
+            var completion = _batch.Count switch
+            {
+                0 => Task.CompletedTask,
+                1 => _batch[0],
+                _ => Task.WhenAll(_batch)
+            };
+            _batch.Clear();
+            return completion;
+        }
+
+        /// <summary>不要な取得を返し、同時要求数と容量の上限内で不足分を取得する。</summary>
+        private async Task ReconcileAsync()
+        {
             lock (_gate)
             {
                 if (_dirty) return;
-                bool pressure = !Fits(desired.Where(n => n.Mode == SceneMode.Run && !n.Until.HasValue).Select(n => n.Key));
-                foreach (var item in _claims.ToArray())
-                {
-                    if (_wanted.TryGetValue(item.Key, out var need) && item.Value.Lease.IsValid)
-                    {
-                        if (!pressure || (need.Mode == SceneMode.Run && !need.Until.HasValue)) continue;
-                        if (need.Until.HasValue)
-                        {
-                            _wanted.Remove(item.Key);
-                            _errors.Remove(item.Key);
-                        }
-                    }
-                    returns.Add(item.Value);
-                    _claims.Remove(item.Key);
-                }
+                CollectReturns();
             }
-            await Task.WhenAll(returns.Select(c => ReleaseAsync(c.Scope)));
+            foreach (var claim in _retiring) _batch.Add(ReleaseAsync(claim.Scope));
+            _retiring.Clear();
+            await WaitForBatch();
 
-            var tasks = new List<Task>();
-            foreach (var need in desired)
+            foreach (var need in _desired)
             {
                 CancellationTokenSource abort;
                 lock (_gate)
@@ -82,7 +137,7 @@ namespace USceneGraph.Streaming
                     if (!_wanted.ContainsKey(need.Key) || _errors.ContainsKey(need.Key)) continue;
                     if (_claims.TryGetValue(need.Key, out var claim) && claim.Lease.IsValid && claim.Lease.Mode == need.Mode)
                         continue;
-                    if (!Fits(new[] { need.Key }))
+                    if (!Fits(need.Key))
                     {
                         Block(need.Key, AreaState.BudgetExceeded, "Resident scene budget or size estimate");
                         continue;
@@ -90,16 +145,13 @@ namespace USceneGraph.Streaming
                     abort = new CancellationTokenSource();
                     _loading.Add(need.Key, (need.Mode, abort));
                 }
-                tasks.Add(LoadAsync(need, abort));
-                if (tasks.Count == _options.ConcurrentRequests)
-                {
-                    await Task.WhenAll(tasks);
-                    tasks.Clear();
-                }
+                _batch.Add(LoadAsync(need, abort));
+                if (_batch.Count == _options.ConcurrentRequests) await WaitForBatch();
             }
-            await Task.WhenAll(tasks);
+            await WaitForBatch();
         }
 
+        /// <summary>失敗した区画の再試行時刻を設定する。</summary>
         private void Block(SceneKey key, AreaState state, string reason)
         {
             var retry = _time + _options.RetrySeconds;
@@ -107,6 +159,7 @@ namespace USceneGraph.Streaming
             _nextReview = Math.Min(_nextReview, retry);
         }
 
+        /// <summary>代わりの取得を確保してから元の取得を返す。完了時に最新の計画と一致しない取得は引き継がない。</summary>
         private async Task LoadAsync(Need need, CancellationTokenSource abort)
         {
             SceneScope? candidate = null;
@@ -120,7 +173,6 @@ namespace USceneGraph.Streaming
                 if (!abort.IsCancellationRequested) Ready(need.Area, claim);
                 lock (_gate)
                 {
-                    // A slower load may still satisfy the new plan. Never transfer a stale owner.
                     if (_disposed || abort.IsCancellationRequested || !_wanted.TryGetValue(need.Key, out var current) ||
                         current.Mode != need.Mode) return;
                     if (!lease.IsValid) throw new InvalidOperationException("Area was lost during preparation.");
@@ -145,22 +197,23 @@ namespace USceneGraph.Streaming
                 lock (_gate) _loading.Remove(need.Key);
                 abort.Dispose();
                 if (candidate != null) await ReleaseAsync(candidate);
-                // Acquire the replacement before returning the old Hold or Run.
                 if (previous != null) await ReleaseAsync(previous);
             }
         }
 
+        /// <summary>スコープを返却し、終了時の例外を診断に残す。</summary>
         private async Task ReleaseAsync(SceneScope owner)
         {
             try { await owner.DisposeAsync(); }
             catch (Exception error) { lock (_gate) _lastError = error.Message; }
         }
 
+        /// <summary>未確定の移動やロードを止め、残っている要求の解放を開始する。</summary>
         private void Stop()
         {
             Task pump;
             Task transfers;
-            List<CancellationTokenSource> cancel;
+            List<CancellationTokenSource>? cancel;
             bool start;
             lock (_gate)
             {
@@ -170,16 +223,17 @@ namespace USceneGraph.Streaming
                 _observers = Array.Empty<WorldPoint>();
                 _errors.Clear();
                 cancel = Superseded();
-                if (_transfer != null) cancel.Add(_transfer.Abort);
+                if (_transfer != null) (cancel ??= new()).Add(_transfer.Abort);
                 _transfer = null;
                 transfers = _transfersIdle?.Task ?? Task.CompletedTask;
                 pump = Signal(out start);
             }
-            foreach (var source in cancel) Cancel(source);
+            CancelAll(cancel);
             if (start) _ = PumpAsync();
             _ = CloseAsync(pump, transfers);
         }
 
+        /// <summary>計画と移動の後処理が終わった後にランタイムから登録を外す。</summary>
         private async Task CloseAsync(Task pump, Task transfers)
         {
             await Task.WhenAll(pump, transfers);
@@ -189,6 +243,8 @@ namespace USceneGraph.Streaming
             _closed.TrySetResult(true);
         }
 
+        /// <summary>観測と移動の要求を停止して後処理を待ち、ワールドの所有分を返す。</summary>
+        /// <returns>ワールドが保持していたシーンの返却を待つタスク。</returns>
         public ValueTask DisposeAsync()
         {
             lock (_gate) CheckWait();

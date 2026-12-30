@@ -1,0 +1,10 @@
+{
+  "name": "SharedHarbor",
+  "rootNamespace": "SharedHarbor",
+  "references": [
+    "USceneGraph.Core",
+    "USceneGraph.Unity",
+    "USceneGraph.Navigation",
+    "USceneGraph.Streaming"
+  ]
+}

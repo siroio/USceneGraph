@@ -1,0 +1,5 @@
+@INCLUDE                = Doxyfile
+GENERATE_XML            = NO
+GENERATE_HTML           = YES
+HTML_OUTPUT             = reference-check
+HIDE_UNDOC_CLASSES      = NO

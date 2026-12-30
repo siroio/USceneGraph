@@ -1,0 +1,15 @@
+{
+  "name": "SharedHarbor.EditorTests",
+  "rootNamespace": "SharedHarbor.Tests",
+  "references": [
+    "USceneGraph.Core",
+    "USceneGraph.Unity",
+    "USceneGraph.Unity.Editor"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

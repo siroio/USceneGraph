@@ -4,13 +4,17 @@
 
 ## 最初の経路を作る
 
-1. [シーンの準備](../README.md) を済ませ、**Assets → Create → USceneGraph → Navigation Catalog** を作る。Scene Catalog の Navigation に割り当て、作ったアセットをダブルクリックする。
+1. [シーンの準備](../README.md) を済ませ、**Assets → Create → USceneGraph → Navigation Catalog** を作る。**Window → USceneGraph → Navigation Graph** で未選択なら **新規** からも作れる。Scene Catalog の Navigation に割り当て、作ったアセットをダブルクリックする。
 2. ツールバーで **Tree** を選ぶ。種類を **画面** にし、ID に `Home` を入力して **＋ 追加**。何も選んでいないと起点になる。Home を選択して `Party`、Party を選択して `Battle` を追加する。既存ノード同士は Out から In にドラッグして接続する。
-3. Home と Party を複数選択し、種類を **セッション** に変えて `Lobby` を追加する。グループを選び **必要なシーン** に `Audio` を追加する。Party に `Terrain`、Battle に `B` を指定する。B が Terrain に依存していると、両方の要求があっても地形は一つで済む。
+3. Home と Party を複数選択し、種類を **セッション** に変えて `Lobby` を追加する。グループを選び **シーンとサービス → シーンを追加** から `Audio` を追加する。Party に `Terrain`、Battle に `B` を指定する。B が Terrain に依存していると、両方の要求があっても地形は一つで済む。
 4. **モーダル** で `Confirm` を追加する。モーダルは `PresentAsync` で開くため、通常画面の線はつながない。確認中に戻る操作を許可するかは **戻るで閉じる** で決める。
 5. Home → Party の線を選んで **Cross**、Party → Battle を **OutIn** にする。**グラフ設定** で深さを 1、件数と MiB を正の値にし、Party → Battle の **先読み** を有効にする。**保存** を押す。
 
 画面や子セッションをグループに入れると所属が変わる。中身のあるセッションは GraphView の Group として入れ子で表示する。親をドラッグすると配下の画面も移動する。**詳細** には `Lobby / Team` のように階層を表示する。空のセッションは **グラフ設定** から選び、**親セッション** で移動できる。自分の子の中へ移すと循環するため拒否する。**整列** は経路と所属から座標を再計算する。Unity の Undo で配置を戻せる。
+
+ノード上で先頭の 2 経路まで先読みを切り替えられる。有効な行には優先度も表示する。3 経路以上なら **遷移先をすべて表示** で詳細を開き、目的の行を押して遷移手順、演出 ID、先読みを設定する。6 経路以上は一覧内をスクロールできる。**全遷移先を先読み** がオンの間は全経路に適用され、優先度を変えても各経路のオン・オフ設定は保持される。
+
+**詳細** で選択中の設定を開閉する。幅が 620 px 未満のドックでは下側に表示する。画面の型やビューは **ビューと型**、演出やリソースは **演出と準備データ** にまとめている。検索欄に画面 ID、シーン名、サービス名を入力して Enter で次の一致へ進む。
 
 ### どこへ進めてどこへ戻るか
 
@@ -36,11 +40,11 @@
 
 ## 型を生成して接続する
 
-上記の例では Home、Party、Battle と Lobby の引数を `System.Int32`、Battle の戻り値を `System.Boolean` にする。Confirm は **引数型を生成** を有効にし、回答型を `System.Boolean` にする。[Generation Profile](index.md#コード生成とビルド検査) を設定し、保存して **C# 生成** を押す。プロファイルが有効なとき、生成物が古いままではビルドできない。
+上記の例では Home、Party、Battle の **ビューと型** と Lobby のセッション設定で引数を `System.Int32`、Battle の戻り値を `System.Boolean` にする。Confirm は **引数型を生成** を有効にし、回答型を `System.Boolean` にする。[Generation Profile](index.md#コード生成とビルド検査) を設定し、保存して **C# 生成** を押す。プロファイルが有効なとき、生成物が古いままではビルドできない。
 
-ツールバーの **生成設定** から **Project Settings → USceneGraph** に移動できる。プロファイルと出力先、Scene Graph、Navigation Graph を確認できる。ビルドに使うプロファイルはプロジェクト全体で 1 件だけ有効にする。
+ツールバーの **C# 生成 → 生成設定** から **Project Settings → USceneGraph** に移動できる。対象のプロファイルを一つに特定できない場合は **生成設定** を直接表示する。プロファイルと出力先、Scene Graph、Navigation Graph を確認できる。ビルドに使うプロファイルはプロジェクト全体で 1 件だけ有効にする。
 
-**C# 生成 → 登録コードと不足ビューを生成** を選ぶ。`Generated/SceneBindings.g.cs` の登録コードを更新し、同じアセンブリのプロファイルの隣に `Nav_Home.cs` などを一度だけ作る。既存のビューは変更しない。画面単位の **ビューの雛形を作成** と、既存ビューを使う **登録コードのみ更新** も選べる。ダブルクリックで開くのはノードのタイトル部分。
+**C# 生成 → 登録コードと不足ビューを生成** を選ぶ。`Generated/SceneBindings.g.cs` の登録コードを更新し、同じアセンブリのプロファイルの隣に `Nav_Home.cs` などを一度だけ作る。既存のビューは変更しない。画面単位の **ビューと型 → ビューの雛形を作成** と、既存ビューを使う **登録コードのみ更新** も選べる。ダブルクリックで開くのはノードのタイトル部分。
 
 `asset` は SceneCatalogAsset、`root` は UIDocument の画面表示先。`SceneBindings` はプロファイルの名前空間から参照する。以下はゲームの起動から終了まで同じホストを保持する例。
 
@@ -59,7 +63,7 @@ await RunGameAsync(); // アプリ側のゲーム進行。スコープ終了時�
 
 組み立てだけ行う場合は `SceneBindings.CreateNavigation(asset.navigation, catalog, root)` を使い、`program.Options` を設定してから `host.StartNavigation(program, root)` で起動する。
 
-- **既存のビューを共有**　詳細の **ビューの C#** に MonoScript を割り当てる。公開された `NavigationView` 派生クラスで、`(ScreenContext, 引数型, VisualElement)` の公開コンストラクターが必要。例として通常クエストとイベントクエストに同じ `QuestView` を割り当て、引数で出し分けられる。クラスは生成先から参照できるランタイムアセンブリに置く。割り当て時に型を調べ、Player では直接コンストラクターを呼ぶ。
+- **既存のビューを共有**　詳細の **ビューと型 → ビューの C#** に MonoScript を割り当てる。公開された `NavigationView` 派生クラスで、`(ScreenContext, 引数型, VisualElement)` の公開コンストラクターが必要。例として通常クエストとイベントクエストに同じ `QuestView` を割り当て、引数で出し分けられる。クラスは生成先から参照できるランタイムアセンブリに置く。割り当て時に型を調べ、Player では直接コンストラクターを呼ぶ。
 - **差し替え**　`configure: views => SceneBindings.Nav_Party.Bind(views, Party)` で任意の画面だけ自作できる。続いて `static partial void ConfigureNavigation(NavigationBindings bindings, VisualElement parent)` を呼び、未登録のセッションと画面だけを生成コードで補う。共通フックでは `bindings.HasScreen` と `HasSession` で登録済みか判定する。画面データの準備、ライフサイクルや演出 ID の登録もこの段階で行う。登録が足りない場合は起動前に例外になる。
 - **起動前の設定**　`static partial void ConfigureProgram(NavigationProgram program)` と `beforeStart` の順でガードやルーターを設定できる。フックは同じ名前空間、同じアセンブリの `partial class SceneBindings` に書く。
 - **テンプレート**　プロファイルの **View Template** に C# の TextAsset を指定する。`#NAMESPACE#`、`#SCRIPTNAME#`、`#ARGUMENTS#` は必須。生成する画面の partial 型で `#REGISTER#` を使うと、`CreateView(context, arguments, parent)` を自動登録するメソッドに置換する。既存テンプレートにこの行がなければ `configure` 等で登録する。雛形はタイトル表示のみ。実際の UI とゲーム進行はビューに実装する。
@@ -172,7 +176,7 @@ sealed class ReservedBattle : IPreloadStrategy
 ## 再生中に残っている理由を調べる
 
 1. Navigation Graph の **追跡** を有効にする。入力先が移れば選択と表示が追従する。別の画面を調べるときは追跡を切る。同じカタログが複数のホストで使われている場合はツールバーでホストを選ぶ。
-2. **詳細** でタブ、入力先、モーダル所有者、直近の処理、準備中・準備済み・使用済み・失敗、固定数と距離を読む。上部に処理段階、待ち時間、常駐見積もり、データの再利用数が出る。
+2. **詳細** で入力中の画面、モーダルの所有者、先読みの要求元と保持の理由を調べる。例えば Battle の先読みでは、まず Party → Battle と優先度、次に B の所有者と Terrain の依存元が分かる。スコープ ID、取得 ID や計測値は **識別子と計測値**、直近の処理は **直近の遷移** を展開して確認する。上部にはタブや遷移状況、常駐見積もりを表示し、**画面一覧** からは他の画面を選べる。
 3. シーンのボタンから Scene Graph に移り **保持経路を表示**。例えば Battle を閉じても B をワールドが利用中なら、その要求が残る。Lobby を離れても Bootstrap が Audio を取得していれば音声は残る。履歴だけが残った画面には直接の取得権がない。
 4. 画面の往復とシーンの必須依存の循環は別々に検査する。必須依存はカタログと Roslyn で検査し、実行中の準備処理同士の待ち合わせには `USG008` と経路を返す。任意の Task や外部ロックの循環を網羅する仕組みではない。
 

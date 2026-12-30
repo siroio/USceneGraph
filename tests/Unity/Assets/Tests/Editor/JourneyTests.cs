@@ -132,6 +132,10 @@ namespace USceneGraph.Tests
                     }
                     yield return GraphWindowTests.Until(() => Find("デモ開始")?.worldBound.width > 0, "Journey command");
                     var start = Find("デモ開始");
+                    Assert.That(Find("Scene Graph を開く"), Is.Not.Null);
+                    Assert.That(Find("Navigation Graph を開く"), Is.Not.Null);
+                    Assert.That(root.Q<ScrollView>(), Is.Not.Null);
+                    Assert.That(Find("東区画へ").style.display.value, Is.EqualTo(DisplayStyle.None));
                     Submit(start);
                     Assert.That(start.enabledSelf, Is.False, "block double submit in the same frame");
                     Submit(start);
@@ -140,6 +144,8 @@ namespace USceneGraph.Tests
                     if (i == 1)
                     {
                         yield return GraphWindowTests.Until(() => Find("東区画へ").enabledSelf, "started");
+                        Assert.That(start.style.display.value, Is.EqualTo(DisplayStyle.None));
+                        Assert.That(Find("西区画へ").style.display.value, Is.EqualTo(DisplayStyle.Flex));
                         Submit(Find("編成へ"));
                         yield return GraphWindowTests.Until(() => Find("出撃を確認")?.enabledInHierarchy == true, "Party");
                         root.Q<IntegerField>().value = 23;
@@ -154,6 +160,8 @@ namespace USceneGraph.Tests
                         Assert.That(root.Q<IntegerField>().value, Is.EqualTo(23));
                         Submit(Find("終了して解放"));
                         yield return GraphWindowTests.Until(() => start.enabledSelf, "released");
+                        Assert.That(start.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                        Assert.That(Find("終了して解放").style.display.value, Is.EqualTo(DisplayStyle.None));
                     }
                 }
                 finally { window.Close(); }
@@ -190,7 +198,8 @@ namespace USceneGraph.Tests
             graph.Mode(true, Catalog());
             graph.Display(live.Document, true);
             graph.ShowActivities(live.Navigation, live.World);
-            Assert.That(graph.Q<Label>("stack-summary").text, Does.Contain("Confirm"));
+            Assert.That(graph.Q<Label>("stack-summary").text, Does.Contain(live.Navigation.Tab));
+            Assert.That(graph.Q<ListView>("stack-list").itemsSource[0].ToString(), Does.Contain("入力中　Confirm"));
             Assert.That(graph.Q<ListView>("stream-list").itemsSource.Count, Is.EqualTo(1));
             var tabs = graph.Q<TabView>("detail-tabs");
             tabs.activeTab = graph.Q<Tab>("stack-tab");

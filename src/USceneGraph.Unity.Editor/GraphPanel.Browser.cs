@@ -8,14 +8,31 @@ namespace USceneGraph.Unity.Editor
 {
     internal sealed partial class GraphPanel
     {
+        /// <summary>グラフとシーン一覧を切り替えるスイッチ。</summary>
         private ToolbarToggle _browse;
+
+        /// <summary>モード別の絞り込み条件を選ぶ欄。</summary>
         private DropdownField _listFilter;
-        private ToolbarButton _revealRow, _addRows;
+
+        /// <summary>一覧で選択したノードをグラフ上に表示するボタン。</summary>
+        private ToolbarButton _revealRow;
+
+        /// <summary>一覧の複数選択を作業セットへ追加するボタン。</summary>
+        private ToolbarButton _addRows;
+
+        /// <summary>グラフを表示するときだけ使う画角や配置の操作領域。</summary>
         private VisualElement _graphTools;
+
+        /// <summary>全ノードから検索して表示する一覧。</summary>
         private GraphTable _table;
+
+        /// <summary>一覧を表示しているか。</summary>
         private bool _browsing;
+
+        /// <summary>グラフから一覧へ戻るときに検索語を復元するための選択と検索語。</summary>
         private (string Id, string Search) _lastList;
 
+        /// <summary>一覧の表示切り替え、絞り込み、選択行の操作をツールバーに接続する。</summary>
         private void ConfigureBrowser(Toolbar bar, Toolbar bottom)
         {
             _browse = new ToolbarToggle { name = "browse", text = "一覧",
@@ -64,6 +81,7 @@ namespace USceneGraph.Unity.Editor
             }, TrickleDown.TrickleDown);
         }
 
+        /// <summary>問題のあるノードへの絞り込みとその解除を切り替える。</summary>
         private void ToggleIssues()
         {
             if (_browsing)
@@ -71,6 +89,7 @@ namespace USceneGraph.Unity.Editor
             else SetView(_query.Area == GraphArea.Problems ? GraphArea.All : GraphArea.Problems);
         }
 
+        /// <summary>表示を一覧またはグラフに切り替え、対応する検索と選択を復元する。</summary>
         internal void Browse(bool enabled)
         {
             if (_browsing == enabled) return;
@@ -95,6 +114,7 @@ namespace USceneGraph.Unity.Editor
             Redraw(false, true);
         }
 
+        /// <summary>一覧で選択された条件を適用し、該当する行を再表示する。</summary>
         internal void FilterRows(GraphRowFilter filter)
         {
             if (!_browsing || !_table.Filters.TryGetValue(filter, out var label)) return;
@@ -103,6 +123,7 @@ namespace USceneGraph.Unity.Editor
             Redraw(false, true);
         }
 
+        /// <summary>表示する領域とそのモードにだけ必要な操作をまとめて切り替える。</summary>
         private void SetBrowserVisible(bool enabled)
         {
             if (_browsing == enabled) return;
@@ -125,8 +146,7 @@ namespace USceneGraph.Unity.Editor
             }
             _browse.SetValueWithoutNotify(enabled);
             var graph = enabled ? DisplayStyle.None : DisplayStyle.Flex;
-            _area.style.display = _dependencies.style.display = _preloads.style.display = _references.style.display = graph;
-            _claims.style.display = _play ? graph : DisplayStyle.None;
+            _area.style.display = graph;
             _graphTools.style.display = _canvas.style.display = graph;
             _addRows.style.display = enabled && !_play ? DisplayStyle.Flex : DisplayStyle.None;
             _table.style.display = _revealRow.style.display = _listFilter.style.display =
@@ -134,6 +154,7 @@ namespace USceneGraph.Unity.Editor
             ShowTools();
         }
 
+        /// <summary>一覧の絞り込み、復元用の記録、表示行をリセットする。</summary>
         private void ResetBrowser()
         {
             SetBrowserVisible(false);
@@ -142,6 +163,7 @@ namespace USceneGraph.Unity.Editor
             _lastList = default;
         }
 
+        /// <summary>一覧の選択を詳細欄に反映し、選択に応じた操作を更新する。</summary>
         private void InspectRow(GraphNode node)
         {
             if (!_browsing) return;
@@ -152,18 +174,21 @@ namespace USceneGraph.Unity.Editor
             _inspector.Show(Document, node);
         }
 
+        /// <summary>絞り込み結果の件数を表示用にまとめる。</summary>
         private string ListSummary()
         {
             int count = _table.selectedIndices.Count();
             return $"一覧   {_table.Count} 件" + (count > 1 ? $"   選択 {count} 件" : "");
         }
 
+        /// <summary>選択中の行から実行できる操作だけを有効にする。</summary>
         private void UpdateRowActions(GraphNode node)
         {
             _revealRow.SetEnabled(node != null);
             _addRows.SetEnabled(!_play && _table.SelectedScenes().Any());
         }
 
+        /// <summary>一覧から選択したノードの位置へ移り、グラフ表示に戻す。</summary>
         internal void RevealRow()
         {
             if (Document?.Find(_selected) == null) return;

@@ -191,15 +191,23 @@ namespace USceneGraph.Tests
                 yield return Until(() => Current()?.Sample?.RuntimeId == first.Runtime.RuntimeId, "first running host");
                 var picker = root.Q<DropdownField>("hosts");
                 Assert.That(picker.choices.Count, Is.EqualTo(2));
-                if (picker.panel != null)
+                Assert.That(picker.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                if (GraphCapture.NativeWindows && picker.panel != null)
                 {
+                    window.position = new Rect(10, 10, 840, 440);
+                    yield return null;
+                    yield return null;
+                    GraphCapture.CheckTools(root, "commands", "view-options", "navigation");
                     picker.index = 1;
                     yield return Until(() => Current()?.Sample?.RuntimeId == second.Runtime.RuntimeId, "switch via dropdown");
                     Assert.That(Current().Scenes.Count, Is.EqualTo(7));
                 }
                 var stop = second.DisposeAsync().AsTask();
-                yield return Until(() => stop.IsCompleted && Current()?.Sample?.RuntimeId == first.Runtime.RuntimeId,
-                    "fallback when a host ends");
+                // In a detached test the first host stays selected. Wait for
+                // the next host list sample even if its selected ID is unchanged.
+                yield return Until(() => stop.IsCompleted && picker.choices.Count == 1 &&
+                    Current()?.Sample?.RuntimeId == first.Runtime.RuntimeId, "fallback when a host ends");
+                Assert.That(picker.style.display.value, Is.EqualTo(DisplayStyle.None));
                 stop.GetAwaiter().GetResult();
                 var acquire = first.Runtime.Root.AcquireAsync("Audio", SceneMode.Run, "session");
                 yield return Until(() => acquire.IsCompleted && Current()?.Scenes["Audio"].State.Phase == ScenePhase.Active,
@@ -255,8 +263,8 @@ namespace USceneGraph.Tests
                 var index = new SceneIndex();
                 var entries = asset.scenes.ToDictionary(e => e.assetPath,
                     e => index.Cached(e.assetPath) ?? panel.Document.Scenes[e.key].Index);
-                yield return GraphCapture.Save(GraphDocument.Authoring(asset, entries), "scene/A", "authoring", asset);
-                yield return GraphCapture.Save(GraphDocument.Authoring(asset, entries), "scene/A", "docked", asset);
+                yield return GraphCapture.Save(GraphDocument.Authoring(asset, entries), "scene/A", "authoring", asset, panel.StartTest);
+                yield return GraphCapture.Save(GraphDocument.Authoring(asset, entries), "scene/A", "docked", asset, panel.StartTest);
                 yield return GraphCapture.Save(panel.Document, "scene/B", "preload", asset);
                 var west = world.AcquireAsync("B", SceneMode.Run, "visit west");
                 yield return Until(() => west.IsCompleted && root.Q<Label>("selection")?.text == "B",
@@ -343,7 +351,11 @@ namespace USceneGraph.Tests
                 Assert.That(root.Q<Button>("show-holders"), Is.Not.Null);
                 Assert.That(root.Q<Label>("phase")?.text, Does.Contain("稼働中"));
                 Assert.That(root.Q<Foldout>("history")?.value, Is.False, "keep events out of the way");
-                yield return GraphCapture.Save(panel.Document, "scene/Terrain", "live");
+                var reasons = root.Query<Label>(className: "detail").ToList();
+                var questReason = reasons.Single(r => r.text.Contains("クエスト 42"));
+                Assert.That(questReason.text, Does.Contain("Hold").And.Not.Contain("Lease #"));
+                Assert.That(questReason.tooltip, Does.Contain("Lease #"));
+                yield return GraphCapture.Save(panel.Document, "scene/Terrain", "live", startTest: panel.StartTest);
                 var trace = root.Q<Button>("show-holders");
                 if (!GraphCapture.NativeWindows || root.panel == null)
                     panel.SetView(GraphArea.Owners);
@@ -366,6 +378,8 @@ namespace USceneGraph.Tests
                     var at = route.worldBound.center;
                     yield return Drag(route, at, at);
                     Assert.That(panel.ActiveRoute?.Origin.Key, Is.EqualTo("Quest"));
+                    Assert.That(root.Query<Label>(className: "detail").ToList()
+                        .Single(r => r.text.Contains("クエスト 42")).text, Does.Contain("Lease #"));
                     Assert.That(view.edges.ToList().Count, Is.EqualTo(2));
                     var all = root.Q<Button>("show-holders");
                     yield return Until(() => all.worldBound.width > 0, "all owners");
@@ -416,6 +430,14 @@ namespace USceneGraph.Tests
                 Assert.That(root.Q<Label>(className: "reason-path").text, Is.EqualTo("App/Quest → A → Terrain"));
                 Assert.That(host.Runtime.Explain("Terrain").Owners.Count, Is.EqualTo(1));
                 yield return GraphCapture.Save(panel.Document, "scene/Terrain", "held");
+                var repeated = quest.AcquireAsync("A", SceneMode.Hold, "クエスト 42 の帰還地点");
+                yield return Until(() => repeated.IsCompleted && panel.Document.Scenes["Terrain"].Reasons.Count == 2,
+                    "two leases with identical paths");
+                repeated.GetAwaiter().GetResult();
+                var labels = root.Query<Label>(className: "detail").ToList()
+                    .Where(r => r.text.Contains("クエスト 42")).Select(r => r.text).ToArray();
+                Assert.That(labels.Distinct().Count(), Is.EqualTo(2));
+                Assert.That(labels, Has.All.Contains("Lease #"));
                 returning = quest.DisposeAsync().AsTask();
                 yield return Until(() => returning.IsCompleted, "Quest cleanup timed out");
                 returning.GetAwaiter().GetResult();

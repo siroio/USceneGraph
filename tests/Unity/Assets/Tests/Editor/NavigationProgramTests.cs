@@ -43,6 +43,8 @@ namespace USceneGraph.Tests
             {
                 settings.OnActivate("", root);
                 Assert.That(root.Query<InspectorElement>().ToList(), Has.Count.EqualTo(1));
+                Assert.That(root.Q<HelpBox>("profile-status").style.display.value, Is.EqualTo(DisplayStyle.None));
+                Assert.That(root.Q<Foldout>().text, Does.Contain("ビルド対象"));
                 var profile = SceneGenerationProfile.Active().Single();
                 Assert.That(root.Query<Label>().ToList().Any(label => label.text.Contains(profile.Directory)), Is.True);
                 Assert.That(root.Query<Button>().ToList().Any(button => button.text == "Navigation Graph"), Is.True);

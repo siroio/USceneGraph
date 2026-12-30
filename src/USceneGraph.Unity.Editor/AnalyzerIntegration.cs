@@ -8,11 +8,16 @@ using UnityEditor.Compilation;
 
 namespace USceneGraph.Unity.Editor
 {
-    /// <summary>The analyzer is an explicit project choice and never a player plug-in.</summary>
+    /// <summary>Unity のコンパイラーに Roslyn アナライザーを登録し、プロジェクトの解析入力が渡されているか検証する。</summary>
     public static class AnalyzerIntegration
     {
+        /// <summary>Assets 配下でアナライザーを配置するパス。</summary>
         public const string Destination = "Assets/USceneGraphAnalyzer/USceneGraph.dll";
 
+        /// <summary>DLL を取り込み、通常のプラグインとしてのロードを無効にして RoslynAnalyzer ラベルを付ける。</summary>
+        /// <param name="profile">生成先を指定する設定。</param>
+        /// <param name="dll">導入する USceneGraph.dll のパス。</param>
+        /// <exception cref="IOException">配置先に異なる DLL がある場合。</exception>
         public static void Install(SceneGenerationProfile profile, string dll)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling)
@@ -44,6 +49,8 @@ namespace USceneGraph.Unity.Editor
             importer.SaveAndReimport();
         }
 
+        /// <summary>対象アセンブリのコンパイル設定に DLL と解析入力が適用されているか検査する。</summary>
+        /// <param name="profile">対象アセンブリと生成先の設定。</param>
         public static void Verify(SceneGenerationProfile profile)
         {
             var expected = profile.Directory + "/" + GeneratedSceneFiles.Snapshot;
@@ -68,6 +75,7 @@ namespace USceneGraph.Unity.Editor
                 throw new InvalidOperationException("Analyzer を Editor / Player のプラグインとして読み込む設定です。");
         }
 
+        /// <summary>コンパイラー設定のパスとプロジェクト相対パスを絶対パスに揃えて照合する。</summary>
         private static bool Same(string a, string b) => string.Equals(Path.GetFullPath(a), Path.GetFullPath(b),
             UnityEngine.Application.platform == UnityEngine.RuntimePlatform.WindowsEditor ?
                 StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);

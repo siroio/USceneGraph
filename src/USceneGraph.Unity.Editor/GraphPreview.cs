@@ -5,17 +5,28 @@ using UnityEngine;
 
 namespace USceneGraph.Unity.Editor
 {
-    // Explicit, window-owned test session. LiveGraph stays a non-owning observer.
+    /// <summary>グラフから明示的に開始したテストの所有者。外部のゲームで開いたデバッグ用スコープは弱参照だけを記録する。</summary>
     internal sealed class GraphPreview
     {
+        /// <summary>ウィンドウが開始し、テスト終了時に破棄するシーンホスト。</summary>
         private UnitySceneHost _host;
+
+        /// <summary>テストで現在実行するシーンのスコープ。</summary>
         private SceneScope _run;
+
+        /// <summary>切り替え中も固定したシーンを保持するためのスコープ。</summary>
         private SceneScope _hold;
+
+        /// <summary>現在の実行対象として取得したシーン参照。</summary>
         private SceneLease _current;
+
+        /// <summary>キー別に手動で固定したテスト用の保持。</summary>
         private readonly Dictionary<string, SceneLease> _pins = new();
-        // The runtime owns its child scopes. A window must not keep a retired game alive.
+
+        /// <summary>ゲーム側が所有するデバッグ用スコープをランタイムとシーンごとに引く弱参照。</summary>
         private readonly Dictionary<(Guid Host, string Scene), WeakReference<SceneScope>> _debug = new();
 
+        /// <summary>終了したホストや利用できなくなったデバッグ操作の記録を取り除く。</summary>
         internal void ForgetRetiredHosts()
         {
             if (_debug.Count == 0) return;
@@ -24,9 +35,11 @@ namespace USceneGraph.Unity.Editor
                     _debug.Remove(key);
         }
 
+        /// <summary>指定ホストの対象シーンでデバッグ用スコープがまだ有効か調べる。</summary>
         internal bool Debugging(Guid id, string key) => _debug.TryGetValue((id, key), out var weak) &&
             weak.TryGetTarget(out var scope) && scope.IsOpen;
 
+        /// <summary>対象のゲーム側ホストでデバッグ用の保持を開始または終了する。</summary>
         internal async Task ToggleDebugAsync(Guid id, string key)
         {
             var row = (id, key);
@@ -56,10 +69,16 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        /// <summary>ウィンドウが所有するテストのランタイム。</summary>
         internal SceneRuntime Runtime => _host?.Runtime;
+
+        /// <summary>現在実行中のテストシーンのキー。失効した場合は空。</summary>
         internal string Current => _current?.IsValid == true ? _current.InstanceId.Key.Value : null;
+
+        /// <summary>手動で固定したシーンの保持が現在も有効か調べる。</summary>
         internal bool Pinned(string key) => _pins.TryGetValue(key, out var pin) && pin.IsValid;
 
+        /// <summary>カタログからテスト用のホストを作り、指定したシーンを実行する。</summary>
         internal async Task StartAsync(SceneCatalogAsset asset, string key)
         {
             if (!Application.isPlaying || !asset) throw new InvalidOperationException("再生中のカタログが必要です。");
@@ -78,10 +97,10 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        /// <summary>次のシーンを先に取得し、失敗や取り消しの場合は現在のシーンを維持する。</summary>
         internal async Task SwitchAsync(string key)
         {
             if (Current == key) return;
-            // Acquire first. A failed or cancelled switch leaves the previous scene usable.
             var next = await _run.AcquireAsync(key, SceneMode.Run, "グラフからテスト再生");
             if (!next.IsValid) return;
             var previous = _current;
@@ -89,6 +108,7 @@ namespace USceneGraph.Unity.Editor
             if (previous != null) await previous.DisposeAsync();
         }
 
+        /// <summary>実行対象の切り替えとは独立して、指定したシーンの保持を開始または解除する。</summary>
         internal async Task TogglePinAsync(string key)
         {
             if (Pinned(key))
@@ -102,6 +122,7 @@ namespace USceneGraph.Unity.Editor
             if (lease.IsValid) _pins[key] = lease;
         }
 
+        /// <summary>ウィンドウが所有するテストの参照とホストを解放する。</summary>
         internal async Task StopAsync()
         {
             var host = _host;

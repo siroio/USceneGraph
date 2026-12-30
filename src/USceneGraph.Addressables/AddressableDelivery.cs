@@ -10,25 +10,29 @@ using AddressableAPI = UnityEngine.AddressableAssets.Addressables;
 
 namespace USceneGraph.Unity
 {
-    // One load handle per physical scene. The Core already owns all consumer lifetimes.
+    /// <summary>一つの物理シーンの Addressables ハンドルを保持する。利用者別の所有権は Core が集約する。</summary>
     internal sealed class AddressableDelivery : ILocatedScene
     {
+        /// <summary>アンロード時に Addressables へ渡す取得ハンドル。</summary>
         private readonly AsyncOperationHandle<SceneInstance> _load;
+
+        /// <summary>Addressables の完了結果が示す実際のシーン。</summary>
         public Scene Scene { get; }
 
+        /// <summary>成功したロード操作から解放用ハンドルとシーンを取り出す。</summary>
         private AddressableDelivery(AsyncOperationHandle<SceneInstance> load)
         {
             _load = load;
             Scene = load.Result.Scene;
         }
 
+        /// <summary>実行時に配信キーを使うロード処理を Unity アダプターへ登録する。</summary>
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterAssembliesLoaded)]
         private static void Register() => UnitySceneLoader.LoadLocation = LoadAsync;
 
+        /// <summary>Unity のシーンキューを止めないようアクティベーションまで完了させ、ゲームの稼働は SceneEntry で制御する。</summary>
         private static async Task<ILocatedScene> LoadAsync(string guid)
         {
-            // A pending activation blocks the native scene queue. SceneEntry controls Hold/Run.
-            // The default release mode also cleans up external SceneManager unloads.
             var load = AddressableAPI.LoadSceneAsync(guid, LoadSceneMode.Additive, activateOnLoad: true);
             try
             {
@@ -42,15 +46,16 @@ namespace USceneGraph.Unity
             }
         }
 
+        /// <summary>ロードハンドルを Addressables に渡し、アンロード操作のハンドルを自分で解放する。</summary>
         public async Task UnloadAsync()
         {
             if (!_load.IsValid()) throw new InvalidOperationException("Addressables lost the handle for " + Scene.path);
-            // Addressables consumes the load handle. Only the unload operation is ours to release.
             var unload = AddressableAPI.UnloadSceneAsync(_load, autoReleaseHandle: false);
             try { await Observe(unload); }
             finally { if (unload.IsValid()) AddressableAPI.Release(unload); }
         }
 
+        /// <summary>完了済みと実行中の操作を同じタスクで扱い、配信元の失敗を呼び出し側へ伝える。</summary>
         private static Task Observe(AsyncOperationHandle<SceneInstance> handle)
         {
             var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

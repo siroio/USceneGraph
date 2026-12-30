@@ -11,6 +11,7 @@ namespace USceneGraph.Fixtures
     {
         public readonly List<string> Steps = new();
         public SceneHandle<ITerrain> Terrain { get; private set; }
+        internal SceneActivation Activation { get; private set; }
         public bool ReadTerrainAtStop { get; private set; }
         public CancellationToken Lifetime { get; private set; }
         public string FailOnceAt { get; set; }
@@ -30,6 +31,7 @@ namespace USceneGraph.Fixtures
 
         public override Task InitializeAsync(SceneActivation activation, CancellationToken lifetime)
         {
+            Activation = activation;
             Lifetime = lifetime;
             if (gameObject.scene.path == Paths.East || gameObject.scene.path == Paths.West)
                 Terrain = activation.Require<ITerrain>("Terrain", "Service");
@@ -53,6 +55,7 @@ namespace USceneGraph.Fixtures
 
         public override Task TerminateAsync(SceneActivation activation, CancellationToken cleanup)
         {
+            Activation = null;
             Step("terminate", false);
             return Task.CompletedTask;
         }

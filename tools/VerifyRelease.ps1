@@ -84,6 +84,11 @@ try {
         if ($native.Count -ne 1) { throw 'Expected one fresh IL2CPP report directory.' }
         $ilLogs = $native[0].FullName
     }
+    & ./tests/Unity/Verify.ps1 -UnityCli $cli -AllocationsOnly
+    $allocation = @(Get-ChildItem -LiteralPath $directory.FullName -Directory -Filter 'reports-*' |
+        Where-Object { $_.FullName -ne $logs -and $_.FullName -ne $ilLogs })
+    if ($allocation.Count -ne 1) { throw 'Expected one fresh allocation report directory.' }
+    $allocationLog = Join-Path $allocation[0].FullName 'Player.log'
     if (!(Select-String -LiteralPath "$logs/EditMode.log" -SimpleMatch "USG-TEST UPM $name@$version source=LocalTarball" -Quiet)) {
         throw 'The Editor did not use the packaged UPM dependency.'
     }
@@ -109,6 +114,13 @@ try {
     if ($scale.Count -ne 1 -or $scale[0].InnerText -notmatch 'USG-TEST grid=10000') { throw 'Missing world scale evidence.' }
     "[WorldScaleTests]" | Add-Content -LiteralPath $summary -Encoding utf8
     $scale[0].InnerText.Trim() | Add-Content -LiteralPath $summary -Encoding utf8
+    "[AllocationTests]" | Add-Content -LiteralPath $summary -Encoding utf8
+    $allocationTests = $unit.SelectNodes("//*[local-name()='UnitTestResult']//*[local-name()='StdOut' and contains(., 'USG-TEST Alloc ')]")
+    if (!$allocationTests.Count) { throw 'Missing allocation test evidence.' }
+    $allocationTests | ForEach-Object { $_.InnerText.Trim() } | Add-Content -LiteralPath $summary -Encoding utf8
+    "[Allocation-Player.log]" | Add-Content -LiteralPath $summary -Encoding utf8
+    Select-String -LiteralPath $allocationLog -Encoding utf8 -Pattern '^USG-TEST Alloc ' |
+        ForEach-Object Line | Add-Content -LiteralPath $summary -Encoding utf8
     foreach ($log in Get-ChildItem -LiteralPath $logs -File -Filter '*.log' | Sort-Object Name) {
         "[$($log.Name)]" | Add-Content -LiteralPath $summary -Encoding utf8
         Select-String -LiteralPath $log.FullName -Encoding utf8 -Pattern '^USG-TEST|^Assets.*USG00[1-79]: (必須|自身|未登録|ライフ|管理|取得|解析)|USG009 生成物が古い' |

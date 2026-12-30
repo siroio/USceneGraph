@@ -1,0 +1,131 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2d43ee0ac9c3f9a4ea74d036a5e59f3c, type: 3}
+  m_Name: Routes
+  m_EditorClassIdentifier: USceneGraph.Unity::USceneGraph.Unity.NavigationCatalogAsset
+  sessions:
+  - id: Lobby
+    parent: 
+    arguments: 
+    order: 0
+    effect: 
+    scenes: []
+    requiredServices:
+    - Bell
+  screens:
+  - id: Home
+    session: Lobby
+    arguments: System.Int32
+    result: 
+    root: 1
+    generateArguments: 0
+    backResult: 
+    skipBack: 0
+    treeParent: 
+    shortcut: 0
+    shortcutScope: 
+    preloadAll: 0
+    preparationMiB: 0
+    effect: 
+    singleInstance: 1
+    dismissOnBack: 1
+    scenes: []
+    requiredServices: []
+    viewScript: {fileID: 0}
+    position: {x: 0, y: 0}
+    positioned: 0
+  - id: Party
+    session: Lobby
+    arguments: System.Int32
+    result: 
+    root: 0
+    generateArguments: 0
+    backResult: 
+    skipBack: 0
+    treeParent: 
+    shortcut: 0
+    shortcutScope: 
+    preloadAll: 0
+    preparationMiB: 0
+    effect: 
+    singleInstance: 0
+    dismissOnBack: 1
+    scenes: []
+    requiredServices: []
+    viewScript: {fileID: 0}
+    position: {x: 0, y: 0}
+    positioned: 0
+  - id: Battle
+    session: 
+    arguments: System.Int32
+    result: 
+    root: 0
+    generateArguments: 0
+    backResult: 
+    skipBack: 0
+    treeParent: 
+    shortcut: 0
+    shortcutScope: 
+    preloadAll: 0
+    preparationMiB: 0
+    effect: 
+    singleInstance: 0
+    dismissOnBack: 1
+    scenes:
+    - West
+    requiredServices: []
+    viewScript: {fileID: 0}
+    position: {x: 0, y: 0}
+    positioned: 0
+  - id: Confirm
+    session: 
+    arguments: System.Int32
+    result: System.Boolean
+    root: 0
+    generateArguments: 0
+    backResult: 
+    skipBack: 0
+    treeParent: 
+    shortcut: 0
+    shortcutScope: 
+    preloadAll: 0
+    preparationMiB: 0
+    effect: 
+    singleInstance: 0
+    dismissOnBack: 1
+    scenes: []
+    requiredServices: []
+    viewScript: {fileID: 0}
+    position: {x: 374, y: 305}
+    positioned: 1
+  routes:
+  - from: Home
+    to: Party
+    preload: 0
+    priority: 0
+    order: 0
+    effect: 
+  - from: Party
+    to: Battle
+    preload: 1
+    priority: 10
+    order: 0
+    effect: 
+  router: 2
+  transition: 0
+  order: 0
+  unpreloadAdjacentDepth: 1
+  maxResidentMiB: 0
+  manageLoadingPriority: 0
+  preloadDepth: 1
+  maxPreloads: 2
+  preloadBudgetMiB: 16

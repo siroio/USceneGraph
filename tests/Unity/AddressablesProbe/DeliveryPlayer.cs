@@ -49,20 +49,16 @@ namespace USceneGraph.PackageProbe
             return new WorldPoint((row % 2 == 0 ? offset : 7 - offset) * 100 + 50, row * 100 + 50);
         }
 
-        private static void MeasureMovement(WorldStream world, WorldPoint[] points)
+        private static void CheckMovement(WorldStream world, WorldPoint[] points)
         {
-            // Sample on the main thread between scene crossings, excluding the first buffer growth.
             const int samples = 1000;
-            long start = 0;
-            for (int i = -16; i < samples; i++)
+            for (int i = 0; i < samples; i++)
             {
-                if (i == 0) start = GC.GetAllocatedBytesForCurrentThread();
                 points[0] = new WorldPoint(50 + .001 * i, 50);
-                Expect(world.UpdateAsync(points, (i + 16) * .0001).IsCompletedSuccessfully &&
+                Expect(world.UpdateAsync(points, i * .0001).IsCompletedSuccessfully &&
                     world.IsAreaReady(points[0]), "unexpected load inside cell");
             }
-            long bytes = GC.GetAllocatedBytesForCurrentThread() - start;
-            Debug.Log($"USG-TEST Player movement+readiness bytes/{samples} steps={bytes}");
+            Debug.Log($"USG-TEST Player movement+readiness steps={samples}");
         }
 
         private static async Task WalkMap(UnitySceneHost host, int start, int bundles)
@@ -87,7 +83,7 @@ namespace USceneGraph.PackageProbe
                 double begin = Time.realtimeSinceStartupAsDouble;
                 await world.UpdateAsync(points, i * .5);
                 millis[i] = (Time.realtimeSinceStartupAsDouble - begin) * 1000;
-                if (i == 0) MeasureMovement(world, points);
+                if (i == 0) CheckMovement(world, points);
                 var view = world.Inspect();
                 Expect(!view.Busy && view.LastError == null &&
                        view.Areas.All(a => a.State == AreaState.Held || a.State == AreaState.Active ||

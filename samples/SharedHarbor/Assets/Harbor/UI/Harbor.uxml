@@ -1,0 +1,41 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <Style src="Harbor.uss" />
+    <ui:VisualElement name="harbor">
+        <ui:VisualElement name="sea" picking-mode="Ignore">
+            <ui:Label text="Shared Harbor" name="title" />
+            <ui:Label name="west" class="port" />
+            <ui:Label name="east" class="port" />
+            <ui:Label name="message" />
+        </ui:VisualElement>
+        <ui:ScrollView name="panel" mode="Vertical" horizontal-scroller-visibility="Hidden">
+            <ui:VisualElement name="panel-content">
+                <ui:VisualElement name="controls">
+                    <ui:VisualElement name="session" class="actions">
+                        <ui:Label text="画面遷移" class="section" />
+                        <ui:Button name="end" text="終了して解放" />
+                    </ui:VisualElement>
+                    <ui:VisualElement name="pages" />
+                    <ui:Label name="closed" text="すべての保持を返却しました。現在読み込んでいるのは Bootstrap だけです。" />
+                    <ui:VisualElement name="world" class="block">
+                        <ui:Label text="ワールド" class="section" />
+                        <ui:VisualElement class="actions">
+                            <ui:Button name="travel" text="西港へ移動" />
+                            <ui:Button name="bell" text="鐘を鳴らす" />
+                        </ui:VisualElement>
+                        <ui:Toggle name="map" text="地図で西港を表示" />
+                        <ui:Toggle name="pin" text="東港を帰還地点として保持" />
+                    </ui:VisualElement>
+                </ui:VisualElement>
+                <ui:VisualElement name="ledger" class="block">
+                    <ui:VisualElement class="actions">
+                        <ui:Label text="シーン" class="section" />
+                        <ui:Label text="状態" class="column phase" />
+                        <ui:Label text="保持数" class="column count" />
+                    </ui:VisualElement>
+                    <ui:VisualElement name="scenes" />
+                    <ui:Label name="owners" />
+                </ui:VisualElement>
+            </ui:VisualElement>
+        </ui:ScrollView>
+    </ui:VisualElement>
+</ui:UXML>

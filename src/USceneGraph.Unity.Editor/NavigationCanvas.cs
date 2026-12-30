@@ -11,19 +11,48 @@ using Link = USceneGraph.Unity.NavigationCatalogAsset.Link;
 
 namespace USceneGraph.Unity.Editor
 {
+    /// <summary>画面をノード、遷移を接続、セッションをグループとして表示・編集する GraphView。</summary>
     internal sealed class NavigationCanvas : GraphView
     {
+        /// <summary>表示中の画面、経路、セッションの定義。</summary>
         private readonly NavigationCatalogAsset _asset;
+
+        /// <summary>キャンバスの操作を検証付きのカタログ変更へ変換する編集先。</summary>
         private readonly NavigationGraphAuthoring _edit;
-        private readonly Action<string> _report, _openView;
+
+        /// <summary>操作を受け付けられなかった理由の通知先。</summary>
+        private readonly Action<string> _report;
+
+        /// <summary>ノードのタイトルからビューの C# を開く操作。</summary>
+        private readonly Action<string> _openView;
+
+        /// <summary>ノードに収まりきらない遷移先を詳細欄で開く操作。</summary>
+        private readonly Action<string> _showRoutes;
+
+        /// <summary>画面 ID に対応する GraphView の表示ノード。</summary>
         private readonly Dictionary<string, Node> _nodes = new();
-        private readonly Dictionary<string, Port> _inputs = new(), _outputs = new();
+
+        /// <summary>遷移先となる通常画面の入力端子。</summary>
+        private readonly Dictionary<string, Port> _inputs = new();
+
+        /// <summary>遷移元となる通常画面の出力端子。</summary>
+        private readonly Dictionary<string, Port> _outputs = new();
+
+        /// <summary>表示中の画面とその先読みの状態を更新するラベル。</summary>
         private readonly Dictionary<string, Label> _status = new();
+
+        /// <summary>定義からの再構築中に変更通知が再び編集として適用されるのを防ぐ状態。</summary>
         private bool _building;
+
+        /// <summary>セッションを移動し終えた位置から新しい親を判定するための座標。</summary>
         private Vector2? _dropPosition;
+
+        /// <summary>現在カタログへの編集を受け付けられるか。</summary>
         internal readonly bool Writable;
 
-        internal NavigationCanvas(NavigationCatalogAsset asset, Action<string> report, Action<string> openView = null)
+        /// <summary>Unity 標準の移動、選択、グループ操作を設定し、編集と診断の通知を接続する。</summary>
+        internal NavigationCanvas(NavigationCatalogAsset asset, Action<string> report, Action<string> openView = null,
+            Action<string> showRoutes = null)
         {
             var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(
                 "Packages/com.siroio.uscenegraph/USceneGraph.Unity.Editor/SceneGraph.uss");
@@ -36,8 +65,8 @@ namespace USceneGraph.Unity.Editor
             _edit = new NavigationGraphAuthoring(asset);
             _report = report;
             _openView = openView;
-            Writable = !EditorApplication.isPlayingOrWillChangePlaymode &&
-                (!EditorUtility.IsPersistent(asset) || AssetDatabase.IsOpenForEdit(asset));
+            _showRoutes = showRoutes;
+            Writable = !EditorApplication.isPlayingOrWillChangePlaymode && GraphElements.CanEdit(asset);
             SetupZoom(ContentZoomer.DefaultMinScale, ContentZoomer.DefaultMaxScale);
             this.AddManipulator(new ContentDragger());
             this.AddManipulator(new SelectionDragger());
@@ -53,6 +82,7 @@ namespace USceneGraph.Unity.Editor
             elementsRemovedFromGroup += (_, members) => GroupMembers(members, "");
         }
 
+        /// <summary>編集を試み、検証エラーをウィンドウへ報告して成否を返す。</summary>
         internal bool Apply(Action<NavigationGraphAuthoring> change)
         {
             try
@@ -62,13 +92,17 @@ namespace USceneGraph.Unity.Editor
                 _report("");
                 return true;
             }
-            catch (Exception error) { _report(error.Message); return false; }
+            catch (Exception error)
+            {
+                _report(error.Message);
+                return false;
+            }
         }
 
+        /// <summary>セッションの階層を表すグループ。入れ子にできる対象を画面とセッションに限定する。</summary>
         private sealed class SessionGroup : Group
         {
-            // Keep Unity's normal group drop, layout and selection handling. The public
-            // acceptance hook admits only our own session subtrees, never arbitrary scopes.
+            /// <summary>このグラフのセッション階層に加えられる要素を判定する。</summary>
             public override bool AcceptsElement(GraphElement element, ref string reasonWhyNotAccepted)
             {
                 if (element is not SessionGroup other) return base.AcceptsElement(element, ref reasonWhyNotAccepted);
@@ -77,13 +111,14 @@ namespace USceneGraph.Unity.Editor
                 return false;
             }
 
+            /// <summary>生成した API からも参照するセッション ID をグループのタイトル編集から保護する。</summary>
             protected override void OnGroupRenamed(string oldName, string newName)
             {
-                // Session identifiers are referenced by the generated API.
                 title = (string)userData;
             }
         }
 
+        /// <summary>指定した要素とグループ配下の要素をまとめて列挙する。</summary>
         private static IEnumerable<GraphElement> Descendants(IEnumerable<GraphElement> roots)
         {
             var stack = new Stack<GraphElement>(roots);
@@ -98,6 +133,7 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        /// <summary>画面の所属先とセッションの親子関係を一度の編集にまとめる。</summary>
         private void GroupMembers(IEnumerable<GraphElement> elements, string id)
         {
             if (_building || !Writable) return;
@@ -107,6 +143,7 @@ namespace USceneGraph.Unity.Editor
             if (pages.Length + sections.Length > 0) Apply(edit => edit.Reparent(pages, sections, id));
         }
 
+        /// <summary>内側のグループから順にメンバーを登録し、外枠に子の寸法を反映させる。</summary>
         private void RenderSessions()
         {
             var parents = new Dictionary<string, string>();
@@ -142,7 +179,6 @@ namespace USceneGraph.Unity.Editor
                 if (!string.IsNullOrEmpty(screen.session) && members.TryGetValue(screen.session, out var bucket))
                     bucket.Add(_nodes[screen.id]);
             }
-            // Populate inner groups first so Scope measures their final contents.
             for (int i = order.Count - 1; i >= 0; --i)
             {
                 var key = order[i];
@@ -152,6 +188,7 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        /// <summary>保存済みの配置を尊重してノード、セッション、遷移の接続を再構築する。</summary>
         private void Render()
         {
             _building = true;
@@ -186,6 +223,7 @@ namespace USceneGraph.Unity.Editor
             finally { _building = false; }
         }
 
+        /// <summary>親セッションをたどってルートから現在の所属先までの名前を表示する。</summary>
         internal string SessionPath(string id)
         {
             var segments = new Stack<string>();
@@ -198,6 +236,7 @@ namespace USceneGraph.Unity.Editor
             return string.Join(" / ", segments);
         }
 
+        /// <summary>画面ごとに入力権、先読み、保持の状態を更新する。</summary>
         internal void UpdateTracking(NavigationSnapshot snapshot, SceneRuntime runtime = null)
         {
             foreach (var pair in _status)
@@ -238,133 +277,139 @@ namespace USceneGraph.Unity.Editor
                         states.Add(hold.Key.Value + " " + state);
                     }
                 }
-                label.text = string.Join("　", states.Distinct());
+                label.tooltip = label.text = string.Join("　", states.Distinct());
                 label.style.display = states.Count == 0 ? DisplayStyle.None : DisplayStyle.Flex;
                 label.style.unityFontStyleAndWeight = active ? FontStyle.Bold : FontStyle.Normal;
             }
         }
 
+        /// <summary>標準ノードにタイトル、遷移端子、役割と先読みの操作を配置する。</summary>
         private Node CreateScreen(Spec spec, IEnumerable<Link> links)
         {
             var node = new Node { name = spec.id, title = spec.id, userData = spec };
             node.style.width = 248;
-            if (_openView != null)
-            {
-                var title = node.titleContainer.Q<Label>();
-                if (title != null) title.tooltip = "ダブルクリックでビューを開く";
-                node.titleContainer.RegisterCallback<ClickEvent>(evt =>
-                {
-                    if (evt.button == 0 && evt.clickCount == 2 && evt.target is not Toggle) _openView(spec.id);
-                });
-            }
-            node.titleContainer.Q<Label>()?.AddToClassList("scene-title");
+            ConfigureTitle(node, spec);
             node.capabilities = Capabilities.Selectable | Capabilities.Collapsible | Capabilities.Ascendable;
             if (Writable)
                 node.capabilities |= Capabilities.Movable | Capabilities.Groupable | Capabilities.Deletable | Capabilities.Snappable;
-            if (!spec.Modal)
-            {
-                Port Connector(Direction direction)
-                {
-                    var port = Port.Create<Edge>(Orientation.Horizontal, direction, Port.Capacity.Multi, typeof(ScreenDefinition));
-                    port.portName = direction == Direction.Input ? "In" : "Out";
-                    port.SetEnabled(Writable);
-                    return port;
-                }
-                node.inputContainer.Add(_inputs[spec.id] = Connector(Direction.Input));
-                node.outputContainer.Add(_outputs[spec.id] = Connector(Direction.Output));
-            }
+            if (!spec.Modal) AddRoutePorts(node, spec.id);
+
             var content = node.extensionContainer;
-            content.style.paddingLeft = content.style.paddingRight = 6;
-            content.style.paddingBottom = 6;
-            var status = _status[spec.id] = content.Line("");
-            status.name = "status-" + spec.id;
-            status.style.whiteSpace = WhiteSpace.Normal;
-            status.style.display = DisplayStyle.None;
-            if (spec.viewScript) content.Line("ビュー　" + spec.viewScript.name).tooltip = AssetDatabase.GetAssetPath(spec.viewScript);
-            var arguments = spec.generateArguments ? "Parameter" : spec.arguments;
-            var result = spec.Modal ? spec.result : spec.backResult;
-            content.Line((spec.Modal ? "モーダル　" : "引数　") + arguments + (string.IsNullOrEmpty(result) ? "" : " → " + result))
-                .style.whiteSpace = WhiteSpace.Normal;
-            var owned = spec.scenes.Length == 0 ? "なし" : string.Join(", ", spec.scenes);
-            content.Line("シーン　" + owned).style.whiteSpace = WhiteSpace.Normal;
-            if (spec.requiredServices.Length > 0)
-                content.Line("サービス　" + string.Join(", ", spec.requiredServices)).style.whiteSpace = WhiteSpace.Normal;
-            if (!spec.Modal && (_asset.router == RouterMode.Tree || spec.skipBack))
-            {
-                var parent = spec.treeParent;
-                if (string.IsNullOrEmpty(parent)) parent = _asset.routes.FirstOrDefault(r => r.to == spec.id)?.from;
-                var back = spec.root ? "起点" : "戻る　" + (parent ?? "未設定");
-                var shortcut = spec.shortcut == Shortcut.None ? "" :
-                    spec.shortcut == Shortcut.Global ? "　Global" : "　Scope " + spec.shortcutScope;
-                content.Line((_asset.router == RouterMode.Tree ? back + shortcut : "") +
-                    (spec.skipBack ? "　戻り先から除外" : "")).style.whiteSpace = WhiteSpace.Normal;
-            }
-            if (!Writable)
-            {
-                if (!string.IsNullOrWhiteSpace(spec.session)) content.Line("セッション　" + spec.session);
-                if (spec.root || spec.singleInstance) content.Line((spec.root ? "起点　" : "") + (spec.singleInstance ? "単一" : ""));
-                foreach (var link in links)
-                    content.Line((link.preload || spec.preloadAll ? $"先読み {link.priority}" : "遷移") + " → " + link.to);
-                node.RefreshExpandedState();
-                node.RefreshPorts();
-                return node;
-            }
-            var controls = content.Append(new VisualElement());
-            var options = controls.Append(new VisualElement());
-            options.style.flexDirection = FlexDirection.Row;
-            var root = options.Append(new Toggle(spec.Modal ? "戻るで閉じる" : "起点")
-                { name = "root", value = spec.Modal ? spec.dismissOnBack : spec.root });
-            var single = options.Append(new Toggle("単一") { name = "single", value = spec.singleInstance });
-            root.labelElement.style.minWidth = root.labelElement.style.width = spec.Modal ? 86 : 38;
-            single.labelElement.style.minWidth = single.labelElement.style.width = 38;
-            void ApplyOptions(ChangeEvent<bool> e)
-            {
-                if (!Apply(edit => edit.SetOptions(spec.id, !spec.Modal && root.value, single.value,
-                    spec.Modal ? root.value : spec.dismissOnBack))) ((Toggle)e.currentTarget).SetValueWithoutNotify(e.previousValue);
-            }
-            root.RegisterValueChangedCallback(ApplyOptions);
-            single.RegisterValueChangedCallback(ApplyOptions);
-            var choices = new List<string> { "セッションなし" };
-            choices.AddRange(_asset.sessions.Select(s => s.id));
-            var sessions = controls.Append(new DropdownField(choices, Math.Max(0, choices.IndexOf(spec.session))));
-            sessions.RegisterValueChangedCallback(e =>
-            {
-                if (!Apply(edit => edit.AssignSession(new[] { spec.id }, sessions.index == 0 ? "" : e.newValue)))
-                    sessions.SetValueWithoutNotify(e.previousValue);
-            });
-            foreach (var link in links)
-            {
-                var row = controls.Append(new VisualElement());
-                row.style.flexDirection = FlexDirection.Row;
-                row.style.alignItems = Align.Center;
-                var toggle = row.Append(new Toggle("先読み → " + link.to)
-                    { name = "preload-" + link.to, value = link.preload || spec.preloadAll });
-                toggle.SetEnabled(!spec.preloadAll);
-                toggle.style.flexGrow = 1;
-                toggle.labelElement.style.minWidth = 0;
-                toggle.labelElement.style.flexGrow = 1;
-                toggle.labelElement.tooltip = "先読み → " + link.to;
-                var priority = row.Append(new IntegerField
-                    { name = "priority-" + link.to, value = link.priority, isDelayed = true, tooltip = "先読みの優先度。大きい順です。" });
-                priority.style.width = 56;
-                priority.SetEnabled(toggle.value);
-                toggle.RegisterValueChangedCallback(e =>
-                {
-                    if (!Apply(edit => edit.SetPreload(link.from, link.to, e.newValue, priority.value)))
-                        toggle.SetValueWithoutNotify(e.previousValue);
-                    priority.SetEnabled(toggle.value);
-                });
-                priority.RegisterValueChangedCallback(e =>
-                {
-                    if (!Apply(edit => edit.SetPreload(link.from, link.to, link.preload, e.newValue)))
-                        priority.SetValueWithoutNotify(e.previousValue);
-                });
-            }
+            AddScreenSummary(content, spec);
+            if (Writable) AddQuickPreloads(content, spec, links);
             node.RefreshExpandedState();
             node.RefreshPorts();
             return node;
         }
 
+        /// <summary>引数、結果型、ビューの参照先をタイトルの補足にまとめ、ダブルクリックに編集操作を割り当てる。</summary>
+        private void ConfigureTitle(Node node, Spec spec)
+        {
+            var title = node.titleContainer.Q<Label>();
+            if (title != null)
+            {
+                title.AddToClassList("scene-title");
+                var arguments = spec.generateArguments ? "Parameter" : spec.arguments;
+                var result = spec.Modal ? spec.result : spec.backResult;
+                title.tooltip = spec.id + "　" + arguments + (string.IsNullOrEmpty(result) ? "" : " → " + result)
+                    + (spec.viewScript ? "\n" + AssetDatabase.GetAssetPath(spec.viewScript) : "")
+                    + (_openView != null ? "\nダブルクリックでビューを開く" : "");
+            }
+            if (_openView != null)
+                node.titleContainer.RegisterCallback<ClickEvent>(evt =>
+                {
+                    if (evt.button == 0 && evt.clickCount == 2 && evt.target is not Toggle) _openView(spec.id);
+                });
+        }
+
+        /// <summary>通常画面に遷移用の入出力端子を登録し、再生中は接続の変更を無効にする。</summary>
+        private void AddRoutePorts(Node node, string id)
+        {
+            Port Connector(Direction direction)
+            {
+                var port = Port.Create<Edge>(Orientation.Horizontal, direction, Port.Capacity.Multi, typeof(ScreenDefinition));
+                port.portName = direction == Direction.Input ? "In" : "Out";
+                port.SetEnabled(Writable);
+                return port;
+            }
+
+            node.inputContainer.Add(_inputs[id] = Connector(Direction.Input));
+            node.outputContainer.Add(_outputs[id] = Connector(Direction.Output));
+        }
+
+        /// <summary>画面の役割、戻り先、必要なシーンだけを表示する。所属セッションはグループの枠で確認できる。</summary>
+        private void AddScreenSummary(VisualElement content, Spec spec)
+        {
+            content.AddToClassList("screen-summary");
+            var status = _status[spec.id] = content.Line("");
+            status.name = "status-" + spec.id;
+            status.style.display = DisplayStyle.None;
+
+            void Line(string text)
+            {
+                if (text.Length != 0) content.Line(text).tooltip = text;
+            }
+
+            var tags = new List<string>();
+            if (spec.Modal) tags.Add("モーダル");
+            else if (spec.root) tags.Add("起点");
+            if (spec.singleInstance) tags.Add("単一");
+            if (!spec.Modal && _asset.router == RouterMode.Tree && !spec.root)
+            {
+                if (spec.shortcut == Shortcut.Global) tags.Add("Global");
+                if (spec.shortcut == Shortcut.Scoped) tags.Add("Scoped " + spec.shortcutScope);
+                if (!string.IsNullOrEmpty(spec.treeParent)) tags.Add("戻る → " + spec.treeParent);
+            }
+            if (!spec.Modal && spec.skipBack) tags.Add("戻り先から除外");
+            Line(string.Join("　", tags));
+            if (!EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                if (spec.scenes.Length != 0) Line("シーン　" + string.Join(", ", spec.scenes));
+                if (spec.requiredServices.Length != 0) Line("サービス　" + string.Join(", ", spec.requiredServices));
+            }
+        }
+
+        /// <summary>頻繁に使う先読み設定だけをノード内に置き、残りの経路は詳細欄へ案内する。</summary>
+        private void AddQuickPreloads(VisualElement content, Spec spec, IEnumerable<Link> links)
+        {
+            foreach (var link in links.Take(NavigationLayout.QuickPreloads))
+                AddPreload(content, spec, link);
+            var count = links.Count();
+            if (count > NavigationLayout.QuickPreloads)
+                content.Add(new Button(() => _showRoutes?.Invoke(spec.id))
+                {
+                    name = "show-routes", text = $"遷移先をすべて表示 ({count})",
+                    tooltip = "先読み " + links.Count(l => l.preload || spec.preloadAll) + " 件。詳細で各経路を編集します。"
+                });
+        }
+
+        /// <summary>一つの遷移先に対して先読みの有無を確認・変更する欄を追加する。</summary>
+        private void AddPreload(VisualElement content, Spec spec, Link link)
+        {
+            var row = content.Append(new VisualElement());
+            row.AddToClassList("quick-preload");
+            var toggle = row.Append(new Toggle("先読み → " + link.to)
+                { name = "preload-" + link.to, value = link.preload || spec.preloadAll });
+            toggle.SetEnabled(!spec.preloadAll);
+            if (spec.preloadAll) toggle.tooltip = "「全遷移先を先読み」が有効です。";
+            toggle.labelElement.tooltip = "先読み → " + link.to;
+            var priority = row.Append(new IntegerField
+                { name = "priority-" + link.to, value = link.priority, isDelayed = true, tooltip = "先読みの優先度。大きい順です。" });
+            priority.style.visibility = toggle.value ? Visibility.Visible : Visibility.Hidden;
+            toggle.RegisterValueChangedCallback(e =>
+            {
+                if (!Apply(edit => edit.SetPreload(link.from, link.to, e.newValue, priority.value)))
+                    toggle.SetValueWithoutNotify(e.previousValue);
+                priority.style.visibility = toggle.value ? Visibility.Visible : Visibility.Hidden;
+            });
+            priority.RegisterValueChangedCallback(e =>
+            {
+                if (!Apply(edit => edit.SetPreload(link.from, link.to, link.preload, e.newValue)))
+                    priority.SetValueWithoutNotify(e.previousValue);
+            });
+        }
+
+        /// <summary>逆向きの端子から、既存経路の重複や自身への接続にならない候補を返す。</summary>
         public override List<Port> GetCompatiblePorts(Port start, NodeAdapter adapter)
         {
             if (!Writable) return new List<Port>();
@@ -373,9 +418,7 @@ namespace USceneGraph.Unity.Editor
                     r.to == (p.direction == Direction.Output ? start : p).node.name)).ToList();
         }
 
-        // Unity 6.3 GroupDropArea excludes all Groups before calling AcceptsElement.
-        // Let SelectionDragger finish the native move, then join only selected session
-        // groups to the target under the pointer using Scope's normal membership API.
+        /// <summary>Unity の選択移動が終わった後で、標準のドロップ対象から除外されるセッションだけを移動先のグループへ加える。</summary>
         private void JoinSessions(List<GraphElement> moved)
         {
             var point = _dropPosition;
@@ -393,10 +436,15 @@ namespace USceneGraph.Unity.Editor
             if (roots.Length == 0) return;
             string reason = "";
             foreach (var root in roots)
-                if (!target.AcceptsElement(root, ref reason)) { _report(reason); return; }
+                if (!target.AcceptsElement(root, ref reason))
+                {
+                    _report(reason);
+                    return;
+                }
             target.AddElements(roots);
         }
 
+        /// <summary>GraphView からの移動、経路の接続、削除をカタログの編集へ変換する。</summary>
         private GraphViewChange Change(GraphViewChange change)
         {
             if (_building) return change;
@@ -419,6 +467,7 @@ namespace USceneGraph.Unity.Editor
             return change;
         }
 
+        /// <summary>接続元と接続先の組から該当する経路を選択する。</summary>
         internal void SelectRoute(string from, string to)
         {
             var edge = edges.ToList().FirstOrDefault(e => e.output.node.name == from && e.input.node.name == to);
@@ -426,6 +475,7 @@ namespace USceneGraph.Unity.Editor
             if (edge != null) AddToSelection(edge);
         }
 
+        /// <summary>指定したセッションを表すグループを選択する。</summary>
         internal void SelectSession(string id)
         {
             var group = graphElements.ToList().OfType<Group>().FirstOrDefault(g => (string)g.userData == id);
@@ -433,6 +483,7 @@ namespace USceneGraph.Unity.Editor
             if (group != null) AddToSelection(group);
         }
 
+        /// <summary>指定した画面を選択し、必要に応じて表示範囲へ移す。</summary>
         internal void SelectScreen(string id, bool frame = false)
         {
             ClearSelection();

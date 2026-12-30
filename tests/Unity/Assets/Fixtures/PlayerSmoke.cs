@@ -50,7 +50,7 @@ namespace USceneGraph.Fixtures
             Check(SceneUtility.GetBuildIndexByScenePath(Paths.Debug) < 0 &&
                 !Generated.SceneBindings.CreateCatalog().Contains("DebugOverlay"), "Debug scene leaked into the build");
             Debug.Log("USG-TEST DebugOverlay absent from Player scene list and generated catalog");
-            await using var host = new UnitySceneHost(Paths.Catalog());
+            await using var host = new UnitySceneHost(Paths.Catalog(), new SceneRuntimeOptions { TrackDependencyReads = true });
             var app = host.Runtime.Root;
             var world = app.CreateChild("World");
             var quest = app.CreateChild("Quest");
@@ -77,6 +77,9 @@ namespace USceneGraph.Fixtures
             var old = (await a).Require<GameObject>("Door");
             var debug = (await a2).Require<GameObject>("Door");
             Check(old.TryGet(out var door) && debug.TryGet(out var copy) && door == copy, "Shared door");
+#if DEVELOPMENT_BUILD
+            PlayerAllocations.CheckReferences(host, await a, left.Activation);
+#endif
             Debug.Log($"USG-TEST Run scenes={SceneManager.sceneCount} awake={probe.Awakes} " +
                 $"A={east.handle} B={west.handle} Terrain={terrain.handle} door={door.name}");
 

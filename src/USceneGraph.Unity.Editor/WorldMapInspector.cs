@@ -7,18 +7,35 @@ using USceneGraph.Streaming;
 
 namespace USceneGraph.Unity.Editor
 {
+    /// <summary>ワールドの区画を Inspector と Scene ビューで編集し、周辺のシーンを作業セットに渡す。</summary>
     [CustomEditor(typeof(WorldMapAsset))]
     internal sealed class WorldMapInspector : UnityEditor.Editor
     {
+        /// <summary>XZ 平面で区画の範囲を調整する Unity 標準の境界ハンドル。</summary>
         private readonly BoxBoundsHandle _handle = new() { axes = PrimitiveBoundsHandle.Axes.X | PrimitiveBoundsHandle.Axes.Z };
+
+        /// <summary>Scene ビューのカメラから見える区画を絞るための視錐台の各面。</summary>
         private readonly Plane[] _planes = new Plane[6];
+
+        /// <summary>区画キーからシーンアセットを解決するためのカタログ。</summary>
         private SceneCatalogAsset _catalog;
+
+        /// <summary>現在編集する区画の配列内の位置。</summary>
         private int _selected;
+
+        /// <summary>区画一覧の表示名を作り直す必要があるか調べる変更回数。</summary>
         private int _revision = -1;
+
+        /// <summary>一覧で選択できる区画名と補足表示。</summary>
         private GUIContent[] _names = Array.Empty<GUIContent>();
+
+        /// <summary>作業セットへ周辺のシーンを取り込むときの検索半径。</summary>
         private float _radius;
+
+        /// <summary>境界やシーンを解決できなかった場合に表示するメッセージ。</summary>
         private string _error;
 
+        /// <summary>区画の表示と操作を Scene ビューへ登録する。</summary>
         private void OnEnable()
         {
             _catalog = AssetDatabase.FindAssets("t:SceneCatalogAsset").Select(AssetDatabase.GUIDToAssetPath)
@@ -28,15 +45,18 @@ namespace USceneGraph.Unity.Editor
             SceneView.duringSceneGui += DrawMap;
         }
 
+        /// <summary>Inspector を閉じたときに Scene ビューの描画通知を解除する。</summary>
         private void OnDisable()
         {
             SceneView.duringSceneGui -= DrawMap;
             SceneView.RepaintAll();
         }
 
+        /// <summary>ワールド定義の矩形を Unity の XZ 平面上の境界へ変換する。</summary>
         private static Bounds ToBounds(Rect rect) => new(new Vector3(rect.center.x, 0, rect.center.y),
             new Vector3(rect.width, 0, rect.height));
 
+        /// <summary>有効な寸法へ変更した場合だけ Undo を記録して選択区画の境界を更新する。</summary>
         internal static void Move(WorldMapAsset map, int selected, Bounds bounds)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode ||
@@ -51,6 +71,7 @@ namespace USceneGraph.Unity.Editor
             EditorUtility.SetDirty(map);
         }
 
+        /// <summary>選択区画を先頭に、指定距離以内の区画を編集用のシーンアセットへ解決する。</summary>
         internal static SceneAsset[] Nearby(SceneCatalogAsset asset, int selected, float distance)
         {
             var catalog = asset.Build();
@@ -66,6 +87,7 @@ namespace USceneGraph.Unity.Editor
                 }).ToArray();
         }
 
+        /// <summary>対象区画と検索半径を選択し、周囲のシーンを作業セットで確認する操作を表示する。</summary>
         public override void OnInspectorGUI()
         {
             var map = (WorldMapAsset)target;
@@ -112,6 +134,7 @@ namespace USceneGraph.Unity.Editor
             }
         }
 
+        /// <summary>Scene ビューで見える区画の境界を描き、選択中のものをハンドルで調整する。</summary>
         private void DrawMap(SceneView view)
         {
             if (!target || Selection.activeObject != target || !view.camera || EditorApplication.isPlayingOrWillChangePlaymode) return;

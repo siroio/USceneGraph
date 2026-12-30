@@ -1,0 +1,12 @@
+{
+  "name": "SharedHarbor.Tests",
+  "rootNamespace": "SharedHarbor.Tests",
+  "references": [
+    "SharedHarbor",
+    "USceneGraph.Core",
+    "USceneGraph.Unity",
+    "USceneGraph.Navigation",
+    "USceneGraph.Streaming"
+  ],
+  "optionalUnityReferences": [ "TestAssemblies" ]
+}

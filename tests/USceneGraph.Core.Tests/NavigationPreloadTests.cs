@@ -82,6 +82,39 @@ public sealed partial class NavigationTests
     }
 
     [Test]
+    public async Task IdleInspectionTracksExternalScenesPinsAndNavigationWithoutHistory()
+    {
+        var target = WarmPage("Manual", () => new Asset());
+        _map = new NavigationMap([_home, target], new Route(_home, target));
+        await Configure(new NavigationOptions { HistoryCapacity = 0 });
+        var empty = _host.Inspect();
+        Assert.That(_host.Inspect(), Is.SameAs(empty));
+        Assert.That(empty.ResidentMiB, Is.Zero);
+        await using (var external = await _runtime.Root.AcquireAsync("B", SceneMode.Hold, "world"))
+            Assert.That(_host.Inspect().ResidentMiB, Is.EqualTo(long.MaxValue));
+        Assert.That(_host.Inspect().ResidentMiB, Is.Zero);
+
+        Ok(await _host.ResetAsync(_home, 0));
+        var initial = _host.Inspect();
+        Assert.That(initial.Entries.Single().HasInput, Is.True);
+        Assert.That(initial.History, Is.Empty);
+        Assert.That(initial.Entries.Single().Scenes, Is.Not.InstanceOf<SceneKey[]>());
+        await using var first = await _host.PreloadAsync(target);
+        var pinned = _host.Inspect();
+        Assert.That(_host.Inspect(), Is.SameAs(pinned));
+        await using (var second = await _host.PreloadAsync(target))
+            Assert.That(_host.Inspect().Resources.Single().Pins, Is.EqualTo(2));
+        Assert.That(_host.Inspect().Resources.Single().Pins, Is.EqualTo(1));
+        Assert.That(initial.Resources, Is.Empty);
+        Assert.That(pinned.Resources.Single().Pins, Is.EqualTo(1));
+
+        Ok(await _host.PushAsync(target, 1));
+        Assert.That(_host.Inspect().Entries, Has.Count.EqualTo(2));
+        Assert.That(_host.Inspect().Resources.Single().State, Is.EqualTo(ScreenResourceState.Consumed));
+        Assert.That(initial.Entries, Has.Count.EqualTo(1));
+    }
+
+    [Test]
     public async Task ExplicitPinsShareDataAndHoldScenesUntilLastDisposeOrShutdown()
     {
         var data = new Asset();
