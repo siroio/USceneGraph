@@ -44,6 +44,47 @@ namespace SharedHarbor.Tests
         }
 
         [UnityTest]
+        public IEnumerator OnlyConfirmedPortChangesReachUnity()
+        {
+            var observed = new List<(int east, int west, int terrain)>();
+            var ground = new List<SceneInstanceId>();
+            yield return Complete(RollbackHarborExample.RunAsync(Catalog, (step, runtime) =>
+            {
+                observed.Add((Count("East"), Count("West"), Count("Terrain")));
+                var terrain = runtime.Explain("Terrain");
+                if (terrain.Phase != ScenePhase.Absent) ground.Add(terrain.InstanceId);
+                Debug.Log($"港の確定試験  {step}  {observed.Last()}");
+            }));
+            CollectionAssert.AreEqual(new[] { (1, 0, 1), (1, 0, 1), (1, 0, 1), (0, 1, 1), (0, 0, 0) }, observed);
+            Assert.AreEqual(4, ground.Count);
+            Assert.AreEqual(1, ground.Distinct().Count());
+        }
+
+        [UnityTest]
+        public IEnumerator ScopedPreloadAndRunReuseTheSameUnityScene() => Complete(CheckPreload());
+
+        private static async Task CheckPreload()
+        {
+            await using var host = Catalog.CreateHost(new SceneRuntimeOptions { MaxConcurrentLoads = 1 });
+            Assert.AreSame(host.Runtime.Root, host.Root);
+            var preload = await host.Root.HoldAsync("West", "map preview");
+            Assert.AreEqual(1, Count("West"));
+            Assert.IsFalse(Content("West").activeInHierarchy);
+            var map = host.Root.CreateChild("Map");
+            var west = await map.RunAsync("West");
+            Assert.AreEqual(nameof(CheckPreload), west.Reason);
+            Assert.AreEqual(preload.InstanceId, west.InstanceId);
+            Assert.IsTrue(Content("West").activeInHierarchy);
+            Assert.AreEqual(1, Count("Terrain"));
+            await map.DisposeAsync();
+            Assert.IsFalse(west.IsValid);
+            Assert.IsFalse(Content("West").activeInHierarchy);
+            Assert.AreEqual(1, Count("Terrain"));
+            await preload.DisposeAsync();
+            Assert.AreEqual(0, Count("West") + Count("Terrain"));
+        }
+
+        [UnityTest]
         public IEnumerator PortPinsAndServiceHandlesHaveDifferentLifetimes() => Complete(CheckSession());
 
         private static async Task CheckSession()

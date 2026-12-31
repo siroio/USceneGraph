@@ -1,0 +1,8 @@
+{
+  "name": "USceneGraph.Multiplayer",
+  "rootNamespace": "USceneGraph.Multiplayer",
+  "references": [
+    "USceneGraph.Core"
+  ],
+  "noEngineReferences": true
+}

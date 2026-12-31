@@ -20,6 +20,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "USceneGraph.Streaming", "sr
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "USceneGraph.Analyzers", "tools\USceneGraph.Analyzers\USceneGraph.Analyzers.csproj", "{1374DBCD-DA1A-4056-BEDB-F0E8CB44D41A}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "USceneGraph.Multiplayer", "src\USceneGraph.Multiplayer\USceneGraph.Multiplayer.csproj", "{FD84711A-6F5C-4362-803E-818BD6541758}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -102,6 +104,18 @@ Global
 		{8CF33AC9-E9E5-4EED-9C5E-EEA9CA1EA60F}.Release|x64.Build.0 = Release|Any CPU
 		{8CF33AC9-E9E5-4EED-9C5E-EEA9CA1EA60F}.Release|x86.ActiveCfg = Release|Any CPU
 		{8CF33AC9-E9E5-4EED-9C5E-EEA9CA1EA60F}.Release|x86.Build.0 = Release|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Debug|x64.Build.0 = Debug|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Debug|x86.Build.0 = Debug|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Release|x64.ActiveCfg = Release|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Release|x64.Build.0 = Release|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Release|x86.ActiveCfg = Release|Any CPU
+		{FD84711A-6F5C-4362-803E-818BD6541758}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -112,5 +126,6 @@ Global
 		{08F6D67F-F605-4675-BC2D-41934567213C} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{5F7C71D2-864D-4778-AE0E-44231B784593} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{8CF33AC9-E9E5-4EED-9C5E-EEA9CA1EA60F} = {CCDF3E99-502D-35EC-A95B-C92BED7E44A4}
+		{FD84711A-6F5C-4362-803E-818BD6541758} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

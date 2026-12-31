@@ -61,13 +61,15 @@ namespace USceneGraph.Unity.Editor
         }
 
         /// <summary>描画件数で制限する前の全ノードを検索し、一致したノードの直接の接続先も返す。</summary>
-        internal IEnumerable<GraphNode> Filter(GraphDocument doc, GraphNode selected)
+        internal IEnumerable<GraphNode> Filter(GraphDocument doc, GraphNode selected, GraphNode[] matches)
         {
             var visible = doc.Nodes.Where(n => !n.IsScope || n == selected || n.Outgoing.Any(Shows));
-            if (!string.IsNullOrWhiteSpace(Text))
+            if (matches != null)
             {
-                var hits = Matches(doc.Nodes, Text).ToArray();
-                return hits.Concat(hits.SelectMany(Neighbors));
+                var results = matches.Concat(matches.SelectMany(Neighbors));
+                if (selected != null && matches.Length > GraphLayout.Limit && Array.IndexOf(matches, selected) >= 0)
+                    return new[] { selected }.Concat(Neighbors(selected)).Concat(results);
+                return results;
             }
             if (Area == GraphArea.Problems) return doc.Nodes.Where(n => n.IsProblem);
             if (selected != null && Area == GraphArea.Nearby)
@@ -127,7 +129,10 @@ namespace USceneGraph.Unity.Editor
     internal sealed class GraphLayout
     {
         /// <summary>一度にキャンバスへ置くノード数の上限。</summary>
-        private const int Limit = 150;
+        internal const int Limit = 150;
+
+        /// <summary>表示件数で制限する前の直接一致。隣接ノードは検索巡回に含めない。</summary>
+        internal readonly GraphNode[] Matches;
 
         /// <summary>各ノードに割り当てたグラフ座標上の矩形。</summary>
         internal readonly Dictionary<GraphNode, Rect> Boxes = new();
@@ -159,8 +164,10 @@ namespace USceneGraph.Unity.Editor
         /// <summary>表示範囲を決め、選択中の関係と問題を優先して端子やノードに必要な領域を割り当てる。</summary>
         internal GraphLayout(GraphDocument doc, GraphQuery query, GraphNode selected, RetentionReason route = null)
         {
+            if (route == null && !string.IsNullOrWhiteSpace(query.Text))
+                Matches = GraphQuery.Matches(doc.Nodes, query.Text).ToArray();
             var filtered = route != null ? route.Links.Select(e => e.From).Append(selected).Reverse().ToList()
-                : query.Filter(doc, selected).Distinct().ToList();
+                : query.Filter(doc, selected, Matches).Distinct().ToList();
             First = filtered.FirstOrDefault();
             Omitted = Math.Max(0, filtered.Count - Limit);
             var nodes = new HashSet<GraphNode>(filtered.Take(Limit));

@@ -290,7 +290,7 @@ namespace USceneGraph.Navigation
                 using var priority = _beginLoading?.Invoke(NavigationLoad.Speculative);
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, pin.Scope.Lifetime);
                 foreach (var key in screen.Required)
-                    pin.Leases.Add(await pin.Scope.AcquireAsync(key, SceneMode.Hold, "Pinned UI " + screen.Id, linked.Token));
+                    pin.Leases.Add(await pin.Scope.HoldAsync(key, "Pinned UI " + screen.Id, linked.Token));
                 await AwaitReadyAsync(item, linked.Token);
                 foreach (var lease in pin.Leases) pin.Observe(lease);
                 if (!pin.IsValid) throw new OperationCanceledException();

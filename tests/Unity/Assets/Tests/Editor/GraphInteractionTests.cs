@@ -34,6 +34,55 @@ namespace USceneGraph.Tests
         private void Refresh() => _panel.Display(GraphDocument.Authoring(_asset, _index), false);
         private Node Node(string id) => _canvas.Q<Node>("scene/" + id);
 
+        [Test]
+        public void SearchCyclesOnlyThroughMatchesAndKeepsTheQuery()
+        {
+            _panel.Search("Area.unity");
+            string first = _panel.SelectionId;
+            var wire = _canvas.edges.ToList().First();
+            Assert.That(_panel.Q("match-tools").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            _panel.StepMatch(true);
+            Assert.That(_canvas.edges.ToList(), Does.Contain(wire), "Changing selection should reuse the current edges");
+            Assert.That(_panel.Q<Label>("match-count").text, Is.EqualTo("一致 2 / 2"));
+            Assert.That(_panel.SelectionId, Is.Not.EqualTo(first));
+            Assert.That(new[] { "scene/A", "scene/B" }, Does.Contain(_panel.SelectionId));
+            Assert.That(_panel.Q<ToolbarSearchField>("search").value, Is.EqualTo("Area.unity"));
+            _panel.StepMatch(false);
+            Assert.That(_panel.SelectionId, Is.EqualTo(first));
+            _panel.RevealRow();
+            Assert.That(_panel.Q<ToolbarSearchField>("search").value, Is.Empty);
+            Assert.That(_panel.Q("match-tools").style.display.value, Is.EqualTo(DisplayStyle.None));
+            _panel.Search("NoSuchScene");
+            _panel.StepMatch(false);
+            Assert.IsNull(_panel.SelectionId);
+        }
+
+        [Test]
+        public void SearchCanRevealASceneOutsideTheGraphDrawingLimit()
+        {
+            _asset.scenes = Enumerable.Range(0, GraphLayout.Limit + 15)
+                .Select(i => new SceneCatalogAsset.Entry($"Zone{i:D3}", $"Assets/Zone{i:D3}.unity")).ToArray();
+            var doc = GraphDocument.Authoring(_asset, new Dictionary<string, IndexedScene>());
+            var query = new GraphQuery { Text = "Zone" };
+            var initial = new GraphLayout(doc, query, null);
+            var target = initial.Matches.Last();
+            Assert.AreEqual(15, initial.Omitted);
+            Assert.IsFalse(initial.Boxes.ContainsKey(target));
+            var focused = new GraphLayout(doc, query, target);
+            Assert.That(focused.Matches, Is.EqualTo(initial.Matches));
+            Assert.IsTrue(focused.Boxes.ContainsKey(target));
+            Assert.AreEqual(GraphLayout.Limit, focused.Boxes.Count);
+
+            _panel.Display(doc, true);
+            _panel.Search("Zone");
+            _panel.StepMatch(true);
+            Assert.That(_panel.SelectionId, Is.EqualTo(target.Id));
+            Assert.That(_canvas.Q<Node>(target.Id), Is.Not.Null);
+            Assert.That(_panel.Q<Label>("match-count").text, Is.EqualTo("一致 165 / 165"));
+            _panel.StepMatch(false);
+            Assert.That(_panel.SelectionId, Is.EqualTo(initial.Matches.First().Id));
+        }
+
         [TearDown]
         public void Remove()
         {

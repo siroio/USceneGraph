@@ -5,6 +5,7 @@ using UnityEngine;
 using USceneGraph;
 using USceneGraph.Unity;
 using USceneGraph.Unity.Editor;
+using PackageInfo = UnityEditor.PackageManager.PackageInfo;
 
 namespace SharedHarbor.Tests
 {
@@ -12,6 +13,17 @@ namespace SharedHarbor.Tests
     {
         private static SceneCatalogAsset Catalog =>
             AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>("Assets/Data/Harbor.asset");
+
+        /// <summary>サンプルが使う Core と Unity Adapter の配布元を照合する。</summary>
+        [Test]
+        public void CoreAndAdapterUseTheSamePackage()
+        {
+            var package = PackageInfo.FindForAssembly(typeof(SceneCatalogAsset).Assembly);
+            Assert.IsNotNull(package);
+            Assert.AreEqual("com.siroio.uscenegraph", package.name);
+            Assert.AreEqual(package.resolvedPath, PackageInfo.FindForAssembly(typeof(SceneRuntime).Assembly).resolvedPath);
+            Debug.Log($"USG-TEST SharedHarbor UPM {package.name}@{package.version} source={package.source}");
+        }
 
         [Test]
         public void PlayerShipsOnlyBootstrapAndGameScenes()

@@ -13,6 +13,7 @@ NAMESPACES = {
     "USceneGraph": "シーンの共有、所有スコープ、保持理由と解放の状態を管理します。",
     "USceneGraph::Navigation": "画面やモーダルの遷移、戻り値、履歴と先読みを扱います。",
     "USceneGraph::Streaming": "複数の観測点に応じてワールドの区画を読み込み、解放します。",
+    "USceneGraph::Multiplayer": "通信ごとの参加者を同じ所有者に結び付け、確定した tick のシーン変更を反映します。",
     "USceneGraph::Unity": "Unity の Additive シーン、カタログと公開オブジェクトを管理します。",
     "USceneGraph::Unity::Editor": "グラフの編集、再生中の追跡とコード生成を Unity Editor に統合します。",
     "USceneGraph::Analyzers": "シーンの依存関係と呼び出し方を Roslyn で検査します。",

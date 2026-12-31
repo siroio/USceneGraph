@@ -171,12 +171,12 @@ namespace USceneGraph.Unity.Editor
             if (model.Missing) body.Line("カタログに未登録", "node-info");
             else if (model.IsScope)
             {
-                var slash = model.Path.LastIndexOf('/');
-                var parentPath = slash > 0 ? model.Path.Substring(0, slash) : "";
+                int slash = model.Path.LastIndexOf('/');
+                int from = slash > 0 ? model.Path.LastIndexOf('/', slash - 1) + 1 : 0;
+                string parent = slash > 0 ? model.Path.Substring(from, slash - from) : "";
                 node.tooltip = $"Scope #{model.ScopeId}　" + node.tooltip;
-                var caption = singleRoute && slash > 0
-                ? $"親　{parentPath}" : $"Scope #{model.ScopeId}　{parentPath}".TrimEnd();
-            var scope = body.Line(caption, "node-info");
+                var caption = singleRoute && slash > 0 ? $"親　{parent}" : $"Scope #{model.ScopeId}　{parent}".TrimEnd();
+                var scope = body.Line(caption, "node-info");
                 scope.AddToClassList("scope-path");
                 scope.tooltip = node.tooltip;
             }
@@ -241,6 +241,9 @@ namespace USceneGraph.Unity.Editor
             }
             return true;
         }
+
+        /// <summary>省略されたノードや接続がなく、選択だけで表示を更新できるか。</summary>
+        internal bool ShowsFullLayout => _layout is { Omitted: 0, OmittedWires: 0 };
 
         /// <summary>詳細欄で選択されたノードにグラフの選択表示を合わせる。</summary>
         internal void Highlight(GraphNode node)

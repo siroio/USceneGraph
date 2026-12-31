@@ -18,6 +18,9 @@ namespace USceneGraph.Unity
         /// <summary>UI、ワールド、ゲーム固有の利用者で共有するシーンランタイム。</summary>
         public SceneRuntime Runtime { get; }
 
+        /// <summary>セッション全体の所有者。画面や地図など個別に閉じる利用者には子スコープを渡す。</summary>
+        public SceneScope Root => Runtime.Root;
+
         /// <summary>このランタイムに登録されたナビゲーション。未開始または終了済みなら null。</summary>
         public NavigationHost? Navigation => NavigationHost.Find(Runtime);
 

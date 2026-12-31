@@ -5,6 +5,7 @@ using System.Threading;
 
 [assembly: InternalsVisibleTo("USceneGraph.Navigation")]
 [assembly: InternalsVisibleTo("USceneGraph.Streaming")]
+[assembly: InternalsVisibleTo("USceneGraph.Multiplayer")]
 
 namespace USceneGraph
 {

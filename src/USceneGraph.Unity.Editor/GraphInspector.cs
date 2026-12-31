@@ -174,6 +174,8 @@ namespace USceneGraph.Unity.Editor
                 more.menu.AppendAction($"グループを開く ({node.Layout.group})", _ => OpenGroup(doc, node.Layout.group));
             if (SceneDelivery.Lookup != null)
                 more.menu.AppendAction("Addressables Groups を開く", _ => SceneDelivery.OpenGroups());
+            more.menu.AppendAction("SceneEntry を作成（アクティブシーン）", _ => SceneEntrySetup.FromGraph(node.Path),
+                _ => SceneEntrySetup.Matches(node.Path) ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
             more.menu.AppendAction("Project で選択", _ => Ping(node.Path));
             if (editing)
             {
@@ -308,16 +310,7 @@ namespace USceneGraph.Unity.Editor
         /// <summary>保持理由と解放を妨げる条件を表示し、同名の要求は番号で区別する。</summary>
         private void Ownership(GraphNode node)
         {
-            var direct = node.Incoming.Where(e => e.Demand != null && !e.Pending)
-                .Select(e => e.From).Distinct().ToList();
-            if (direct.Count > 0 && ActiveRoute == null)
-            {
-                var owners = _body.Part("row");
-                owners.Line($"直接の保持元 ({direct.Count})");
-                foreach (var owner in direct.Take(6))
-                    owners.Action(owner.Key, () => _select(owner.Id), owner.Path);
-                if (direct.Count > 6) owners.Line($"ほか {direct.Count - 6}");
-            }
+            if (ActiveRoute == null && _state.Owners.Count > 0) ShowOwners(node);
             if (_state.Pending.Count > 0 || _state.ObserverCount > 0)
                 _body.Line(GraphElements.Counts(0, _state.Pending.Count, _state.ObserverCount));
 
@@ -327,7 +320,9 @@ namespace USceneGraph.Unity.Editor
                 Tick(0);
             }
             var reasons = ActiveRoute == null ? node.Reasons : new[] { ActiveRoute };
-            var section = Section(ActiveRoute == null ? "保持の理由" : "選択中の保持経路", reasons.Count);
+            var section = Section(ActiveRoute == null ? "保持の理由と経路" : "選択中の保持経路", reasons.Count);
+            section.name = "retention-routes";
+            section.tooltip = "起点の要求ごとに代表経路を表示します。予約や解放待ちの処理も含みます。";
             section.Q<Toggle>().AddToClassList("description-toggle");
             if (reasons.Count == 0)
                 section.Line(_state.Phase == ScenePhase.Absent ? "保持なし。現在は未ロードです。" :
@@ -354,6 +349,32 @@ namespace USceneGraph.Unity.Editor
             });
             if (_state.ObserverCount > 0) section.Line("監視は保持数に含まれません。");
             Section("実行情報").Line($"世代 {_state.InstanceId.Generation}    起動 #{_state.ActivationId}");
+        }
+
+        /// <summary>直接の取得件数をノードの保持数とそろえ、起点からの要求が途中で合流するときだけ補足する。</summary>
+        private void ShowOwners(GraphNode node)
+        {
+            var owners = _body.Part("row");
+            var summary = owners.Line($"直接の保持 {_state.Owners.Count} 件", "status");
+            summary.name = "direct-count";
+            summary.tooltip = "このシーンに対する取得件数です。監視と予約は含みません。";
+            var groups = node.Incoming.Where(e => e.Demand != null && !e.Pending).ToLookup(e => e.From);
+            foreach (var group in groups.Take(6))
+            {
+                var owner = group.Key;
+                int count = group.Count();
+                string title = count > 1 ? $"{owner.Key} ×{count}" : owner.Key;
+                owners.Action(title, () => _select(owner.Id), owner.Path).name = "direct-owner";
+            }
+            if (groups.Count > 6) owners.Line($"ほか {groups.Count - 6} 件");
+
+            if (node.Reasons.Count <= _state.Owners.Count) return;
+            var shared = node.Reasons.Where(r => !r.Pending && r.RequestId.HasValue && r.Links.Count > 1)
+                .GroupBy(r => r.Links[r.Links.Count - 1].From)
+                .FirstOrDefault(g => g.Count() > 1 && groups[g.Key].Count() == 1);
+            if (shared != null)
+                _body.Line($"{shared.Key.Key} 経由の {shared.Count()} 件を 1 件の保持にまとめています。", "ownership-note")
+                    .name = "shared-owner";
         }
 
         /// <summary>取得後の経過秒数を足し、グラフの再構築なしに処理時間を更新する。</summary>

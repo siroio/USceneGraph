@@ -16,8 +16,14 @@ Unity 6000.3.21f1 と Unity Test Framework 1.6.0 で確認した。リポジト�
 # 通常の自動検証。描画と Windows Player の起動は行わない
 ./tests/Unity/Verify.ps1
 
+# VerifyPackage.ps1 で作成した単体サンプルを新規展開し、標準の試験に加えて検査する
+./tests/Unity/Verify.ps1 -SharedHarborArchive artifacts/ci/SharedHarbor-Unity.zip
+
 # Windows での全試験と StandaloneWindows64 のビルド・実行
 ./tests/Unity/Verify.ps1 -WindowsPlayer
+
+# NGO の3プロセス通信と EOS の PlayMode 試験だけを隔離して実行
+./tests/Unity/Verify.ps1 -MultiplayerOnly
 
 # Windows x64 の Mono Development Build で GC.Alloc を検査する
 ./tests/Unity/Verify.ps1 -AllocationsOnly
@@ -54,6 +60,10 @@ $dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
 
 通常は `-nographics` を付け、描画可能な環境で手動実行したときもグラフ試験は UI ツリーを画面に接続しない。実ウィンドウでの操作試験は `-CaptureGraphs` を指定し、バッチ実行と入力を受け取らない専用デスクトップの両方を確認した場合だけ行う。検索は Unity の `ISearchWindowProvider` に選択を渡し、ポップアップの表示やキーボードフォーカスに依存しない。
 
+## Netcode と EOS
+
+[通信試験](MultiplayerProbe/NETWORKING.md) は通常通信と遅延・損失ありの通信で、途中参加、入力の訂正、シーンの実ロード回数、最終退出による解放を検査する。別プロジェクトでは EOS のネイティブ ID と NGO ホストを併用する。通常の試験に加える場合は `-Multiplayer` を付ける。
+
 ## Addressables と Scene List の混在
 
 `-Addressables` と `-AddressablesOnly` は Windows 用。[Run.ps1](AddressablesProbe/Run.ps1) が `artifacts/addr-xxxxxxxx` に検証プロジェクトを作る。テスト用の元プロジェクトに Addressables を追加しない。公式 UPM で `com.unity.addressables@2.9.1` を解決するため、キャッシュがなければパッケージ取得が必要になる。検証時も入力デスクトップは使用しない。
@@ -62,6 +72,8 @@ $dll = "tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll"
 2. `-AnalyzerDll` がある場合は実際の生成データと [誤用例](AddressablesProbe/Bad.cs) をコンパイルする。管理対象の GUID とアドレスの 2 か所だけに USG005 を要求する。誤用を取り除いてから再コンパイルする。
 3. [Play Mode](AddressablesProbe/PlayMode.cs) で東西の区別、Hold から初回起動、地形の共有と解放を確認する。
 4. [Windows Player](AddressablesProbe/DeliveryPlayer.cs) では `Pack Separately` のローカル Bundle を読み込む。異なるアセットを返す誤った GUID の回収、2 人の移動、転送の競合、クエストの固定、外部アンロード、キャンセルを試す。シーン数と `AssetBundle.GetAllLoadedAssetBundles()` の件数を初期化後の基準と照合する。`maxSettledScenes` は各移動が収束した時点の追加シーン数の最大値。ロード途中のピークは含まない。
+
+[各区画の地形](AddressablesProbe/CellContent.cs) は 9,409 頂点、18,432 三角形、512 × 512 の RGBA32 テクスチャ 1 枚と 128 個の配置物を持つ。`content=64` は全区画の実体を照合した記録。`settledMemory` の単位はバイトで、移動直前、各移動の確定時点 64 回の最大値、解放後をそれぞれ示す。`managed` は `GC.GetTotalMemory(false)`、`unity` は `Profiler.GetTotalAllocatedMemoryLong()` で測る。両者は合算しない。解放時に強制 GC は行わず、検査用のメッシュとテクスチャがどちらも 0 個であることを別途確認する。
 
 [1 万区画の .NET 試験](../USceneGraph.Core.Tests/WorldScaleTests.cs) は 2 人の経路、共有、返却、近傍探索の候補数を調べる。この試験は現在のスレッドの割り当てバイト数を測る。Addressables の通常版 Player は同一区画での移動と準備判定を 1,000 回検査する。GC の件数は専用の開発用 Player で測る。
 
@@ -126,7 +138,7 @@ Unity Package Manager で 3 パッケージを追加し、Confirm のビュー�
 
 `-CaptureGraphs` はグラフィックスデバイスが必要。[グラフ試験](Assets/Tests/Editor/GraphWindowTests.cs) は Unity の `GraphView`、`Node`、`Port`、`Edge` と診断データを照合する。Windows の専用デスクトップではポートのドラッグ、詳細からの接続、再検査中の解除、`MiniMap` の切り替え、一覧の並べ替え、検索欄からの移動と決定、複数ホストの切り替えも試す。キーとポインターのイベントは試験用パネル内だけに送る。
 
-[描画試験](Assets/Tests/Editor/GraphCapture.cs) では実際の UI Toolkit パネルを RenderTexture に描き、`artifacts/unity/graph-*.png` に保存する。[Verify.ps1](Verify.ps1) が今回の実行で更新された 40 枚を検査する。Editor 専用のミニマップは画像保存のパネルでのみ無効にする。通常の `-nographics` はネイティブウィンドウを開かず、描画を必要としない UI ツリーと状態の更新を検査する。
+[描画試験](Assets/Tests/Editor/GraphCapture.cs) では実際の UI Toolkit パネルを RenderTexture に描き、`artifacts/unity/graph-*.png` に保存する。[Verify.ps1](Verify.ps1) が今回の実行で更新された 42 枚を検査する。撮影中だけ [Player Loop の更新](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/EditorApplication.QueuePlayerLoopUpdate.html) を要求し、子画面の高さが増減したときに親のセッション枠も追従することを調べる。タイトルは表示領域内に実際に文字が描画されたか、長い名前が隣のノードや「表示」ボタンを隠さないかも確認する。Editor 専用のミニマップは画像保存のパネルでのみ無効にする。通常の `-nographics` はネイティブウィンドウを開かず、描画を必要としない UI ツリーと状態の更新を検査する。
 
 `-GraphPanelScale` は `100`（既定）、`125`、`150`、`200` を指定できる。例えば `150` の場合、840 × 540 のドックは 1260 × 810 の PNG になり、`artifacts/unity/panel-150/` に保存される。変更するのはオフスクリーン描画の `PanelSettings.scale` と描画先の解像度だけ。OS と Unity Editor の倍率は変わらない。
 

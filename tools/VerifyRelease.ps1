@@ -4,9 +4,15 @@
 param(
     [string]$UnityCli = 'unity',
     [switch]$Il2Cpp,
-    [string]$Il2CppEditor
+    [string]$Il2CppEditor,
+    [switch]$Multiplayer,
+    [string]$EosPackage
 )
 $ErrorActionPreference = 'Stop'
+if ($EosPackage) {
+    if (!$Multiplayer) { throw '-EosPackage requires -Multiplayer.' }
+    $EosPackage = (Resolve-Path -LiteralPath $EosPackage).Path
+}
 if (!$IsWindows) { throw 'Full verification requires Windows and StandaloneWindows64 support.' }
 $root = (Resolve-Path -LiteralPath "$PSScriptRoot/..").Path
 Push-Location -LiteralPath $root
@@ -34,36 +40,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not archive the commit.' }
     Expand-Archive -LiteralPath $archive -DestinationPath $job
     Set-Location -LiteralPath $workspace
-    dotnet restore USceneGraph.sln --locked-mode
-    if ($LASTEXITCODE -ne 0) { throw 'Dependency restore failed.' }
-    dotnet test USceneGraph.sln --no-restore -c Release --nologo --logger trx
-    if ($LASTEXITCODE -ne 0) { throw 'The source tests failed.' }
-    foreach ($suite in @('tests/USceneGraph.Core.Tests', 'verification/USceneGraph.Specs')) {
-        $trx = @(Get-ChildItem -LiteralPath "$suite/TestResults" -Filter *.trx)
-        if ($trx.Count -ne 1) { throw "Missing test evidence in $suite" }
-        $counts = ([xml](Get-Content -LiteralPath $trx[0].FullName -Raw -Encoding utf8)).TestRun.ResultSummary.Counters
-        if ([int]$counts.total -le 0 -or $counts.total -ne $counts.passed) { throw "Incomplete tests in $suite" }
-        Copy-Item -LiteralPath $trx[0].FullName -Destination "$evidence/$(Split-Path $suite -Leaf).trx"
-    }
-
-    npm pack ./src --offline --ignore-scripts --pack-destination $out --silent
-    if ($LASTEXITCODE -ne 0) { throw 'UPM pack failed.' }
+    & ./tools/VerifyPackage.ps1 -OutputDirectory $out
     $tarName = "$name-$version.tgz"
-    $tarball = Join-Path $out $tarName
-    $entries = @(tar -tf $tarball)
-    if ($LASTEXITCODE -ne 0 -or !$entries) { throw 'UPM package unreadable.' }
-    $prefix = (Resolve-Path src).Path
-    $expected = Get-ChildItem -LiteralPath $prefix -Recurse -File -Force | ForEach-Object {
-        'package/' + $_.FullName.Substring($prefix.Length + 1).Replace('\','/')
-    }
-    $mismatch = Compare-Object $expected $entries -CaseSensitive
-    if ($mismatch) { throw "Unexpected UPM entries: $($mismatch.InputObject -join ', ')" }
-
-    $dll = 'tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll'
     $zip = Join-Path $out "USceneGraph.Roslyn-$version.zip"
-    Compress-Archive -LiteralPath $dll, 'tools/USceneGraph.Analyzers/README.md' -DestinationPath $zip
     Expand-Archive -LiteralPath $zip -DestinationPath "$job/analyzer"
     $analyzer = "$job/analyzer/USceneGraph.dll"
+    $dll = 'tools/USceneGraph.Analyzers/bin/Release/netstandard2.0/USceneGraph.dll'
     if ((Get-FileHash $analyzer).Hash -ne (Get-FileHash $dll).Hash) { throw 'Analyzer archive mismatch.' }
 
     # Edit only the extracted copy. A clean Library forces installation of the actual tarball.
@@ -71,11 +53,20 @@ try {
     $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
     $manifest.dependencies.$name = "file:../../../../package/$tarName"
     $manifest | ConvertTo-Json -Depth 9 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-    & ./tests/Unity/Verify.ps1 -UnityCli $cli -WindowsPlayer -CaptureGraphs -Addressables -Integrations -AnalyzerDll $analyzer
+    & ./tests/Unity/Verify.ps1 -UnityCli $cli -WindowsPlayer -CaptureGraphs -Addressables -Integrations -AnalyzerDll $analyzer `
+        -SharedHarborArchive "$out/SharedHarbor-Unity.zip" -Multiplayer:$Multiplayer -EosPackage $EosPackage
     $directory = Get-Item -LiteralPath 'artifacts/unity'
     $report = @(Get-ChildItem -LiteralPath $directory.FullName -Directory -Filter 'reports-*')
     if ($report.Count -ne 1) { throw 'Expected one fresh Unity report directory.' }
     $logs = $report[0].FullName
+    if ($Multiplayer) {
+        foreach ($sdk in 'NGO','EOS') {
+            if (!(Select-String -LiteralPath "$logs/$sdk-Install.log" -SimpleMatch "USG-TEST network UPM $name@$version source=LocalTarball" -Quiet)) {
+                throw "$sdk did not use the packaged UPM dependency."
+            }
+            Copy-Item -LiteralPath "$logs/$sdk-packages-lock.json" -Destination $evidence
+        }
+    }
     $ilLogs = $null
     if ($Il2Cpp -or $Il2CppEditor) {
         & ./tests/Unity/Verify.ps1 -UnityCli $cli -Il2CppOnly -Il2CppEditor $Il2CppEditor
@@ -106,14 +97,24 @@ try {
     if ($delivery.Count -ne 1) { throw 'Missing isolated Addressables project.' }
     Copy-Item -LiteralPath "$($delivery[0].FullName)/Packages/packages-lock.json" -Destination "$evidence/Addressables-packages-lock.json"
     Get-ChildItem -LiteralPath $logs -File -Filter '*.xml' | Copy-Item -Destination $evidence
+    $sampleReports = (New-Item -ItemType Directory -Path "$evidence/SharedHarbor").FullName
+    foreach ($mode in 'EditMode', 'PlayMode') {
+        Copy-Item -LiteralPath "$logs/SharedHarbor/$mode.xml" -Destination $sampleReports
+    }
     Get-ChildItem -LiteralPath $directory.FullName -File -Filter 'graph-*.png' | Copy-Item -Destination $evidence
     $summary = Join-Path $evidence 'verification.txt'
     "Commit $commit" | Set-Content -LiteralPath $summary -Encoding utf8
+    "[SharedHarbor/EditMode.log]" | Add-Content -LiteralPath $summary -Encoding utf8
+    Select-String -LiteralPath "$logs/SharedHarbor/EditMode.log" -Pattern '^USG-TEST SharedHarbor UPM ' |
+        ForEach-Object Line | Add-Content -LiteralPath $summary -Encoding utf8
     [xml]$unit = Get-Content -LiteralPath "$evidence/USceneGraph.Core.Tests.trx" -Raw -Encoding utf8
     $scale = $unit.SelectNodes("//*[local-name()='UnitTestResult' and contains(@testName, 'WalkTwoObserversAcrossTheMap')]//*[local-name()='StdOut']")
     if ($scale.Count -ne 1 -or $scale[0].InnerText -notmatch 'USG-TEST grid=10000') { throw 'Missing world scale evidence.' }
     "[WorldScaleTests]" | Add-Content -LiteralPath $summary -Encoding utf8
     $scale[0].InnerText.Trim() | Add-Content -LiteralPath $summary -Encoding utf8
+    $replay = $unit.SelectNodes("//*[local-name()='UnitTestResult']//*[local-name()='StdOut' and contains(., 'USG-TEST Replay ticks=2048')]")
+    if ($replay.Count -ne 1) { throw 'Missing replay evidence.' }
+    $replay[0].InnerText.Trim() | Add-Content -LiteralPath $summary -Encoding utf8
     "[AllocationTests]" | Add-Content -LiteralPath $summary -Encoding utf8
     $allocationTests = $unit.SelectNodes("//*[local-name()='UnitTestResult']//*[local-name()='StdOut' and contains(., 'USG-TEST Alloc ')]")
     if (!$allocationTests.Count) { throw 'Missing allocation test evidence.' }
@@ -123,7 +124,7 @@ try {
         ForEach-Object Line | Add-Content -LiteralPath $summary -Encoding utf8
     foreach ($log in Get-ChildItem -LiteralPath $logs -File -Filter '*.log' | Sort-Object Name) {
         "[$($log.Name)]" | Add-Content -LiteralPath $summary -Encoding utf8
-        Select-String -LiteralPath $log.FullName -Encoding utf8 -Pattern '^USG-TEST|^Assets.*USG00[1-79]: (必須|自身|未登録|ライフ|管理|取得|解析)|USG009 生成物が古い' |
+        Select-String -LiteralPath $log.FullName -Encoding utf8 -Pattern '^USG-TEST|^USG-NET|^Assets.*USG00[1-79]: (必須|自身|未登録|ライフ|管理|取得|解析)|USG009 生成物が古い' |
             ForEach-Object Line | Select-Object -Unique | Add-Content -LiteralPath $summary -Encoding utf8
     }
     if ($ilLogs) {

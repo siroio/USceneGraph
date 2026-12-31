@@ -142,6 +142,12 @@
       "uscenegraph.core": {
         "type": "Project"
       },
+      "uscenegraph.multiplayer": {
+        "type": "Project",
+        "dependencies": {
+          "USceneGraph.Core": "[1.0.0, )"
+        }
+      },
       "uscenegraph.navigation": {
         "type": "Project",
         "dependencies": {

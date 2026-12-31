@@ -25,6 +25,7 @@ namespace USceneGraph.Tests
         internal static bool NativeWindows => Requested && TestDesktop.IsolatedRun() &&
             SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
 
+        /// <summary>描画中だけ Player Loop を進め、シーン変更がない EditMode でも UIDocument の更新を反映する。</summary>
         internal static IEnumerator Save(GraphDocument graph, string id, string name, SceneCatalogAsset catalog = null,
             Action<string> startTest = null, LiveGraph activity = null, SceneRuntime runtime = null,
             NavigationCatalogAsset nested = null)
@@ -92,15 +93,22 @@ namespace USceneGraph.Tests
                     screen.Apply();
                 }
                 finally { RenderTexture.active = previous; }
-                Assert.That(screen.GetPixels32().Distinct().Take(129).Count(), Is.GreaterThan(128));
+                var pixels = screen.GetPixels32();
+                Assert.That(pixels.Distinct().Take(129).Count(), Is.GreaterThan(128));
                 Directory.CreateDirectory(folder);
                 File.WriteAllBytes(Path.Combine(folder, "graph-" + view + ".png"), screen.EncodeToPNG());
+                if (view is "navigation-sessions" or "navigation-session-name")
+                {
+                    var graphView = go.GetComponent<UIDocument>().rootVisualElement.Q<NavigationCanvas>();
+                    CheckSessionTitles(graphView, pixels, screen.width, screen.height, settings.scale);
+                }
             }
 
             var theme = ScriptableObject.CreateInstance<ThemeStyleSheet>();
             var font = Font.CreateDynamicFontFromOSFont(new[] { "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", "Arial" }, 14);
             try
             {
+                EditorApplication.update += EditorApplication.QueuePlayerLoopUpdate;
                 settings.themeStyleSheet = theme;
                 var document = go.AddComponent<UIDocument>();
                 document.panelSettings = settings;
@@ -363,6 +371,18 @@ namespace USceneGraph.Tests
                     yield return CheckNavigationRuntime(root, navigationWindow, activity, runtime, Capture);
                 }
                 if (name == "live") yield return PointerInteraction(panel);
+                if (name == "scene-narrow")
+                {
+                    panel.Search("Area.unity");
+                    panel.StepMatch(false);
+                    for (int i = 0; i < 12; i++) yield return null;
+                    var result = panel.Q<Label>("match-count");
+                    Assert.That(result.text, Is.EqualTo("一致 2 / 2"));
+                    Assert.IsFalse(result.isElided);
+                    Assert.That(panel.Q("match-tools").resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+                    CheckTools(panel, "match-tools");
+                    Capture("scene-search");
+                }
                 if (compact)
                 {
                     if (!listing) Assert.That(canvas.scale, Is.GreaterThanOrEqualTo(.75f));
@@ -371,6 +391,7 @@ namespace USceneGraph.Tests
             }
             finally
             {
+                EditorApplication.update -= EditorApplication.QueuePlayerLoopUpdate;
                 if (navigationWindow != null) Object.DestroyImmediate(navigationWindow);
                 Object.DestroyImmediate(go);
                 Object.DestroyImmediate(settings);
@@ -389,7 +410,17 @@ namespace USceneGraph.Tests
             bool LayoutReady() => editor.worldBound.width > 0 && editor.Q<Node>(id)?.worldBound.height > 0 &&
                 editor.graphElements.ToList().OfType<Group>().All(group => group.containedElements.All(
                     member => member.worldBound.width > 0 && group.worldBound.Contains(member.worldBound.center)));
-            yield return GraphWindowTests.Until(LayoutReady, $"Initial node and session layout in {name}");
+            double end = EditorApplication.timeSinceStartup + 10;
+            while (!LayoutReady() && EditorApplication.timeSinceStartup < end) yield return null;
+            if (!LayoutReady())
+            {
+                capture(name + "-layout-error");
+                var boxes = editor.graphElements.ToList().OfType<Group>().Select(group =>
+                    $"{group.title} {group.worldBound}: " + string.Join(", ", group.containedElements.Select(member =>
+                        $"{member.userData} {member.worldBound}")));
+                Assert.Fail($"Initial node and session layout in {name}, canvas {editor.worldBound}, " +
+                    $"target {id} {editor.Q<Node>(id)?.worldBound}, " + string.Join(" | ", boxes));
+            }
             Assert.That(editor.Writable);
             navigationWindow.ShowScreen(id);
             if (!compact) editor.UpdateViewTransform(Vector3.zero, Vector3.one);
@@ -422,7 +453,21 @@ namespace USceneGraph.Tests
             }
             Assert.That(root.Q<DropdownField>("tree-parent"), Is.Not.Null);
             Assert.That(root.Q<EnumField>("shortcut").worldBound.width, Is.GreaterThan(100));
+            if (name == "navigation-session-name")
+            {
+                var group = (Group)selected.GetContainingScope();
+                var field = root.Q<DropdownField>("session");
+                var show = field.parent.Children().OfType<Button>().Single();
+                var details = root.Q<NavigationDetails>();
+                Assert.That(group.Q<Label>("titleLabel").isElided);
+                Assert.That(group.worldBound.Overlaps(editor.Q<Node>("Battle").worldBound), Is.False);
+                Assert.That(field.tooltip, Is.EqualTo(group.title));
+                Assert.That(show.worldBound.width, Is.GreaterThan(28));
+                Assert.That(show.worldBound.xMax, Is.LessThanOrEqualTo(details.worldBound.xMax));
+                Assert.That(field.worldBound.xMax, Is.LessThanOrEqualTo(show.worldBound.xMin));
+            }
             capture(name);
+            if (name == "navigation-sessions") yield return CheckSessionResize(selected);
             if (name == "navigation-narrow")
             {
                 var pane = root.Q("navigation-window");
@@ -439,6 +484,58 @@ namespace USceneGraph.Tests
                 Assert.That(root.Q<TextField>("arguments").worldBound.height, Is.GreaterThan(16));
                 capture("navigation-options");
             }
+        }
+
+        /// <summary>可視フラグが有効でも文字が欠けることがあるため、枠線を含まないタイトル領域の描画も確認する。</summary>
+        private static void CheckSessionTitles(NavigationCanvas canvas, Color32[] image, int width, int height, float scale)
+        {
+            foreach (var group in canvas.graphElements.ToList().OfType<Group>())
+            {
+                Rect area = group.Q<Label>("titleLabel").worldBound;
+                Assert.That(canvas.worldBound.Contains(area.min) && canvas.worldBound.Contains(area.max),
+                    Is.True, $"Session title outside the canvas: {group.title}");
+                int left = Mathf.CeilToInt(area.xMin * scale);
+                int right = Mathf.FloorToInt(area.xMax * scale);
+                int top = Mathf.CeilToInt(area.yMin * scale);
+                int bottom = Mathf.FloorToInt(area.yMax * scale);
+                int darkest = 255;
+                int lightest = 0;
+                for (int y = top; y < bottom; ++y)
+                for (int x = left; x < right; ++x)
+                {
+                    Color32 pixel = image[(height - 1 - y) * width + x];
+                    int value = (pixel.r + pixel.g + pixel.b) / 3;
+                    darkest = Math.Min(darkest, value);
+                    lightest = Math.Max(lightest, value);
+                }
+                Assert.That(lightest - darkest, Is.GreaterThan(24), $"Missing title pixels for {group.title} at {area}");
+            }
+        }
+
+        /// <summary>子画面の内容が後から増減しても、外側のセッションまで枠を更新する。</summary>
+        private static IEnumerator CheckSessionResize(Node screen)
+        {
+            var child = screen.GetContainingScope();
+            var parent = child.GetContainingScope();
+            float childHeight = child.worldBound.height;
+            float parentHeight = parent.worldBound.height;
+            var height = screen.style.minHeight;
+            screen.style.minHeight = screen.layout.height + 144;
+            yield return GraphWindowTests.Until(() => child.worldBound.height > childHeight + 100, "child session grew");
+            yield return GraphWindowTests.Until(() => parent.worldBound.Contains(child.worldBound.max),
+                "outer session covers the resized child");
+            screen.style.minHeight = height;
+            yield return GraphWindowTests.Until(() => Mathf.Abs(parent.worldBound.height - parentHeight) < 2,
+                "outer session shrank back with its child");
+            Debug.Log("USG-TEST Nested session bounds followed the resized screen and returned to their initial size");
+            var label = child.Q<Label>("titleLabel");
+            float width = child.worldBound.width;
+            label.text = "SeasonalWorldEventPartyLobbyForReturningPlayersAndFriends";
+            yield return GraphWindowTests.Until(() => label.isElided && child.worldBound.width <= width + 1,
+                "a long session name must fit within the content width");
+            label.text = (string)child.userData;
+            yield return GraphWindowTests.Until(() => !label.isElided, "the short title is restored");
+            Debug.Log("USG-TEST Long session title elided without expanding the group");
         }
 
         private static IEnumerator CheckNavigationRuntime(VisualElement root, NavigationGraphWindow navigationWindow,
@@ -644,6 +741,12 @@ namespace USceneGraph.Tests
                         $"control {item.name} below {toolbar}");
                     if (item is TextElement text && !string.IsNullOrEmpty(text.text) && item.name != "current")
                         Assert.That(text.isElided, Is.False, $"truncated {text.text} in {toolbar}");
+                    if (item is UnityEditor.UIElements.ToolbarSearchField field)
+                    {
+                        var glyphs = field.Q<TextField>().Q<TextElement>();
+                        Assert.That(glyphs.contentRect.height, Is.GreaterThanOrEqualTo(glyphs.resolvedStyle.fontSize + 2),
+                            $"Search text has insufficient space for descenders in {toolbar}");
+                    }
                 }
             }
         }

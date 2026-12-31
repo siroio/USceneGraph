@@ -1,11 +1,19 @@
-# 1.0.0-rc.4 の検証範囲
+# 1.0.0-rc.6 の検証範囲
+
+## CI とローカル検証
+
+[Verification](../.github/workflows/verify.yml) は push と pull request で `./tools/VerifyPackage.ps1` を実行する。.NET の全テスト、UPM と Roslyn のバージョンと MIT 表記、アーカイブ内のファイルを検査し、結果を Artifacts に残す。ローカルでも PowerShell 7.2 以上、.NET 9、npm と tar があれば同じスクリプトを使える。
+
+[単体サンプルの作成](../tools/PackSharedHarbor.ps1) も同時に行う。`artifacts/ci/SharedHarbor-Unity.zip` を展開して Unity Hub で `SharedHarbor` を開くと、同梱したパッケージが使われる。作業中のプロジェクトのマニフェストやロックファイルは変更しない。
+
+Unity のジョブは既定ブランチに対する手動実行で **unity** を選んだ場合だけ有効になる。ランナーは `self-hosted`、`Windows`、`X64`、`uscenegraph-unity` のラベルを付け、次の実行環境とライセンスを用意する。外部の pull request はこのランナーでは実行しない。
 
 ## 配布するファイルを使って検査する
 
 Windows、PowerShell 7.2 以上、Git、.NET 9 ランタイムと対応 SDK、npm、tar、Unity CLI、Unity 6000.3.21f1 と Windows ビルドサポートを用意する。リポジトリのルートで次を実行する。初回の依存復元にネットワークが必要な場合がある。
 
 ```powershell
-./tools/VerifyRelease.ps1 -UnityCli unity -Il2Cpp
+./tools/VerifyRelease.ps1 -UnityCli unity -Multiplayer
 ```
 
 `-Il2Cpp` は Mono の検証後に Windows x64 の IL2CPP 版をビルドして起動する。Windows Build Support (IL2CPP)、MSVC と Windows SDK が必要。別の同一バージョンの Editor を使う場合は `-Il2CppEditor` にその Unity.exe のパスを渡す。どちらの引数も省くと Mono のみ検査する。
@@ -13,12 +21,16 @@ Windows、PowerShell 7.2 以上、Git、.NET 9 ランタイムと対応 SDK、np
 [検証スクリプト](../tools/VerifyRelease.ps1) は作業ツリーがクリーンなときに限り HEAD をソース ZIP にし、新しい `artifacts/rc-xxxxxxxx` に展開する。これ以降の操作はそのコピーの中で行う。元の Unity プロジェクトや、作業中の Editor は操作しない。
 
 1. ロックファイルを使って復元し、.NET の全テストを実行する。UPM 用に `src` をパックし、ファイル一覧を照合する。
-2. Analyzer DLL と使い方を ZIP にし、展開した DLL のハッシュを確認する。検証用 Unity プロジェクトの依存を作成した tarball に切り替える。
+2. Release 版の Analyzer DLL はビルド時に親の Git リポジトリを参照せず、[PathMap](https://learn.microsoft.com/dotnet/csharp/language-reference/compiler-options/advanced#pathmap) でデバッグ情報のパスを統一する。パスを検査して使い方と一緒に ZIP にし、展開後に DLL のハッシュを確認する。検証用 Unity プロジェクトの依存を作成した tarball に切り替える。
 3. [Unity テスト](../tests/Unity/README.md) でコンパイラ診断を再現して修正し、古い生成物によるビルド拒否を確認する。EditMode、PlayMode、GraphView の操作・描画、通常ビルド、Windows Player を実行する。Windows の Unity と Player は入力を受けない専用デスクトップのみで実行する。
 4. 別の検証プロジェクトに Addressables 2.9.1 を導入する。生成、誤設定の拒否、実コンパイラでの直接ロード検査、Play Mode、ローカル Bundle を使う Windows Player の順に確認する。
 5. さらに独立したプロジェクトに UniTask、VContainer、R3 を導入する。Unity で画面の雛形を生成し、二重作成の拒否、再コンパイル、モーダルの表示と返却、親子スコープと購読の寿命を検査する。
 6. Windows x64 の Mono Development Build で [割り当ての回帰試験](performance.md) を実行する。`verification.txt` の `[AllocationTests]` に .NET のバイト数、`[Allocation-Player.log]` に Unity の `GC.Alloc` 発生件数を記録する。
-7. 3 プロジェクトの Editor が報告した UPM の供給元が `LocalTarball` であることを確認する。`package` 内に UPM、ソース ZIP、Roslyn ZIP がそろい、`verification-1.0.0-rc.4` に SHA256SUMS、検査ログの抜粋、テスト結果、グラフの画像が残る。外部への公開は行わない。
+7. 検証用の 3 プロジェクトで UPM の供給元が `LocalTarball` であることを確認する。単体サンプルは ZIP を新しい場所に展開して EditMode と PlayMode を実行し、Editor が報告した供給元が `Embedded` で、バージョンが一致することを確認する。
+
+8. `-Multiplayer` 指定時は [通信試験](../tests/Unity/MultiplayerProbe/NETWORKING.md) 用の二つの独立したプロジェクトでも配布用 tarball を使う。通常通信と遅延・損失ありの Windows Player のログ、EOS の PlayMode 結果、両方のパッケージ解決結果を保存する。導入済みの tarball を使う場合は `-EosPackage` でファイルを指定する。
+
+`package` 内に UPM、ソース ZIP、Roslyn ZIP、単体サンプル ZIP がそろい、`verification-1.0.0-rc.6` に SHA256SUMS、検査ログの抜粋、テスト結果、グラフの画像が残る。外部への公開は行わない。
 
 ## 受け入れ条件と確認箇所
 
@@ -36,6 +48,13 @@ Windows、PowerShell 7.2 以上、Git、.NET 9 ランタイムと対応 SDK、np
 | E3 | グラフ・カタログ・生成物とコンパイラの診断 | [グラフ](../tests/Unity/Assets/Tests/Editor/GraphDocumentTests.cs)、[生成](../tests/Unity/Assets/Tests/Editor/GenerationTests.cs)、[解析器](../verification/USceneGraph.Specs/ProductAnalyzerTests.cs) |
 | E4 | ビルド対象外のシーンを追加・解除、通常ビルドからの除外 | [デバッグ追加](../tests/Unity/Assets/Tests/Editor/PreviewTests.cs)、[ビルド内のシーン検査](../tests/Unity/Assets/Fixtures/PlayerSmoke.cs) |
 | E5 | 編集時の有効状態、Hold 中の起動抑制、Run で初回起動 | [Editor](../tests/Unity/Assets/Tests/Editor/AuthoringTests.cs)、[ロードの反復](../tests/Unity/Assets/Tests/PlayMode/RepeatedLoadsTests.cs) |
+
+## RC.5 で追加した検査
+
+- [取得と返却](../tests/USceneGraph.Core.Tests/SceneScopeUsageTests.cs) では新旧の API で取得した利用権の共有、所有者の終了、キャンセルを検査する。[解析器](../verification/USceneGraph.Specs/ProductAnalyzerTests.cs) は新しい呼び出しも USG004 と USG006 の対象にする。
+- [SceneEntry の作成](../tests/Unity/Assets/Tests/Editor/SceneEntrySetupTests.cs) では複数シーンを開いた状態での対象、親の変更、Undo と Redo、編集不可のルートの拒否を検査する。Scene Graph は 165 件からの検索、直接の保持と起点ごとの表示を確認する。
+- Addressables の区画に [固有の描画データ](../tests/Unity/AddressablesProbe/CellContent.cs) を持たせ、64 区画で実体を照合する。移動後の常駐数とメモリ、解放後に残った Mesh と Texture2D の数を記録する。
+- UniTask、VContainer、R3 を導入した状態で、画面と先読みが同一シーンを共有し、画面終了後に Hold に戻り、最後の返却でシーンが消えることを確認する。
 
 ## RC.4 で追加した検査
 

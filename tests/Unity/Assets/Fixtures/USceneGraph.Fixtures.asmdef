@@ -3,6 +3,7 @@
   "rootNamespace": "USceneGraph.Fixtures",
   "references": [
     "USceneGraph.Core",
+    "USceneGraph.Multiplayer",
     "USceneGraph.Unity",
     "USceneGraph.Navigation",
     "USceneGraph.Streaming"

@@ -67,6 +67,7 @@ namespace USceneGraph.PackageProbe
             {
                 string cell = "Cell" + i;
                 Register(cell, "Packed", cell, "world/" + cell);
+                CellContent.Populate(i);
             }
 
             settings.SetDirty(AddressableAssetSettings.ModificationEvent.EntryModified, null, true, true);

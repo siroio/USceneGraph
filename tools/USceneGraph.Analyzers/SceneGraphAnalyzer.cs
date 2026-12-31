@@ -17,8 +17,8 @@ namespace USceneGraph.Analyzers
         /// <summary>解析対象のカタログを格納する追加ファイル名。プロジェクトに一つだけ指定する。</summary>
         public const string Filename = "Scenes.USceneGraph.additionalfile";
 
-        /// <summary>ライフサイクル処理からの再取得を禁止する診断。</summary>
-        private static readonly DiagnosticDescriptor Hook = Rule("USG004", "ライフサイクル内で追加取得はできません");
+        /// <summary>ライフサイクル処理から自身の完了を待つ操作を禁止する診断。</summary>
+        private static readonly DiagnosticDescriptor Hook = Rule("USG004", "ライフサイクル内でシーンの取得・確定・解放はできません");
 
         /// <summary>所有権管理を経由しないシーン操作を指摘する診断。</summary>
         private static readonly DiagnosticDescriptor Direct = Rule("USG005", "管理シーンは SceneScope を通して操作してください");
@@ -96,18 +96,40 @@ namespace USceneGraph.Analyzers
             var loader = compilation.GetTypeByMetadataName("USceneGraph.ISceneLoader");
             var manager = compilation.GetTypeByMetadataName("UnityEngine.SceneManagement.SceneManager");
             var addresses = compilation.GetTypeByMetadataName("UnityEngine.AddressableAssets.Addressables");
-            if (scope == null && manager == null && addresses == null) return;
+            var timeline = compilation.GetTypeByMetadataName("USceneGraph.Multiplayer.SceneTimeline");
+            var connections = compilation.GetTypeByMetadataName("USceneGraph.Multiplayer.SceneConnections`2");
+            var session = compilation.GetTypeByMetadataName("USceneGraph.Multiplayer.SceneSession`1");
+            var lobby = compilation.GetTypeByMetadataName("USceneGraph.Multiplayer.EosLobbyScenes`1");
+            if (scope == null && manager == null && addresses == null && timeline == null && lobby == null) return;
+
+            bool WaitsForScenes(IMethodSymbol method)
+            {
+                if (method.Name is not ("ConfirmThroughAsync" or "LeaveAsync" or "DisposeAsync")) return false;
+                var owner = method.ContainingType?.OriginalDefinition;
+                if (owner == null) return false;
+                var same = SymbolEqualityComparer.Default;
+                return method.Name switch
+                {
+                    "ConfirmThroughAsync" => same.Equals(owner, timeline),
+                    "LeaveAsync" => same.Equals(owner, connections),
+                    "DisposeAsync" => same.Equals(owner, timeline) || same.Equals(owner, connections) ||
+                                      same.Equals(owner, session) || same.Equals(owner, lobby),
+                    _ => false
+                };
+            }
 
             context.RegisterOperationAction(op =>
             {
                 var call = (IInvocationOperation)op.Operation;
                 var method = call.TargetMethod;
                 if (unity && !IsProjectFile(call.Syntax.SyntaxTree)) return;
-                if (method.Name == "AcquireAsync" && scope != null && SymbolEqualityComparer.Default.Equals(method.ContainingType, scope))
+                bool acquires = method.Name is "AcquireAsync" or "RunAsync" or "HoldAsync" && scope != null &&
+                    SymbolEqualityComparer.Default.Equals(method.ContainingType, scope);
+                if (acquires || WaitsForScenes(method))
                 {
                     if (op.ContainingSymbol is IMethodSymbol enclosing && IsHook(enclosing, attribute, instance, loader))
                         op.ReportDiagnostic(Diagnostic.Create(Hook, call.Syntax.GetLocation(), method.Name));
-                    else if (Ignored(call))
+                    else if (acquires && Ignored(call))
                         op.ReportDiagnostic(Diagnostic.Create(Discarded, call.Syntax.GetLocation(), method.Name));
                 }
                 if (graph != null) CheckDirectAccess(op, call, graph, manager, addresses, loader, instance);

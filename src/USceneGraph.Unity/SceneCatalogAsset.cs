@@ -137,6 +137,11 @@ namespace USceneGraph.Unity
             Layouts.TryGetValue(catalog, out var nodes) && nodes.TryGetValue(key, out var layout) ? layout : default;
 #endif
 
+        /// <summary>現在の設定を検証し、ゲームセッション用のホストを作る。再生中のメインスレッドで呼ぶ。</summary>
+        /// <param name="options">同時ロード数や診断履歴などの設定。省略すると既定値。</param>
+        /// <returns>セッション終了時に DisposeAsync で閉じるホスト。画面やワールドで共有する。</returns>
+        public UnitySceneHost CreateHost(SceneRuntimeOptions? options = null) => new(Build(), options);
+
         /// <summary>実行時のカタログを作る。Editor またはデバッグビルドではデバッグ用シーンも含める。</summary>
         /// <returns>作成後のアセット変更に影響されないカタログ。</returns>
         public SceneCatalog Build() => Build(Application.isEditor || Debug.isDebugBuild);

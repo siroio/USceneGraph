@@ -181,7 +181,7 @@ namespace USceneGraph.Navigation
             foreach (var key in scenes)
             {
                 Stage(op, NavigationStage.Acquiring, key.Value);
-                var lease = await scope.AcquireAsync(key, SceneMode.Run, "UI " + slot.Entry.Screen.Id, op.Abort.Token);
+                var lease = await scope.RunAsync(key, "UI " + slot.Entry.Screen.Id, op.Abort.Token);
                 slot.Leases.Add(lease);
                 shared?.Add(lease);
                 Listen(slot, lease.Lifetime, ModalEnd.DependencyLost);

@@ -94,6 +94,7 @@ if ($exitCode -ne 0 -or !(Test-Path -LiteralPath $xml)) { throw "Missing integra
 $run = $result.'test-run'
 if ($run.passed -ne 1 -or $run.failed -ne 0 -or $run.skipped -ne 0 -or
     !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST Generated bootstrap, 100 automatic views' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST Integration scene Held -> Active -> Held -> Absent passed' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST UniTask hooks, R3 subscriptions, VContainer child and shared scope passed' -Quiet)) {
     throw "Integration verification failed. See $xml"
 }

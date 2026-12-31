@@ -68,20 +68,20 @@ namespace USceneGraph
         }
 
         /// <summary>キー、所有者、中止要求を確かめ、隔離された依存先のない取得だけを受け付ける。</summary>
-        internal Task<SceneLease> AcquireAsync(SceneScope owner, SceneKey key, SceneMode mode, string reason,
+        internal ValueTask<SceneLease> AcquireAsync(SceneScope owner, SceneKey key, SceneMode mode, string reason,
             CancellationToken token)
         {
             EnsureOutsideHook();
             if (!_nodes.TryGetValue(key, out var node)) throw new ArgumentException("Unknown scene " + key, nameof(key));
             if (mode != SceneMode.Hold && mode != SceneMode.Run) throw new ArgumentOutOfRangeException(nameof(mode));
             if (string.IsNullOrWhiteSpace(reason)) throw new ArgumentException("Supply an acquisition reason.", nameof(reason));
-            if (token.IsCancellationRequested) return Task.FromCanceled<SceneLease>(token);
+            if (token.IsCancellationRequested) return new ValueTask<SceneLease>(Task.FromCanceled<SceneLease>(token));
             var shared = TryShare(node, owner, mode, reason, token);
-            if (shared != null) return Task.FromResult(shared);
+            if (shared != null) return new ValueTask<SceneLease>(shared);
 
             var request = new Request(owner, key, mode, reason, token);
             Post(request, static (runtime, pending) => runtime.ProcessRequest(pending));
-            return request.Completion.Task;
+            return new ValueTask<SceneLease>(request.Completion.Task);
         }
 
         /// <summary>進行中の操作を追い越さず、起動状態も先読み計画も変わらない取得だけをその場で許可する。</summary>

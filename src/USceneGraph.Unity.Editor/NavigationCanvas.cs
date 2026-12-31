@@ -102,6 +102,18 @@ namespace USceneGraph.Unity.Editor
         /// <summary>セッションの階層を表すグループ。入れ子にできる対象を画面とセッションに限定する。</summary>
         private sealed class SessionGroup : Group
         {
+            /// <summary>子の配置後に確定したヘッダー幅で、標準のタイトルを再計測する。</summary>
+            internal SessionGroup()
+            {
+                var caption = headerContainer.Q<Label>("titleLabel");
+                if (caption == null) return;
+                RegisterCallback<GeometryChangedEvent>(evt =>
+                {
+                    if (evt.newRect.width != evt.oldRect.width)
+                        caption.style.maxWidth = caption.parent.contentRect.width;
+                });
+            }
+
             /// <summary>このグラフのセッション階層に加えられる要素を判定する。</summary>
             public override bool AcceptsElement(GraphElement element, ref string reasonWhyNotAccepted)
             {

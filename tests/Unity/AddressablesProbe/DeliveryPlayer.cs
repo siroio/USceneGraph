@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.Profiling;
 using UnityEngine.SceneManagement;
 using USceneGraph.Fixtures;
 using USceneGraph.Fixtures.Generated;
@@ -61,7 +62,48 @@ namespace USceneGraph.PackageProbe
             Debug.Log($"USG-TEST Player movement+readiness steps={samples}");
         }
 
-        private static async Task WalkMap(UnitySceneHost host, int start, int bundles)
+        /// <summary>初期化が完了した区画で、位置に対応する固有の地形と描画オブジェクトを検査する。</summary>
+        private static int CheckContent(UnitySceneHost host, WorldPoint point)
+        {
+            int index = (int)(point.Z / 100) * 8 + (int)(point.X / 100);
+            var state = host.Runtime.Explain("Cell" + index);
+            Expect(host.TryGetScene(state.InstanceId, out var scene), "missing cell " + index);
+            var entry = scene.GetRootGameObjects().Single().GetComponent<SceneEntry>();
+            var patch = entry.ContentRoot.transform.Find("Ground");
+            Expect(patch && patch.gameObject.activeInHierarchy && patch.childCount == 128, "missing props " + index);
+            var mesh = patch.GetComponent<MeshFilter>().sharedMesh;
+            var texture = patch.GetComponent<MeshRenderer>().sharedMaterial.mainTexture;
+            Expect(mesh && texture, "missing mesh or texture in cell " + index);
+            Expect(mesh.name == "ProbeSurface" + index && mesh.vertexCount == 97 * 97,
+                $"wrong mesh in cell {index}: {mesh.name} / {mesh.vertexCount}");
+            Expect(texture.name == "ProbeGround" + index && texture.width == 512 && texture.height == 512,
+                $"wrong texture in cell {index}: {texture.name} / {texture.width} x {texture.height}");
+            return index;
+        }
+
+        /// <summary>各移動が確定した時点のメモリと、区画とバンドルを手放した後のメモリを分けて測る。</summary>
+        private sealed class MemorySamples
+        {
+            private readonly long _managedStart = GC.GetTotalMemory(false);
+            private readonly long _unityStart = Profiler.GetTotalAllocatedMemoryLong();
+            private long _managedHigh;
+            private long _unityHigh;
+
+            internal void Record()
+            {
+                _managedHigh = Math.Max(_managedHigh, GC.GetTotalMemory(false));
+                _unityHigh = Math.Max(_unityHigh, Profiler.GetTotalAllocatedMemoryLong());
+            }
+
+            internal void Report()
+            {
+                Debug.Log($"USG-TEST settledMemory samples=64 managedStart={_managedStart} managedHigh={_managedHigh} " +
+                    $"managedEnd={GC.GetTotalMemory(false)} unityStart={_unityStart} unityHigh={_unityHigh} " +
+                    $"unityEnd={Profiler.GetTotalAllocatedMemoryLong()}");
+            }
+        }
+
+        private static async Task WalkMap(UnitySceneHost host, int start, int bundles, MemorySamples memory)
         {
             var cells = Enumerable.Range(0, 64).Select(i =>
                 new WorldArea("Cell" + i, i % 8 * 100, i / 8 * 100, i % 8 * 100 + 100, i / 8 * 100 + 100));
@@ -75,6 +117,7 @@ namespace USceneGraph.PackageProbe
             var terrain = runtime.Explain("Terrain").InstanceId;
             var points = new WorldPoint[2];
             var millis = new double[64];
+            var visited = new bool[millis.Length];
             int scenes = 0, peakBundles = 0, inspected = 0;
             for (int i = 0; i < millis.Length; i++)
             {
@@ -89,6 +132,8 @@ namespace USceneGraph.PackageProbe
                        view.Areas.All(a => a.State == AreaState.Held || a.State == AreaState.Active ||
                            a.State == AreaState.Grace), "cell failed " + i + " " + view.LastError);
                 Expect(world.IsAreaReady(points[0]) && world.IsAreaReady(points[1]), "unavailable floor " + i);
+                visited[CheckContent(host, points[0])] = true;
+                memory.Record();
                 if (i % 8 == 0) Expect(view.Areas.Single(a => a.Visible).Observers == 2, "observer sharing");
                 int unique = view.Areas.Count + (view.Areas.Any(a => a.Key == pin.InstanceId.Key) ? 0 : 1);
                 Expect(runtime.Explain("Terrain").InstanceId == terrain && pin.IsValid, "lost pin or terrain");
@@ -98,6 +143,8 @@ namespace USceneGraph.PackageProbe
                 inspected = Math.Max(inspected, view.Inspected);
             }
             Expect(scenes <= 18 && inspected <= 40, "unbounded residency or candidate set");
+            Expect(visited.All(cell => cell), "not all cells were visited");
+            Debug.Log("USG-TEST content=64 meshes=64 textures=64 props=8192");
             var first = world.TransferAsync(0, Center(23), 1, _ => throw new InvalidOperationException("stale move"));
             var second = world.TransferAsync(0, Center(0), 1, p => world.IsAreaReady(points[0]) && world.IsAreaReady(p));
             Expect((await first).Status == TransferStatus.Superseded && (await second).Arrived, "transfer supersession");
@@ -189,11 +236,17 @@ namespace USceneGraph.PackageProbe
                 Expect(SceneManager.sceneCount == start, "cancel cleanup");
             }
 
-            await WalkMap(host, start, bundles);
+            var memory = new MemorySamples();
+            await WalkMap(host, start, bundles, memory);
             await runtime.WhenIdleAsync();
             for (int i = 0; i < 240 && BundleCount() != bundles; i++) await Task.Yield();
             Expect(SceneManager.sceneCount == start, "scene balance");
             Expect(BundleCount() == bundles, "scene bundle balance " + BundleCount() + " vs " + bundles);
+            memory.Report();
+            int meshes = Resources.FindObjectsOfTypeAll<Mesh>().Count(m => m.name.StartsWith("ProbeSurface", StringComparison.Ordinal));
+            int textures = Resources.FindObjectsOfTypeAll<Texture2D>().Count(t => t.name.StartsWith("ProbeGround", StringComparison.Ordinal));
+            Debug.Log($"USG-TEST retainedMeshes={meshes} retainedTextures={textures}");
+            Expect(meshes == 0 && textures == 0, "streamed content still loaded after bundle release");
             Debug.Log("USG-TEST Addressables cancelled=4 extraScenes=0 extraBundles=0");
         }
     }

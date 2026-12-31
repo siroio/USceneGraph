@@ -14,15 +14,27 @@ param(
     [switch]$Integrations,
     [switch]$IntegrationsOnly,
     [switch]$AddressablesOnly,
+    [switch]$Multiplayer,
+    [switch]$MultiplayerOnly,
+    [string]$EosPackage,
+    [string]$SharedHarborArchive,
     [ValidateSet('100', '125', '150', '200')][string]$GraphPanelScale = '100'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($EosPackage -and !($Multiplayer -or $MultiplayerOnly)) { throw '-EosPackage requires a multiplayer check.' }
+if (($Multiplayer -or $MultiplayerOnly) -and ($Il2CppOnly -or $AllocationsOnly -or $AnalyzerOnly -or
+    $AddressablesOnly -or $IntegrationsOnly)) { throw 'Do not combine -Multiplayer with an exclusive check.' }
+if ($MultiplayerOnly -and ($WindowsPlayer -or $CaptureGraphs -or $AnalyzerDll -or $Addressables -or
+    $Integrations -or $PrepareDemo -or $SharedHarborArchive)) { throw 'Use -Multiplayer to include other tests.' }
 if ($AllocationsOnly -and ($Il2CppOnly -or $WindowsPlayer -or $CaptureGraphs -or
     $AnalyzerOnly -or $IntegrationsOnly -or $AddressablesOnly)) {
     throw 'Use -AllocationsOnly as a separate Player run.'
 }
 if (!$CaptureGraphs -and $GraphPanelScale -ne '100') { throw '-GraphPanelScale requires -CaptureGraphs.' }
+if ($SharedHarborArchive -and ($AnalyzerOnly -or $IntegrationsOnly -or $AddressablesOnly -or $Il2CppOnly -or $AllocationsOnly)) {
+    throw 'The sample requires the regular Editor test suite.'
+}
 $project = $PSScriptRoot
 # Never attach to the user's running project, even for a headless test.
 $projectLock = Join-Path $project 'Temp/UnityLockfile'
@@ -59,6 +71,12 @@ $reports = Join-Path $output ('reports-' + [DateTime]::UtcNow.ToString('yyyyMMdd
 New-Item -ItemType Directory -Path $reports -Force | Out-Null
 Write-Output "Reports in $reports"
 
+if ($Multiplayer -or $MultiplayerOnly) {
+    if (!$windows) { throw 'Multiplayer verification requires Windows.' }
+    & "$project/MultiplayerProbe/Run.ps1" -ProjectPath $project -ReportsPath $reports -CliPath $cli -EosPackage $EosPackage
+    if ($MultiplayerOnly) { return }
+}
+
 if ($Integrations -or $IntegrationsOnly) {
     if (!$windows) { throw 'Optional integration verification requires Windows.' }
     & "$project/IntegrationProbe/Run.ps1" -ProjectPath $project -ReportsPath $reports -CliPath $cli
@@ -87,12 +105,14 @@ if ($AnalyzerDll) {
 }
 if ($AnalyzerOnly) { return }
 
-$modes = if (!$Il2CppOnly -and !$AllocationsOnly) { @('EditMode', 'PlayMode') }
-foreach ($mode in $modes) {
-    $xml = Join-Path $reports "$mode.xml"
-    $log = Join-Path $reports "$mode.log"
-    $options = @('test', $project, '--mode', $mode, '--output', $xml, '--timeout', '420', '--')
-    if ($CaptureGraphs -and $mode -eq 'EditMode') {
+function Invoke-UnityTestMode {
+    param([string]$TestProject, [string]$Mode, [string]$ReportFolder, [switch]$Sample)
+    $label = if ($Sample) { "SharedHarbor $Mode" } else { $Mode }
+    $xml = Join-Path $ReportFolder "$Mode.xml"
+    $log = Join-Path $ReportFolder "$Mode.log"
+    $options = @('test', $TestProject, '--mode', $Mode, '--output', $xml, '--timeout', '420', '--')
+    $capture = !$Sample -and $CaptureGraphs -and $Mode -eq 'EditMode'
+    if ($capture) {
         $started = [DateTime]::UtcNow
         $options += @('-usgCaptureGraphs', '-usgPanelScale', $GraphPanelScale)
         $capturePath = if ($GraphPanelScale -eq '100') { $output } else { Join-Path $output "panel-$GraphPanelScale" }
@@ -100,37 +120,54 @@ foreach ($mode in $modes) {
         $options += '-nographics'
     }
     $options += @('-logFile', $log)
-    Write-Output "Running $mode in batch mode..."
-    $exitCode = Invoke-UnityVerificationProcess $cli $options $project 480 -CheckDesktop
-    if (!(Test-Path -LiteralPath $xml)) { throw "Missing $mode report. See $log" }
+    Write-Output "Running $label in batch mode..."
+    $exitCode = Invoke-UnityVerificationProcess $cli $options $TestProject 480 -CheckDesktop:(!$Sample)
+    if (!(Test-Path -LiteralPath $xml)) { throw "Missing $label report. See $log" }
     [xml]$results = Get-Content -LiteralPath $xml -Raw -Encoding utf8
     $run = $results.'test-run'
-    Write-Output "$mode passed=$($run.passed) failed=$($run.failed) skipped=$($run.skipped)"
+    Write-Output "$label passed=$($run.passed) failed=$($run.failed) skipped=$($run.skipped)"
     if ($exitCode -ne 0 -or $run.result -ne 'Passed' -or [int]$run.passed -lt 1 -or
         [int]$run.passed -ne [int]$run.total) {
         $results.SelectNodes('//test-case[failure]') | ForEach-Object {
             Write-Output $_.fullname
             Write-Output $_.failure.message.InnerText
         }
-        throw "$mode failed. See $xml and $log"
+        throw "$label failed. See $xml and $log"
     }
-    if ($windows -and !(Select-String -LiteralPath $log -Pattern '^USG-TEST (Editor|PlayMode) verified non-input desktop' -Quiet)) {
-        throw "Missing $mode desktop verification. See $log"
+    if ($windows -and !$Sample -and !(Select-String -LiteralPath $log -Pattern '^USG-TEST (Editor|PlayMode) verified non-input desktop' -Quiet)) {
+        throw "Missing $label desktop verification. See $log"
     }
     Select-String -LiteralPath $log -Pattern '^USG-TEST' | ForEach-Object Line
-    if ($CaptureGraphs -and $mode -eq 'EditMode') {
+    if ($capture) {
         foreach ($view in @(
-            'empty-scene', 'empty-navigation', 'edit', 'authoring', 'docked', 'docked-settings', 'scene-narrow',
+            'empty-scene', 'empty-navigation', 'edit', 'authoring', 'docked', 'docked-settings', 'scene-narrow', 'scene-search',
             'scene-labels', 'scene-links', 'scene-hub', 'workset', 'workset-compact', 'list', 'list-compact', 'list-live',
             'live', 'docked-live', 'live-narrow', 'owners', 'origin', 'held', 'released', 'blocked',
             'route', 'route-compact', 'preload', 'sources', 'tracking', 'stack', 'stack-history', 'stream',
-            'navigation', 'navigation-edit', 'navigation-sessions', 'navigation-options', 'navigation-compact',
+            'navigation', 'navigation-edit', 'navigation-sessions', 'navigation-session-name', 'navigation-options', 'navigation-compact',
             'navigation-narrow', 'navigation-hub', 'navigation-preload', 'navigation-trace'
         )) {
             $file = Get-Item -LiteralPath (Join-Path $capturePath "graph-$view.png")
             if ($file.Length -eq 0 -or $file.LastWriteTimeUtc -lt $started) { throw "Missing graph capture for $view" }
             Write-Output $file.FullName
         }
+    }
+}
+
+if (!$Il2CppOnly -and !$AllocationsOnly) {
+    foreach ($mode in 'EditMode', 'PlayMode') { Invoke-UnityTestMode $project $mode $reports }
+}
+if ($SharedHarborArchive) {
+    $folder = Join-Path $repo ('artifacts/sh-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    if (Test-Path -LiteralPath $folder) { throw 'Sample extraction directory already exists.' }
+    Expand-Archive -LiteralPath $SharedHarborArchive -DestinationPath $folder
+    $sampleProject = Join-Path $folder 'SharedHarbor'
+    $sampleReports = (New-Item -ItemType Directory -Path "$reports/SharedHarbor").FullName
+    foreach ($mode in 'EditMode', 'PlayMode') { Invoke-UnityTestMode $sampleProject $mode $sampleReports -Sample }
+    $version = (Get-Content -LiteralPath "$repo/src/package.json" -Raw -Encoding utf8 | ConvertFrom-Json).version
+    $expected = "USG-TEST SharedHarbor UPM com.siroio.uscenegraph@$version source=Embedded"
+    if (!(Select-String -LiteralPath "$sampleReports/EditMode.log" -SimpleMatch $expected -Quiet)) {
+        throw 'The sample Editor did not resolve the expected embedded package.'
     }
 }
 
@@ -168,6 +205,10 @@ $playerExit = Invoke-UnityVerificationProcess $exe $arguments $directory 95 -Che
 Select-String -LiteralPath $playerLog -Pattern '^USG-TEST' | ForEach-Object Line
 if ($playerExit -ne 0 -or
     ($AllocationsOnly -and !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Alloc Control samples=1000 count=1000$' -Quiet)) -or
+    ($AllocationsOnly -and !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Alloc PeerLookup samples=1000 count=0$' -Quiet)) -or
+    ($AllocationsOnly -and !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Alloc Timeline samples=1000 count=0$' -Quiet)) -or
+    ($AllocationsOnly -and !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Alloc RunShared samples=1000 count=\d+$' -Quiet)) -or
+    ($AllocationsOnly -and !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Alloc HoldShared samples=1000 count=\d+$' -Quiet)) -or
     ($AllocationsOnly -and !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Alloc Idle frames=60 count=0$' -Quiet)) -or
     !(Select-String -LiteralPath $playerLog -Pattern "^USG-TEST Backend $backend" -Quiet) -or
     !(Select-String -LiteralPath $playerLog -Pattern '^USG-TEST Windows Player verified non-input desktop' -Quiet) -or

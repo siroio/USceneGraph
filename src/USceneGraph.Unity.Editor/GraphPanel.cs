@@ -169,6 +169,7 @@ namespace USceneGraph.Unity.Editor
             var bottom = main.Append(new Toolbar { name = "navigation" });
             _progress = bottom.Line("", "counter");
             _counter = bottom.Line("", "counter");
+            _counter.name = "match-count";
             bottom.Part("spacer");
             _zoom = AddViewportTools(bottom);
             ConfigureBrowser(bar, bottom);
@@ -587,7 +588,7 @@ namespace USceneGraph.Unity.Editor
             }
             else
             {
-                plan = Document == null ? null : new GraphLayout(Document, _query, node, ActiveRoute);
+                plan = Document == null ? null : new GraphLayout(Document, _query, fit && search ? null : node, ActiveRoute);
                 if (plan?.Boxes.Count > 0)
                 {
                     if (node == null || !plan.Boxes.ContainsKey(node) || (fit && search)) node = plan.First;
@@ -619,6 +620,7 @@ namespace USceneGraph.Unity.Editor
                 plan == null ? "" : plan.Omitted > 0 || plan.OmittedWires > 0 ?
                 $"表示外  ノード {plan.Omitted}  接続 {plan.OmittedWires}  (検索で絞り込み)" :
                 $"シーン {plan.Boxes.Count(b => !b.Key.IsScope)} / {Document.Scenes.Count}     接続 {plan.Edges.Count}";
+            UpdateMatches(plan?.Matches);
         }
     }
 }

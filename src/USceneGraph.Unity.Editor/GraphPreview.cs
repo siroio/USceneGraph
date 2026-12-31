@@ -58,7 +58,7 @@ namespace USceneGraph.Unity.Editor
             _debug.Add(row, record);
             try
             {
-                var lease = await scope.AcquireAsync(key, SceneMode.Run, "Scene Graph デバッグ");
+                var lease = await scope.RunAsync(key, "Scene Graph デバッグ");
                 if (!lease.IsValid) throw new OperationCanceledException();
             }
             catch
@@ -101,7 +101,7 @@ namespace USceneGraph.Unity.Editor
         internal async Task SwitchAsync(string key)
         {
             if (Current == key) return;
-            var next = await _run.AcquireAsync(key, SceneMode.Run, "グラフからテスト再生");
+            var next = await _run.RunAsync(key, "グラフからテスト再生");
             if (!next.IsValid) return;
             var previous = _current;
             _current = next;
@@ -118,7 +118,7 @@ namespace USceneGraph.Unity.Editor
                 await pin.DisposeAsync();
                 return;
             }
-            var lease = await _hold.AcquireAsync(key, SceneMode.Hold, "テスト用に保持");
+            var lease = await _hold.HoldAsync(key, "テスト用に保持");
             if (lease.IsValid) _pins[key] = lease;
         }
 

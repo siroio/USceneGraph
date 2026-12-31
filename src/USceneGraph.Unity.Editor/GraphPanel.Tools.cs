@@ -285,6 +285,22 @@ namespace USceneGraph.Unity.Editor
         {
             _track.SetValueWithoutNotify(enabled);
             _track.text = enabled ? "追跡 ON" : "追跡 OFF";
+            RefreshFollowButton();
+        }
+
+        /// <summary>追跡中は直近の取得元も表示し、別の項目を調べる間は移動先だけを示す。</summary>
+        private void RefreshFollowButton()
+        {
+            _follow.SetEnabled(_current != null);
+            if (_current == null)
+            {
+                _follow.tooltip = _follow.text = "Run 待機中";
+                return;
+            }
+            var owner = _current.From.Path;
+            var key = _current.To.Key;
+            _follow.text = _track.value ? $"直近の Run　{key}　{owner}" : $"直近の Run　{key}";
+            _follow.tooltip = $"{owner} → {key}\n{_current.Demand.Reason}\nクリックでこのシーンへ移動";
         }
 
         /// <summary>編集の可否を確かめ、入力欄とグラフ上の編集操作をまとめて切り替える。</summary>
@@ -305,9 +321,7 @@ namespace USceneGraph.Unity.Editor
             if (!_play) return false;
             var previous = _current;
             _current = doc?.LatestRun;
-            _follow.SetEnabled(_current != null);
-            _follow.text = _current == null ? "Run 待機中" : _current.To.Key + "   " + _current.From.Path;
-            _follow.tooltip = _current == null ? _follow.text : _follow.text + "\n" + _current.Demand.Reason;
+            RefreshFollowButton();
             if (_current == null || !_track.value || (!reset && previous?.Demand.LeaseId == _current.Demand.LeaseId))
                 return false;
             _selected = _current.To.Id;

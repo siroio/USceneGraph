@@ -76,7 +76,7 @@ namespace USceneGraph.IntegrationProbe
                 Assert.That(panelRoot.Q<Label>().text, Is.EqualTo("Battle"));
                 Assert.That((await navigator.BackAsync(2, transition: TransitionRequest.Immediate)).Succeeded);
                 Assert.That(panelRoot.Q<Label>().text, Is.EqualTo("Home"));
-                var response = await navigator.PresentAsync(generated.Runtime.Root, SceneBindings.Dialog_Confirm(program),
+                var response = await navigator.PresentAsync(generated.Root, SceneBindings.Dialog_Confirm(program),
                     new SceneBindings.Nav_Confirm.Parameter());
                 Assert.That(response.Change.Succeeded);
                 Assert.That((await response.Ticket.ResolveAsync(true)).Succeeded);
@@ -107,6 +107,8 @@ namespace USceneGraph.IntegrationProbe
 #endif
             using var root = new ContainerBuilder().Build();
             await using var host = new UnitySceneHost(Paths.Catalog());
+            var preload = await host.Root.HoldAsync("Plain", "Before navigation");
+            Assert.That(host.Runtime.Explain("Plain").Phase, Is.EqualTo(ScenePhase.Held));
             var parent = new Session("Common", lifecycle: () => new NavigationContainer(root,
                 (builder, _) => builder.Register<Shared>(Lifetime.Scoped)));
             Shared one = null, two = null;
@@ -115,7 +117,7 @@ namespace USceneGraph.IntegrationProbe
             {
                 one = NavigationContainer.For(c).Resolve<Shared>();
                 return view = new Page();
-            }, root: true, session: parent);
+            }, scenes: new SceneKey[] { "Plain" }, root: true, session: parent);
             var life = new Life();
             var next = new Screen<int>("Next", (c, _) =>
             {
@@ -140,6 +142,10 @@ namespace USceneGraph.IntegrationProbe
             using var nodes = nav.NodeEvents().Subscribe(_ => phases++);
             Assert.That((await nav.ResetAsync(first, 0).AsUniTask()).Succeeded);
             Assert.That(view.Opened);
+            var opened = host.Runtime.Explain("Plain");
+            Assert.That(opened.InstanceId, Is.EqualTo(preload.InstanceId));
+            Assert.That(opened.Phase, Is.EqualTo(ScenePhase.Active));
+            Assert.That(opened.Owners.Count, Is.EqualTo(2));
             Assert.That((await nav.PushAsync(next, 1)).Succeeded);
             Assert.That(two, Is.SameAs(one));
             Assert.That(one.Disposals, Is.Zero);
@@ -149,7 +155,7 @@ namespace USceneGraph.IntegrationProbe
             Assert.That(events, Is.EqualTo(6));
             Assert.That(phases, Is.GreaterThan(10));
             transitions.Dispose();
-            var modal = await nav.PresentAsync(host.Runtime.Root, confirm, new SceneBindings.Nav_Confirm.Parameter());
+            var modal = await nav.PresentAsync(host.Root, confirm, new SceneBindings.Nav_Confirm.Parameter());
             Assert.That(modal.Change.Succeeded);
             Assert.That(panel.Q<Label>().text, Is.EqualTo("Confirm"));
             Assert.That((await modal.Ticket.ResolveAsync(true)).Succeeded);
@@ -158,6 +164,13 @@ namespace USceneGraph.IntegrationProbe
             await nav.DisposeAsync();
             Assert.That(events, Is.EqualTo(6));
             Assert.That(one.Disposals, Is.EqualTo(1));
+            var held = host.Runtime.Explain("Plain");
+            Assert.That(held.InstanceId, Is.EqualTo(preload.InstanceId));
+            Assert.That(held.Phase, Is.EqualTo(ScenePhase.Held));
+            Assert.That(held.Owners.Count, Is.EqualTo(1));
+            await preload.DisposeAsync();
+            Assert.That(host.Runtime.Explain("Plain").Phase, Is.EqualTo(ScenePhase.Absent));
+            Debug.Log("USG-TEST Integration scene Held -> Active -> Held -> Absent passed");
             Debug.Log("USG-TEST UniTask hooks, R3 subscriptions, VContainer child and shared scope passed");
         }
     }

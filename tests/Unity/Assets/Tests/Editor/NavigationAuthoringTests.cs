@@ -22,6 +22,27 @@ namespace USceneGraph.Tests
         [SetUp]
         public void SetUp() => _asset = Object.Instantiate(AssetDatabase.LoadAssetAtPath<NavigationCatalogAsset>(Paths.Navigation));
 
+        [Test]
+        public void SearchInBothDirectionsWrapsWithoutChangingAssets()
+        {
+            var window = ScriptableObject.CreateInstance<NavigationGraphWindow>();
+            try
+            {
+                window.Use(_asset);
+                var canvas = window.rootVisualElement.Q<NavigationCanvas>();
+                string before = EditorJsonUtility.ToJson(_asset);
+                window.ShowScreen("Home");
+                window.Find(" lobby ", true);
+                Assert.That(canvas.selection, Does.Contain(canvas.Q<Node>("Party")));
+                window.Find("LOBBY");
+                Assert.That(canvas.selection, Does.Contain(canvas.Q<Node>("Home")));
+                window.Find("no such route");
+                Assert.That(canvas.selection, Does.Contain(canvas.Q<Node>("Home")));
+                Assert.AreEqual(before, EditorJsonUtility.ToJson(_asset));
+            }
+            finally { Object.DestroyImmediate(window); }
+        }
+
         [TearDown]
         public void TearDown()
         {
@@ -288,6 +309,21 @@ namespace USceneGraph.Tests
             edit.AssignSession(new[] { "Results" }, "Lobby");
             Assert.That(_asset.screens.Last().session, Is.EqualTo("Lobby"));
             _asset.Validate(AssetDatabase.LoadAssetAtPath<SceneCatalogAsset>(Paths.JourneyCatalog).Build());
+        }
+
+        /// <summary>長い ID の表示幅と、所属セッションの完全なパスを検査する。</summary>
+        [UnityTest]
+        public IEnumerator LongSessionNameDoesNotCoverAdjacentScreensOrActions()
+        {
+            const string session = "SeasonalWorldEventPartyLobbyForReturningPlayersAndFriends";
+            var edit = new NavigationGraphAuthoring(_asset);
+            edit.AddSession(session, "Lobby", new[] { "Party" });
+            edit.AutoLayout();
+            var graph = new NavigationCanvas(_asset, message => Assert.That(message, Is.Empty));
+            var group = (Group)graph.Q<Node>("Party").GetContainingScope();
+            Assert.AreEqual(session, group.title);
+            Assert.AreEqual("Lobby / " + session, group.tooltip);
+            yield return GraphCapture.Save(null, "Party", "navigation-session-name", nested: _asset);
         }
 
         [UnityTest]

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -86,6 +87,22 @@ namespace USceneGraph
         /// <exception cref="ObjectDisposedException">親が閉じている場合。</exception>
         public SceneScope CreateChild(string name) => Runtime.CreateChild(this, name);
 
+        /// <summary>シーンと必須依存を起動し、コンテンツを利用できるまで待つ。</summary>
+        /// <param name="key">カタログに登録したシーンキー。</param>
+        /// <param name="reason">Scene Graph に表示する用途。省略すると呼び出し元のメンバー名。</param>
+        /// <param name="token">取得が成立するまでの待機だけを取り消す。</param>
+        /// <returns>この所有者の利用権。返された ValueTask は一度だけ await する。</returns>
+        public ValueTask<SceneLease> RunAsync(SceneKey key, [CallerMemberName] string reason = "",
+            CancellationToken token = default) => Runtime.AcquireAsync(this, key, SceneMode.Run, reason, token);
+
+        /// <summary>起動を要求せずにシーンを読み込んで保持する。ほかの利用者の Run は維持される。</summary>
+        /// <param name="key">カタログに登録したシーンキー。</param>
+        /// <param name="reason">Scene Graph に表示する用途。省略すると呼び出し元のメンバー名。</param>
+        /// <param name="token">取得が成立するまでの待機だけを取り消す。</param>
+        /// <returns>この所有者の保持権。返された ValueTask は一度だけ await する。</returns>
+        public ValueTask<SceneLease> HoldAsync(SceneKey key, [CallerMemberName] string reason = "",
+            CancellationToken token = default) => Runtime.AcquireAsync(this, key, SceneMode.Hold, reason, token);
+
         /// <summary>用途を記録してシーンを取得し、指定したモードが満たされるまで待つ。</summary>
         /// <param name="key">カタログに登録したシーンキー。</param>
         /// <param name="mode">ロードだけなら Hold、起動まで必要なら Run。</param>
@@ -95,7 +112,7 @@ namespace USceneGraph
         /// <exception cref="SceneUnavailableException">取得先または必須依存が隔離中の場合。</exception>
         /// <exception cref="InvalidOperationException">ライフサイクル処理からランタイムの完了を待とうとした場合。</exception>
         public Task<SceneLease> AcquireAsync(SceneKey key, SceneMode mode, string reason,
-            CancellationToken token = default) => Runtime.AcquireAsync(this, key, mode, reason, token);
+            CancellationToken token = default) => Runtime.AcquireAsync(this, key, mode, reason, token).AsTask();
 
         /// <summary>終了フラグを一度だけ設定し、新しい要求を受け付けない状態にする。</summary>
         internal bool Invalidate() => Interlocked.Exchange(ref _closed, 1) == 0;

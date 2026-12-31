@@ -79,6 +79,7 @@ namespace USceneGraph.Fixtures
             Check(old.TryGet(out var door) && debug.TryGet(out var copy) && door == copy, "Shared door");
 #if DEVELOPMENT_BUILD
             PlayerAllocations.CheckReferences(host, await a, left.Activation);
+            await PlayerAllocations.CheckPredictionsAsync(host);
 #endif
             Debug.Log($"USG-TEST Run scenes={SceneManager.sceneCount} awake={probe.Awakes} " +
                 $"A={east.handle} B={west.handle} Terrain={terrain.handle} door={door.name}");

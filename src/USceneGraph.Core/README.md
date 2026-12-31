@@ -29,9 +29,9 @@ public static class AudioExample
         var ui = runtime.Root.CreateChild("UI");
         var play = runtime.Root.CreateChild("Play");
 
-        var home = await ui.AcquireAsync("Home", SceneMode.Run, "visible", token);
-        var keep = await ui.AcquireAsync("Home", SceneMode.Hold, "return", token);
-        var battle = await play.AcquireAsync("Battle", SceneMode.Run, "playing", token);
+        var home = await ui.RunAsync("Home", "visible", token);
+        var keep = await ui.HoldAsync("Home", "return", token);
+        var battle = await play.RunAsync("Battle", "playing", token);
 
         Console.WriteLine(runtime.Explain("Audio").Owners.Count); // 2
         await home.DisposeAsync();
@@ -67,10 +67,10 @@ var catalog = new SceneCatalog(new[]
 
 var preview = catalog.PlanPreloads(new SceneKey[] { "A" });
 await using var runtime = new SceneRuntime(catalog, loader);
-var east = await runtime.Root.AcquireAsync("A", SceneMode.Run, "arrival");
+var east = await runtime.Root.RunAsync("A", "arrival");
 await runtime.WhenIdleAsync(); // 試験で先読みの完了まで待つ
 var before = runtime.Explain("B");
-var west = await runtime.Root.AcquireAsync("B", SceneMode.Run, "travel");
+var west = await runtime.Root.RunAsync("B", "travel");
 await east.DisposeAsync();
 Console.WriteLine(before.InstanceId == west.InstanceId); // True
 await runtime.SetPreloadLimitsAsync(ScenePreloadLimits.Disabled);

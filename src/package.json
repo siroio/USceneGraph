@@ -1,9 +1,10 @@
 {
   "name": "com.siroio.uscenegraph",
   "displayName": "USceneGraph",
-  "version": "1.0.0-rc.4",
+  "version": "1.0.0-rc.6",
+  "license": "MIT",
   "unity": "6000.3",
-  "description": "Share additive scenes, navigate typed UI Toolkit screens with route, stack or tree policies, preload assets, stream worlds and trace ownership in Unity GraphView.",
+  "description": "Share additive scenes, navigate UI Toolkit screens, stream worlds and trace ownership in GraphView. Confirm predicted scene changes and bind players from Netcode for GameObjects or EOS.",
   "dependencies": {
     "com.unity.modules.uielements": "1.0.0"
   }

@@ -1,0 +1,16 @@
+{
+  "name": "USceneGraph.EOS.Tests",
+  "rootNamespace": "USceneGraph.Tests",
+  "references": [
+    "USceneGraph.Core",
+    "USceneGraph.Unity",
+    "USceneGraph.Fixtures",
+    "USceneGraph.Multiplayer",
+    "USceneGraph.EOS",
+    "USceneGraph.Netcode",
+    "Unity.Netcode.Runtime",
+    "com.playeveryware.eos.core",
+    "com.Epic.OnlineServices"
+  ],
+  "optionalUnityReferences": ["TestAssemblies"]
+}

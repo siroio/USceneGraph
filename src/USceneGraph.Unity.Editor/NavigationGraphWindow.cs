@@ -241,13 +241,16 @@ namespace USceneGraph.Unity.Editor
         private void AddActions(bool editable)
         {
             var actions = _pane.Append(new Toolbar { name = "graph-actions" });
-            var query = actions.Append(new ToolbarSearchField { name = "search", tooltip = "画面、シーン、サービス名で検索。Enter で次へ" });
+            var query = actions.Append(new ToolbarSearchField { name = "search", tooltip = "画面、シーン、サービス名で検索。Enter で次、Shift + Enter で前へ" });
+            _pane.BindSearch(query, previous => Find(query.value, previous));
             var input = query.Q<TextField>();
             if (input != null) input.textEdition.placeholder = "画面・シーン・サービス";
             query.RegisterCallback<KeyDownEvent>(e =>
             {
-                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) Find(query.value);
-            });
+                if (e.keyCode is not (KeyCode.Return or KeyCode.KeypadEnter) || e.altKey || e.actionKey) return;
+                Find(query.value, e.shiftKey);
+                e.StopPropagation();
+            }, TrickleDown.TrickleDown);
             actions.Append(new ToolbarButton(() => Find(query.value)) { text = "次へ" });
             actions.Append(new ToolbarButton(() => _canvas?.FrameAll()) { text = "全体" });
             actions.Append(new ToolbarButton(() => _canvas?.UpdateViewTransform(Vector3.zero, Vector3.one)) { text = "100%" });
@@ -362,10 +365,11 @@ namespace USceneGraph.Unity.Editor
         }
 
         /// <summary>入力された検索語に合う画面を選択する。</summary>
-        private void Find(string text)
+        internal void Find(string text, bool previous = false)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
-            bool Matches(string value) => value?.IndexOf(text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0;
+            text = text.Trim();
+            bool Matches(string value) => value?.IndexOf(text, StringComparison.OrdinalIgnoreCase) >= 0;
             var hits = asset.screens.Where(s => Matches(s.id) || Matches(s.session) ||
                 s.scenes.Any(Matches) || s.requiredServices.Any(Matches)).Select(s => s.id).ToList();
             if (hits.Count == 0)
@@ -373,7 +377,8 @@ namespace USceneGraph.Unity.Editor
                 Report("一致する画面がありません。");
                 return;
             }
-            var index = (hits.IndexOf((_selection as NavigationCatalogAsset.ScreenSpec)?.id) + 1) % hits.Count;
+            int current = hits.IndexOf((_selection as NavigationCatalogAsset.ScreenSpec)?.id);
+            int index = GraphElements.NextMatch(current, hits.Count, previous);
             if (_playing) _tracking.value = false;
             ShowScreen(hits[index]);
             Report(hits.Count > 1 ? $"{index + 1} / {hits.Count}" : "");

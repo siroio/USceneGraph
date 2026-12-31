@@ -36,7 +36,7 @@ if ($exitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST
 }
 Write-Output 'UPM resolved com.unity.addressables@2.9.1.'
 
-Copy-Item -LiteralPath "$PSScriptRoot/Builder.cs" -Destination "$probe/Assets/Editor"
+Copy-Item -LiteralPath "$PSScriptRoot/Builder.cs","$PSScriptRoot/CellContent.cs" -Destination "$probe/Assets/Editor"
 $log = Join-Path $ReportsPath 'Addressables-Setup.log'
 $options = @('run', $probe, '--timeout', '420', '--', '-nographics', '-executeMethod',
     'USceneGraph.PackageProbe.Builder.Setup', '-logFile', $log)
@@ -114,6 +114,8 @@ Select-String -LiteralPath $log -Pattern '^USG-TEST' | ForEach-Object Line
 if ($exitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST PASS Addressables' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'USG-TEST Addressables Player verified non-input desktop' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'streamed=64 observers=2' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'content=64 meshes=64 textures=64 props=8192' -Quiet) -or
+    !(Select-String -LiteralPath $log -SimpleMatch 'retainedMeshes=0 retainedTextures=0' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'wrong GUID rolled back' -Quiet) -or
     !(Select-String -LiteralPath $log -SimpleMatch 'extraScenes=0 extraBundles=0' -Quiet)) {
     throw "Addressables Player failed. See $log"

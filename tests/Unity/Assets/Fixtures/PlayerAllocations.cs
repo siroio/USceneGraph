@@ -3,6 +3,7 @@ using System;
 using System.Threading.Tasks;
 using Unity.Profiling;
 using UnityEngine;
+using USceneGraph.Multiplayer;
 using USceneGraph.Navigation;
 using USceneGraph.Streaming;
 using USceneGraph.Unity;
@@ -50,6 +51,16 @@ namespace USceneGraph.Fixtures
                 var task = scope.AcquireAsync(area.InstanceId.Key, SceneMode.Run, "shared");
                 return task.IsCompletedSuccessfully && task.Result.DisposeAsync().IsCompletedSuccessfully;
             }, maxPerCall: 3);
+            Measure("RunShared", () =>
+            {
+                var result = scope.RunAsync(area.InstanceId.Key, "shared");
+                return result.IsCompletedSuccessfully && result.Result.DisposeAsync().IsCompletedSuccessfully;
+            }, maxPerCall: 1);
+            Measure("HoldShared", () =>
+            {
+                var result = scope.HoldAsync(area.InstanceId.Key, "preload");
+                return result.IsCompletedSuccessfully && result.Result.DisposeAsync().IsCompletedSuccessfully;
+            }, maxPerCall: 1);
 
             int notifications = 0;
             Action onReleased = () => notifications++;
@@ -61,6 +72,27 @@ namespace USceneGraph.Fixtures
                 using var subscription = task.Result.Lifetime.Register(onReleased);
                 return task.Result.DisposeAsync().IsCompletedSuccessfully && notifications == before + 1;
             }, maxPerCall: 14);
+        }
+
+        /// <summary>同じ参加者の照合と、物理ロードを発生させない予測の修正を計測する。</summary>
+        internal static async Task CheckPredictionsAsync(UnitySceneHost host)
+        {
+            await using var match = new SceneSession<ulong>(host.Root);
+            var peers = match.CreateSource<ulong>(id => id);
+            var player = peers.Join(42);
+            match.BeginRound(1);
+            player.TryMarkReady(1);
+            Measure("PeerLookup", () => peers.TryGet(42, out var current) && current.IsReady);
+
+            await using var timeline = new SceneTimeline(player.Scope);
+            long tick = 0;
+            Measure("Timeline", () =>
+            {
+                tick++;
+                timeline.Set(tick, "B");
+                timeline.Release(tick + 1);
+                return timeline.RollbackFrom(tick) == 2 && timeline.ConfirmThroughAsync(tick).IsCompletedSuccessfully;
+            });
         }
 
         internal static async Task CheckPendingAsync(UnitySceneHost host, SceneLease area, WorldPoint[] points)

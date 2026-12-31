@@ -1,0 +1,19 @@
+{
+  "name": "USceneGraph.EOS",
+  "rootNamespace": "USceneGraph.Multiplayer",
+  "references": [
+    "USceneGraph.Multiplayer",
+    "com.Epic.OnlineServices"
+  ],
+  "defineConstraints": [
+    "USCENEGRAPH_EOS",
+    "!EOS_DISABLE"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.playeveryware.eos",
+      "expression": "[6.3.2,7.0.0)",
+      "define": "USCENEGRAPH_EOS"
+    }
+  ]
+}

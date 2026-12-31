@@ -51,6 +51,18 @@ try {
         'error USG001','error USG002','error USG003','error USG004','error USG005',
         'warning USG006','error USG007','error USG009'
     )
+    foreach ($method in @('ConfirmThroughAsync', 'LeaveAsync', 'DisposeAsync')) {
+        if (!(Select-String -LiteralPath "$ReportsPath/Analyzer-Reject.log" -Pattern "USG004.*\($method\)" -Quiet)) {
+            throw "Expected USG004 for $method in the Unity compiler."
+        }
+    }
+    foreach ($method in @('AcquireAsync', 'RunAsync', 'HoldAsync')) {
+        foreach ($code in @('USG004', 'USG006')) {
+            if (!(Select-String -LiteralPath "$ReportsPath/Analyzer-Reject.log" -Pattern "$code.*\($method\)" -Quiet)) {
+                throw "Expected $code for $method in the Unity compiler."
+            }
+        }
+    }
 }
 finally {
     [IO.File]::WriteAllBytes($file, $original)

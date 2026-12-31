@@ -286,7 +286,7 @@ namespace USceneGraph.Navigation
             try
             {
                 using var priority = _beginLoading?.Invoke(NavigationLoad.Speculative);
-                var lease = await item.Scope.AcquireAsync(key, SceneMode.Hold, "UI preload");
+                var lease = await item.Scope.HoldAsync(key, "UI preload");
                 var registration = lease.Lifetime.Register(() => PreloadLost(key, item));
                 lock (_gate)
                 {

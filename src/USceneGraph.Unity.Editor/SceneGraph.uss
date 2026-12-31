@@ -68,6 +68,15 @@
     min-width: 0; max-width: 184px; flex-shrink: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
 .usg #type.port-name, .usg.navigation-canvas #type { font-size: 13px; }
+.usg #canvas #title-label.scene-title, .usg.navigation-canvas #title-label.scene-title { font-size: 15px; }
+.usg #catalog .unity-object-field-display__label, #navigation-window #navigation-asset .unity-object-field-display__label {
+    min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.usg #search, #navigation-window #search { height: 22px; }
+.usg #search .unity-text-field, #navigation-window #search .unity-text-field { height: 20px; }
+.usg #search .unity-text-field__input, #navigation-window #search .unity-text-field__input {
+    font-size: 13px; height: 20px; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0;
+}
 .usg #canvas.zoomed-out #type.port-name { font-size: 14px; }
 .usg #canvas.zoomed-out #title-label.scene-title { font-size: 16px; }
 .usg #canvas.zoomed-out .node-info { font-size: 14px; }
@@ -107,7 +116,9 @@
 .usg .inspector #scene-settings { margin-top: 0; }
 .usg .inspector .unity-foldout__toggle { min-height: 21px; }
 .usg .inspector .fields .unity-foldout__toggle, .usg .inspector .description-toggle { -unity-font-style: bold; }
-.usg .inspector .reason-path { -unity-font-style: bold; flex-basis: 0; min-width: 0; }
+.usg .inspector .reason-path { -unity-font-style: bold; flex-basis: 0; min-width: 0; margin-top: 3px; }
+.usg .inspector .ownership-note { margin-top: 4px; margin-bottom: 2px; }
+.usg .inspector #retention-routes > .unity-foldout__toggle { margin-bottom: 3px; }
 .usg .inspector .reason-path, .usg .inspector .preload-route { flex-grow: 1; }
 .usg .inspector .detail { margin-bottom: 7px; }
 .usg .inspector #related { min-height: 22px; margin-left: 3px; }
@@ -167,6 +178,11 @@
 #navigation-window #focus-input { max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; }
 #navigation-window .graph-message { margin: 5px 10px; white-space: normal; }
 
+.usg.navigation-canvas #titleContainer { flex-direction: row; }
+.usg.navigation-canvas #titleLabel {
+    min-width: 0; width: 0; flex-grow: 1;
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
 .usg.navigation-canvas .screen-summary { padding: 4px 8px 8px; }
 .usg.navigation-canvas .screen-summary .unity-label {
     font-size: 13px; margin: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -190,7 +206,10 @@
 #navigation-details .unity-base-field__label { min-width: 116px; width: 116px; }
 #navigation-details .unity-base-field__input { min-width: 0; }
 #navigation-details .session-row { flex-direction: row; align-items: center; margin-bottom: 4px; }
-#navigation-details #session { flex-grow: 1; min-width: 0; }
+#navigation-details #session { flex-basis: 0; flex-grow: 1; flex-shrink: 1; min-width: 0; }
+#navigation-details .unity-base-popup-field__text {
+    min-width: 0; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 #navigation-details .unity-foldout { margin-top: 8px; }
 #navigation-details .unity-foldout__toggle { -unity-font-style: bold; }
 .usg .inspector .link-rows .unity-scroll-view__content-container,

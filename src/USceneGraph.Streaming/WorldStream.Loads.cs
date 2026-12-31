@@ -167,8 +167,9 @@ namespace USceneGraph.Streaming
             try
             {
                 candidate = _scope.CreateChild(need.Key.Value.Replace('/', '_'));
-                var lease = await candidate.AcquireAsync(need.Key, need.Mode,
-                    need.Mode == SceneMode.Run ? "World observer" : "World preload", abort.Token);
+                var lease = need.Mode == SceneMode.Run
+                    ? await candidate.RunAsync(need.Key, "World observer", abort.Token)
+                    : await candidate.HoldAsync(need.Key, "World preload", abort.Token);
                 var claim = new Claim(candidate, lease);
                 if (!abort.IsCancellationRequested) Ready(need.Area, claim);
                 lock (_gate)

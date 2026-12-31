@@ -3,10 +3,13 @@
     <TargetFramework>netstandard2.0</TargetFramework>
     <AssemblyName>USceneGraph</AssemblyName>
     <RootNamespace>USceneGraph.Analyzers</RootNamespace>
-    <Version>1.0.0-rc.4</Version>
+    <Version>1.0.0-rc.6</Version>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <LangVersion>9.0</LangVersion>
     <Nullable>enable</Nullable>
     <Deterministic>true</Deterministic>
+    <EnableSourceControlManagerQueries Condition="'$(Configuration)' == 'Release'">false</EnableSourceControlManagerQueries>
+    <PathMap Condition="'$(Configuration)' == 'Release'">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../..'))=/_/USceneGraph</PathMap>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>

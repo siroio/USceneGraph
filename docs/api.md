@@ -4,13 +4,15 @@ USceneGraph は複数の利用者が同じ Unity シーンを使うときに、�
 
 ## 共有と解放
 
-ゲームセッションごとに @ref USceneGraph.Unity.UnitySceneHost "UnitySceneHost" を一つ作り、利用者ごとに @ref USceneGraph.SceneScope "SceneScope" を分けます。`AcquireAsync` が返す @ref USceneGraph.SceneLease "SceneLease" は一回分の取得です。利用者が自分の分を返却すると、残った要求のうち最も強いモードに合わせてシーンの状態が変わります。
+ゲームセッションごとに @ref USceneGraph.Unity.UnitySceneHost "UnitySceneHost" を一つ作り、利用者ごとに @ref USceneGraph.SceneScope "SceneScope" を分けます。カタログの `CreateHost()` で作ったホストの `Root` が起点です。起動は `RunAsync`、先読みは `HoldAsync` を使います。両メソッドを一度だけ `await` して受け取る @ref USceneGraph.SceneLease "SceneLease" は一回分の取得です。利用者が自分の分を返却すると、残った要求のうち最も強いモードに合わせてシーンの状態が変わります。
 
 | 要求 | シーンの状態 |
 |---|---|
 | Run | ロードしてコンテンツを起動 |
 | Hold | ロードしたままコンテンツを停止 |
 | None | 進行中の処理が完了すると解放 |
+
+モードを動的に指定する場合や複数の待機を `Task.WhenAll` で束ねる場合は、従来の `AcquireAsync` も使えます。
 
 ## 東港と西港が一つの地形を共有する例
 
@@ -29,6 +31,14 @@ USceneGraph は複数の利用者が同じ Unity シーンを使うときに、�
 
 この例は、ほかの利用者がシーンを取得していない状態で実行します。サンプルのメイン画面ではクエストも東港を保持するため、プレイヤーが移動しただけでは東港が残る場合があります。
 
+## ロールバック中のシーン変更
+
+@ref USceneGraph.Multiplayer.SceneTimeline "SceneTimeline" に予測を記録し、入力が修正されたら `RollbackFrom` で指定した tick 以降を取り消します。ゲームが確定した範囲だけを `ConfirmThroughAsync` で反映します。
+
+@dontinclude RollbackHarborExample.cs
+@skip await using var ports
+@until await ports.ConfirmThroughAsync(102);
+
 ## 目的から探す
 
 | 目的 | 主な型 |
@@ -37,6 +47,8 @@ USceneGraph は複数の利用者が同じ Unity シーンを使うときに、�
 | Unity への接続 | @ref USceneGraph.Unity.UnitySceneHost "UnitySceneHost" 、 @ref USceneGraph.Unity.SceneEntry "SceneEntry" 、 @ref USceneGraph.Unity.SceneController "SceneController" |
 | 画面とモーダル | @ref USceneGraph.Navigation.NavigationHost "NavigationHost" 、 @ref USceneGraph.Navigation.ScreenContext "ScreenContext" |
 | ワールド | @ref USceneGraph.Streaming.WorldStream "WorldStream" 、 @ref USceneGraph.Streaming.WorldIndex "WorldIndex" |
+| 対戦と参加者 | @ref USceneGraph.Multiplayer "Multiplayer" の SceneSession と SceneConnections |
+| 通信との連携 | @ref USceneGraph.Multiplayer.NetcodeScenes "NetcodeScenes" 、 @ref USceneGraph.Multiplayer.EosScenes "EosScenes" |
 | 実行時の診断 | @ref USceneGraph.SceneRuntimeSnapshot "SceneRuntimeSnapshot" 、 @ref USceneGraph.SceneSnapshot "SceneSnapshot" |
 | Editor | @ref USceneGraph.Unity.Editor.SceneGraphWindow "SceneGraphWindow" 、 @ref USceneGraph.Unity.Editor.NavigationGraphWindow "NavigationGraphWindow" |
 | シーンと画面の設定 | @ref USceneGraph.Unity.SceneCatalogAsset "SceneCatalogAsset" 、 @ref USceneGraph.Unity.NavigationCatalogAsset "NavigationCatalogAsset" |

@@ -20,13 +20,30 @@ public sealed class ProductAnalyzerTests
         namespace USceneGraph
         {
             public sealed class SceneLifecycleAttribute : System.Attribute { }
-            public sealed class SceneScope { public int AcquireAsync() => 1; }
+            public sealed class SceneScope
+            {
+                public int AcquireAsync() => 1;
+                public int RunAsync() => 1;
+                public int HoldAsync() => 1;
+            }
             public interface ISceneInstance { void Activate(SceneScope api); }
             public abstract class SceneController
             {
                 [SceneLifecycle] public abstract void Setup(SceneScope api);
                 public abstract void Input(SceneScope api);
             }
+        }
+        namespace USceneGraph.Multiplayer
+        {
+            public sealed class SceneTimeline
+            {
+                public void Set() { }
+                public void ConfirmThroughAsync() { }
+                public void DisposeAsync() { }
+            }
+            public sealed class SceneConnections<T, P> { public void LeaveAsync() { } }
+            public sealed class SceneSession<P> { public void DisposeAsync() { } }
+            public sealed class EosLobbyScenes<P> { public void DisposeAsync() { } }
         }
         namespace UnityEngine.AddressableAssets
         {
@@ -95,10 +112,42 @@ public sealed class ProductAnalyzerTests
                 public override void Input(SceneScope api) { var x = api.AcquireAsync(); }
                 void ISceneInstance.Activate(SceneScope api) { _ = api.AcquireAsync(); }
                 void Abandoned(SceneScope api) { api.AcquireAsync(); }
+                void Unclaimed(SceneScope api) { _ = api.RunAsync(); api.HoldAsync(); }
+                [SceneLifecycle] void Forbidden(SceneScope api) { var a = api.RunAsync(); var b = api.HoldAsync(); }
+                int RunAsync() => 1;
+                void Unrelated() { RunAsync(); }
             }
             """);
-        Assert.That(result.Select(d => d.Id), Is.EquivalentTo(new[] { "USG004", "USG004", "USG006" }));
-        Assert.That(result.Single(d => d.Id == "USG006").Severity, Is.EqualTo(DiagnosticSeverity.Warning));
+        Assert.That(result.Count(d => d.Id == "USG004"), Is.EqualTo(4));
+        Assert.That(result.Where(d => d.Id == "USG006").Select(d => d.Severity),
+            Is.EqualTo(Enumerable.Repeat(DiagnosticSeverity.Warning, 3)));
+        Assert.That(result.Length, Is.EqualTo(7));
+    }
+
+    [Test]
+    public async Task OnlyRealMultiplayerWaitsAreRejectedInLifecycleMethods()
+    {
+        var result = await Run("""
+            using USceneGraph;
+            using USceneGraph.Multiplayer;
+            class Controller {
+                [SceneLifecycle] void Setup(SceneTimeline t, SceneConnections<int, string> links,
+                    SceneSession<string> session, EosLobbyScenes<string> lobby) {
+                    t.Set();
+                    t.ConfirmThroughAsync();
+                    t.DisposeAsync();
+                    links.LeaveAsync();
+                    session.DisposeAsync();
+                    lobby.DisposeAsync();
+                    ConfirmThroughAsync();
+                    DisposeAsync();
+                }
+                void OnTick(SceneTimeline t) => t.ConfirmThroughAsync();
+                void ConfirmThroughAsync() { }
+                void DisposeAsync() { }
+            }
+            """);
+        Assert.That(result.Select(d => d.Id), Is.EqualTo(Enumerable.Repeat("USG004", 5)));
     }
 
     [Test]

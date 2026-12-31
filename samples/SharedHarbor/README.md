@@ -32,9 +32,13 @@
 
 ## Unity Editor で理由を調べる
 
-再生中に **Tools → Shared Harbor → Scene Graph** を開き、`Terrain` を選びます。起動時の**直接の保持元は 2 件**、そこに至る**経路は 3 本**です。現在地とクエストが同じ East を使い、East が一度だけ Terrain を保持するためです。
+再生中に **Tools → Shared Harbor → Scene Graph** を開き、`Terrain` を選び、**保持経路を表示** を押します。起動時の**直接の保持元は 2 件**、そこに至る**経路は 3 本**です。現在地とクエストが同じ East を使い、East が一度だけ Terrain を保持するためです。
 
 ![Terrain の直接の保持元と、現在地・地図・クエストからの保持経路](Guide/Owners.png)
+
+[地図をオフにした後](Guide/AfterMap.png) は `Map → West` が消え、`Terrain` の直接の保持は 1 件、起点は 2 件になります。右側の **経路** で 1 本ずつ確認できます。**絞り込み解除** で全体に戻ります。
+
+**Ctrl / Cmd + F** で検索します。`East` のように複数件が一致する場合は **F3** と **Shift + F3** で移動できます。
 
 | 試したいこと | 手順 |
 |---|---|
@@ -48,12 +52,12 @@
 [SharedTerrainExample.RunAsync](Assets/Harbor/SharedTerrainExample.cs) の本体です。`catalog` は [Harbor.asset](Assets/Data/Harbor.asset)、`show` は状態を受け取る `Action<SceneSnapshot>` です。Unity のメインスレッド上で、デモと同時に別のホストを起動しないようにします。
 
 ```csharp
-await using var host = new UnitySceneHost(catalog.Build());
-var world = host.Runtime.Root.CreateChild("World");
-var map = host.Runtime.Root.CreateChild("Map");
+await using var host = catalog.CreateHost();
+var world = host.Root.CreateChild("World");
+var map = host.Root.CreateChild("Map");
 
-var east = await world.AcquireAsync("East", SceneMode.Run, "プレイヤーの現在地");
-var west = await map.AcquireAsync("West", SceneMode.Run, "地図で西港を表示");
+var east = await world.RunAsync("East", "プレイヤーの現在地");
+var west = await map.RunAsync("West", "地図で西港を表示");
 show(host.Runtime.Explain("Terrain")); // 2 件。物理シーンは 1 つ。
 
 await east.DisposeAsync();
@@ -64,6 +68,12 @@ show(host.Runtime.Explain("Terrain")); // 0 件。最後の依存が外れて解
 ```
 
 この例だけを実行するには Unity の **Window → General → Test Runner → PlayMode** で `TwoPortsUseOneTerrainUntilBothReturn` を実行します。保持数は `2 → 1 → 0`、`SceneManager` で数える Terrain の実体は `1 → 1 → 0` です。
+
+## 遅れて届いた入力で移動を取り消す
+
+Unity の Test Runner で PlayMode の `OnlyConfirmedPortChangesReachUnity` を実行します。[RollbackHarborExample.cs](Assets/Harbor/RollbackHarborExample.cs) は通信 SDK を使わずに、予測の修正と実際の Additive ロードの境界を示します。
+
+西港への移動と退出を予測しても、東港と地形は残ります。遅れて届いた「東港に残る」という入力で両方の予測を破棄します。次の移動が確定したときだけ西港をロードし、同じ地形を引き継ぎます。最後に退出が確定すると両方を解放します。
 
 ## コードを読む順番
 

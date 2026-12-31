@@ -6,7 +6,7 @@ C# の XML ドキュメントコメントと [API ガイド](api.md) を、[Doxy
 
 手元の `artifacts/reference/index.html` を開きます。共有するときは `artifacts/USceneGraph-API.zip` を渡します。受け取った側はフォルダー全体を展開して `index.html` を開くと、オフラインでも検索できます。
 
-**型一覧** から `SceneScope` を開くか、検索欄に `AcquireAsync` と入力すると、引数や返却方法を確認できます。検索欄は `T` キーでも開けます。
+**型一覧** から `SceneScope` を開くか、検索欄に `RunAsync` や `HoldAsync` と入力すると、引数や返却方法を確認できます。検索欄は `T` キーでも開けます。
 
 ## 初回の準備
 

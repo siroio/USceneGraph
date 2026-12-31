@@ -23,6 +23,12 @@ namespace USceneGraph.Unity.Editor
         /// <summary>グラフを表示するときだけ使う画角や配置の操作領域。</summary>
         private VisualElement _graphTools;
 
+        /// <summary>グラフ検索中だけ表示する前後への移動と確定操作。</summary>
+        private VisualElement _matchTools;
+
+        /// <summary>描画上限を越えたノードも含む、現在の検索に一致した項目。</summary>
+        private GraphNode[] _matches;
+
         /// <summary>全ノードから検索して表示する一覧。</summary>
         private GraphTable _table;
 
@@ -55,15 +61,14 @@ namespace USceneGraph.Unity.Editor
             _revealRow = bottom.Append(new ToolbarButton(RevealRow) { name = "reveal-row", text = "グラフで表示",
                 tooltip = "選択した項目をグラフで表示します。ダブルクリックまたは Enter でも移動できます。" });
             _revealRow.style.display = DisplayStyle.None;
-            _search.tooltip += "  (Ctrl / Cmd + F)   ↓ 一覧   Enter グラフで表示";
-            RegisterCallback<KeyDownEvent>(e =>
-            {
-                if (!e.actionKey || e.keyCode != KeyCode.F || e.altKey || e.shiftKey) return;
-                var input = _search.Q<TextField>();
-                input?.Focus();
-                input?.SelectAll();
-                e.StopPropagation();
-            }, TrickleDown.TrickleDown);
+            _matchTools = bottom.Part("graph-tools");
+            _matchTools.name = "match-tools";
+            _matchTools.style.display = DisplayStyle.None;
+            _matchTools.Append(new ToolbarButton(() => StepMatch(true)) { text = "前へ", tooltip = "前の一致へ (Shift + F3)" });
+            _matchTools.Append(new ToolbarButton(() => StepMatch(false)) { text = "次へ", tooltip = "次の一致へ (F3)" });
+            _matchTools.Append(new ToolbarButton(RevealRow) { text = "グラフで表示", tooltip = "検索を確定して移動 (Enter)" });
+            _search.tooltip += "   ↓ 一覧   Enter グラフで表示";
+            this.BindSearch(_search, StepMatch);
             _search.RegisterCallback<KeyDownEvent>(e =>
             {
                 if (e.actionKey || e.altKey || e.shiftKey) return;
@@ -79,6 +84,35 @@ namespace USceneGraph.Unity.Editor
                 else return;
                 e.StopPropagation();
             }, TrickleDown.TrickleDown);
+        }
+
+        /// <summary>一致した件数と表示中の位置を表示する。一覧では標準の行移動を使う。</summary>
+        private void UpdateMatches(GraphNode[] matches)
+        {
+            _matches = matches;
+            bool many = matches is { Length: > 1 };
+            _matchTools.style.display = many ? DisplayStyle.Flex : DisplayStyle.None;
+            _graphTools.style.display = many || _browsing ? DisplayStyle.None : DisplayStyle.Flex;
+            if (matches == null) return;
+            int index = Array.FindIndex(matches, match => match.Id == _selected);
+            _counter.text = index < 0 ? $"一致 {matches.Length} 件" : $"一致 {index + 1} / {matches.Length}";
+        }
+
+        /// <summary>検索語を残して直接一致だけを巡回し、描画範囲外の対象も表示に含める。</summary>
+        internal void StepMatch(bool previous)
+        {
+            if (_browsing || _matches == null || _matches.Length == 0) return;
+            int index = Array.FindIndex(_matches, match => match.Id == _selected);
+            var node = _matches[GraphElements.NextMatch(index, _matches.Length, previous)];
+            _selected = node.Id;
+            if (_canvas.ShowsFullLayout)
+            {
+                _canvas.Highlight(node);
+                _inspector.Show(Document, node);
+                UpdateMatches(_matches);
+            }
+            else Redraw(false, false);
+            _canvas.Reveal(_selected);
         }
 
         /// <summary>問題のあるノードへの絞り込みとその解除を切り替える。</summary>

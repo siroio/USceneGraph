@@ -1,8 +1,14 @@
-# USceneGraph 1.0.0-rc.4  導入ガイド
+# USceneGraph 1.0.0-rc.6  導入ガイド
 
 Unity 6000.3 用。まず [シーンの準備と Scene Graph](../README.md) に沿って Bootstrap、Scene List、各シーンの SceneEntry を用意する。UI の表示先と転送中も残すプレイヤーは Bootstrap に置く。以下の例は `USceneGraph`、`USceneGraph.Navigation`、`USceneGraph.Streaming`、`USceneGraph.Unity`、`UnityEngine.UIElements` を参照する。
 
+通信を使う場合は [プレイヤーの所有権とロールバック](multiplayer.md) を参照する。
+
 ## 保持と参照を分ける
+
+`SceneCatalogAsset` から `catalog.CreateHost()` でホストを作る。`host.Root.RunAsync("Audio")` は起動、`host.Root.HoldAsync("West")` は先読み。返された `ValueTask` を一度だけ `await` し、利用が終わったら取得した `SceneLease` を `DisposeAsync` で返す。既存の `AcquireAsync(key, mode, reason, token)` は引き続き `Task<SceneLease>` を返す。
+
+理由を省略すると呼び出し元のメンバー名が記録される。ゲーム上の目的を残す場合は第 2 引数に渡す。待機を取り消す場合は `token: destroyCancellationToken` も指定できる。取得成立後の返却は利用者か親スコープが行う。
 
 一つのゲームセッションに `UnitySceneHost` を一つ作る。同じ Runtime で起動できる NavigationHost と WorldStream はそれぞれ一つ。各シーンには必要なインターフェイスと子スコープを渡す。ホストやマネージャーの全シーン検索は不要。
 
@@ -96,11 +102,11 @@ if (answer.End != ModalEnd.Answered || !answer.Value) return;
 共通地形 `Terrain` を Scene List に置き、東西の区画 `East` と `West` を [Addressables Groups に登録](../README.md#addressables-のシーンを使う)する。グラフで両方から `Terrain` へ「必須」を張る。同名のシーンも、GUID とパスの組が違えば別の実体として扱う。次の例の `quest` と `player` は同じホストで作った別スコープ。
 
 ```csharp
-await using (var west = await player.AcquireAsync("West", SceneMode.Run, "隣の区画"))
+await using (var west = await player.RunAsync("West", "隣の区画"))
 {
-    await using (var pin = await quest.AcquireAsync("East", SceneMode.Hold, "帰り道"))
+    await using (var pin = await quest.HoldAsync("East", "帰り道"))
     {
-        await using (var east = await player.AcquireAsync("East", SceneMode.Run, "現在地"))
+        await using (var east = await player.RunAsync("East", "現在地"))
         {
             UnityEngine.Debug.Assert(pin.InstanceId == east.InstanceId);
             UnityEngine.Debug.Assert(host.Runtime.Explain("Terrain").Owners.Count == 2);
@@ -140,7 +146,7 @@ await pin.DisposeAsync();
 ## 再生中にデバッグシーンだけを追加する
 
 1. Scene Catalog に検証用シーンを登録し、Scene Graph の「編集」で **デバッグ専用** を有効にする。通常ビルドの Scene List と Addressables のビルド対象から外す。依存先として通常の地形や音声などを指定できる。逆に通常シーンからデバッグ専用シーンへの必須依存は通常ビルドでエラーになる。
-2. Editor で `new UnitySceneHost(asset.Build())` を起動する。再生中に Scene Graph の対象ホストを選び、デバッグ専用ノードの **デバッグ追加** を押す。Scene List にない場合は EditorSceneManager.LoadSceneAsyncInPlayMode を使う。`EditorDebug` の Run が記録される。
+2. Editor で `asset.CreateHost()` を起動する。再生中に Scene Graph の対象ホストを選び、デバッグ専用ノードの **デバッグ追加** を押す。Scene List にない場合は EditorSceneManager.LoadSceneAsyncInPlayMode を使う。`EditorDebug` の Run が記録される。
 3. **デバッグ解除** かウィンドウを閉じる操作でそのウィンドウの要求を返す。他のウィンドウやゲーム側の要求は残る。観察だけで自動取得することはない。
 4. `Build(false)` または通常の生成物 `SceneBindings.CreateCatalog()` にはデバッグ専用シーンを含めない。生成プロファイルの Include Debug は開発ビルド用。デバッグ専用シーンは開発用の Scene List に登録して使う。通常ビルドではオフにし、デバッグ専用シーンを Scene List から外して再生成する。
 

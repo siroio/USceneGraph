@@ -148,6 +148,18 @@ public sealed class AllocationTests
         }
 
         Measure($"Shared-{historyCapacity}", () => RoundTrip("Audio"), maxAverageBytes: 232);
+        Measure($"RunShared-{historyCapacity}", () =>
+        {
+            var acquire = scope.RunAsync("Audio", "visit");
+            Check(acquire.IsCompletedSuccessfully);
+            Check(acquire.Result.DisposeAsync().IsCompletedSuccessfully);
+        }, maxAverageBytes: 160);
+        Measure($"HoldShared-{historyCapacity}", () =>
+        {
+            var acquire = scope.HoldAsync("Audio", "preload");
+            Check(acquire.IsCompletedSuccessfully);
+            Check(acquire.Result.DisposeAsync().IsCompletedSuccessfully);
+        }, maxAverageBytes: 160);
         Assert.That(Measure($"LeaseLifetime-{historyCapacity}", () =>
             Check(!anchor.Lifetime.IsCancellationRequested)), Is.Zero);
 

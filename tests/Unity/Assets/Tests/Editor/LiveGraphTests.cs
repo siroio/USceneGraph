@@ -68,6 +68,17 @@ namespace USceneGraph.Tests
             var terrain = graph.Document.Scenes["Terrain"];
             var reasons = Retention.Explain(terrain);
             Assert.That(reasons.Count, Is.EqualTo(3));
+            var latest = panel.Q<Button>("current");
+            Assert.That(latest.text, Is.EqualTo("直近の Run　B"));
+            Assert.That(latest.tooltip, Does.Contain("App/Quest → B").And.Contain("other area"));
+            Assert.That(panel.Q<Label>("direct-count").text, Does.Contain("2 件"));
+            Assert.That(panel.Q<Label>("shared-owner").text, Does.Contain("A 経由の 2 件"));
+            Assert.That(panel.Q<Foldout>("retention-routes").text, Does.Contain("(3)"));
+            panel.Select("scene/A");
+            Assert.That(panel.Q<Label>("direct-count").text, Does.Contain("2 件"));
+            Assert.That(panel.Q<Button>("direct-owner").text, Is.EqualTo("Quest ×2"));
+            Assert.IsNull(panel.Q<Label>("shared-owner"));
+            panel.Select("scene/Terrain");
             panel.TraceReason(reasons.Single(r => r.Text.Contains("second")));
             var canvas = panel.Q<GraphCanvas>();
             Assert.That(canvas.nodes.ToList().Select(n => n.name),

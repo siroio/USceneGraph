@@ -377,6 +377,12 @@ namespace USceneGraph.Tests
                     Assert.That(Focused() == search || Focused() != null && search.Contains(Focused()),
                         "Ctrl/Cmd+F focuses only this search field");
                     search.value = "Area.unity";
+                    string first = panel.SelectionId;
+                    Key(search.Q<TextField>(), KeyCode.F3);
+                    Assert.That(panel.SelectionId, Is.Not.EqualTo(first));
+                    Key(search.Q<TextField>(), KeyCode.F3, EventModifiers.Shift);
+                    Assert.That(panel.SelectionId, Is.EqualTo(first));
+                    Assert.That(search.value, Is.EqualTo("Area.unity"));
                     Key(search.Q<TextField>(), KeyCode.DownArrow);
                     yield return null;
                     var list = panel.Q<GraphTable>();

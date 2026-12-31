@@ -15,12 +15,12 @@ namespace SharedHarbor
         /// <remarks>保持数は 2、1、0、物理シーン数は 1、1、0。Unity のメインスレッドで Bootstrap のデモとは別に実行すること。</remarks>
         public static async Task RunAsync(SceneCatalogAsset catalog, Action<SceneSnapshot> show)
         {
-            await using var host = new UnitySceneHost(catalog.Build());
-            var world = host.Runtime.Root.CreateChild("World");
-            var map = host.Runtime.Root.CreateChild("Map");
+            await using var host = catalog.CreateHost();
+            var world = host.Root.CreateChild("World");
+            var map = host.Root.CreateChild("Map");
 
-            var east = await world.AcquireAsync("East", SceneMode.Run, "プレイヤーの現在地");
-            var west = await map.AcquireAsync("West", SceneMode.Run, "地図で西港を表示");
+            var east = await world.RunAsync("East", "プレイヤーの現在地");
+            var west = await map.RunAsync("West", "地図で西港を表示");
             show(host.Runtime.Explain("Terrain"));
 
             await east.DisposeAsync();

@@ -41,6 +41,9 @@ namespace SharedHarbor
         /// <summary>音声シーンのロードを伴わずに参照できる鐘の公開先。</summary>
         private readonly SceneRef<IHarborBell> _bell;
 
+        /// <summary>セッション全体で共有する音声。終了時にルートと一緒に返却する。</summary>
+        private SceneLease _audio;
+
         /// <summary>地図が西港の表示に使う取得。閉じている間は null。</summary>
         private SceneLease _mapLease;
 
@@ -55,8 +58,8 @@ namespace SharedHarbor
             _bell = Catalog.Service("Bell").Reference<IHarborBell>();
             Host = new UnitySceneHost(Catalog);
             Host.StartWorld(asset.world.Build(), asset.world.Options());
-            Quest = Host.Runtime.Root.CreateChild("Quest");
-            _map = Host.Runtime.Root.CreateChild("Map");
+            Quest = Host.Root.CreateChild("Quest");
+            _map = Host.Root.CreateChild("Map");
         }
 
         /// <summary>共通音を取得し、東港が起動した後に地図と帰還地点を有効にする。</summary>
@@ -65,7 +68,7 @@ namespace SharedHarbor
         /// <exception cref="InvalidOperationException">開始地点の東港が使用可能にならなかった場合。</exception>
         public async Task StartAsync()
         {
-            await Host.Runtime.Root.AcquireAsync("Audio", SceneMode.Run, "港の共通音");
+            _audio = await Host.Root.RunAsync("Audio", "港の共通音");
             await Host.World.UpdateAsync(East, Time.unscaledTimeAsDouble);
             if (!Host.World.IsAreaReady(East))
                 throw new InvalidOperationException("東港の準備に失敗しました。");
@@ -127,7 +130,7 @@ namespace SharedHarbor
         /// <returns>サービスを呼び出せた場合は true。音声シーンが利用できなければ false。</returns>
         public bool Ring()
         {
-            if (!Host.Runtime.Root.TryResolve(_bell, out var handle) || !handle.TryGet(out var bell))
+            if (_audio?.IsValid != true || !Host.Root.TryResolve(_bell, out var handle) || !handle.TryGet(out var bell))
                 return false;
 
             bell.Ring();

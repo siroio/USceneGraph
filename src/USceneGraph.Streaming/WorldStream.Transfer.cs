@@ -143,14 +143,14 @@ namespace USceneGraph.Streaming
             var token = request.Abort.Token;
             request.Holds = _scope.CreateChild("Transfer-" + request.Id);
             foreach (var area in targets)
-                await request.Holds.AcquireAsync(area.Key, SceneMode.Hold, "Transfer staging", token);
+                await request.Holds.HoldAsync(area.Key, "Transfer staging", token);
 
             foreach (var area in targets)
             {
                 token.ThrowIfCancellationRequested();
                 var scope = _scope.CreateChild("Destination-" + request.Id);
                 request.ToRelease.Add(scope);
-                var lease = await scope.AcquireAsync(area.Key, SceneMode.Run, "Transfer destination", token);
+                var lease = await scope.RunAsync(area.Key, "Transfer destination", token);
                 request.Staged[area.Key] = new Claim(scope, lease);
             }
         }

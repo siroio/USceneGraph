@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -9,6 +10,30 @@ namespace USceneGraph.Unity.Editor
     /// <summary>シーングラフの各ペインで共有する UI Toolkit 要素と表示用の文言。</summary>
     internal static class GraphElements
     {
+        /// <summary>一致が 1 件以上のとき、未選択なら先頭または末尾から巡回する。</summary>
+        internal static int NextMatch(int current, int count, bool previous) =>
+            previous ? (current <= 0 ? count - 1 : current - 1) : (current + 1) % count;
+
+        /// <summary>ウィンドウ内で検索欄へ移動し、F3 で次、Shift + F3 で前の一致へ移動する。</summary>
+        internal static void BindSearch(this VisualElement pane, ToolbarSearchField field, Action<bool> step)
+        {
+            field.tooltip += "   Ctrl / Cmd + F で検索、F3 / Shift + F3 で次・前へ";
+            pane.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (e.altKey) return;
+                if (e.actionKey && !e.shiftKey && e.keyCode == KeyCode.F)
+                {
+                    var input = field.Q<TextField>();
+                    input?.Focus();
+                    input?.SelectAll();
+                }
+                else if (!e.actionKey && e.keyCode == KeyCode.F3 && !string.IsNullOrWhiteSpace(field.value))
+                    step(e.shiftKey);
+                else return;
+                e.StopPropagation();
+            }, TrickleDown.TrickleDown);
+        }
+
         /// <summary>アセットが存在し、保存済みなら Unity から編集可能かを調べる。</summary>
         internal static bool CanEdit(UnityEngine.Object asset) =>
             asset && (!EditorUtility.IsPersistent(asset) || AssetDatabase.IsOpenForEdit(asset));

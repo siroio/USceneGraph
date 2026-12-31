@@ -1,0 +1,56 @@
+name: Verification
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      unity:
+        description: Run release verification on the licensed Unity Windows runner
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '9.0.x'
+          cache: true
+          cache-dependency-path: '**/packages.lock.json'
+      - name: Test Core and Roslyn, verify the UPM package
+        shell: pwsh
+        run: ./tools/VerifyPackage.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: packages-and-tests
+          path: artifacts/ci/
+          if-no-files-found: error
+
+  unity:
+    needs: package
+    if: github.event_name == 'workflow_dispatch' && inputs.unity && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: [self-hosted, Windows, X64, uscenegraph-unity]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify the tarball in isolated Unity projects
+        shell: pwsh
+        run: ./tools/VerifyRelease.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: unity-verification
+          path: artifacts/rc-*/package/verification-*/
+          if-no-files-found: warn

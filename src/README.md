@@ -4,6 +4,8 @@
 
 [画面・ワールド・サービス・コード生成の導入ガイド](Documentation~/index.md) に、UI Toolkit への接続、モーダルの待ち方、ワープの安全確認、生成と照合の手順をまとめた。
 
+[通信とロールバック](Documentation~/multiplayer.md) では、プレイヤーの参加・退出、Netcode for GameObjects と EOS の併用、確定した tick でのシーン切り替えを扱う。
+
 [Navigation Graph の設定と実行例](Documentation~/navigation.md) では、ビューの一括生成、起動、入れ子のセッション、型付きの引数、複数階層の Back、独自の遷移と先読み、メモリ予算と失敗時の復元を扱う。既存カタログの既定は Routes。UniTask、VContainer、R3 はそれぞれ任意で利用できる。
 
 ## プロジェクトへの導入
@@ -14,6 +16,10 @@
 4. Enter Play Mode の **Reload Scene** を有効にする。**Reload Domain** は無効でもよい。シーンリロードを無効にした状態では、ホスト生成時に例外で設定を案内する。
 
 ### 管理対象シーンの構造
+
+管理対象のシーンをアクティブにして、**Tools → USceneGraph → アクティブシーンに SceneEntry を作成** を選ぶ。確認後、既存のルートを順序と姿勢を保って `Content` の下に移す。変更は一度の Undo で戻せる。保存は手動で行う。起動シーンには実行しない。
+
+既に `SceneEntry` がある場合や編集できないルートを含む場合は、変更前に中止する。マルチシーン編集では、ほかのシーンは変更しない。
 
 ```text
 Entry                  有効な唯一のルート。SceneEntry と必要に応じて SceneController
@@ -35,7 +41,7 @@ Entry                  有効な唯一のルート。SceneEntry と必要に応�
 4. Scene Catalog を保存し、Generation Profile がある場合は再生成する。編集時はグループ名・アドレス・GUID で検索できる。二重登録、グループの設定不足、GUID 不一致はノードの警告を確認する。デバッグ専用シーンは通常配布するグループから外す。
 5. Player 向けには Addressables のコンテンツをビルドする。今回の検証では **Build Addressables on Player Build** を有効にし、ローカルグループの実ファイルを使った。旧バージョンの Bundle を使い回す場合は、Content の停止処理を反映するため一度クリーンビルドする。
 
-たとえば東西の `Area.unity` を別グループまたは別アドレスに置き、両方から Scene List の `Terrain` を必須にする。東を先読みしてから東西を開くときも `AcquireAsync` を使う。東の `Hold` と `Run` はシーンを一つ共有し、`Run` がなくなると Content だけが停止する。東の最後の要求を返すと東のシーンが解放され、西が使う地形は残る。共有 Bundle が解放される時点は Addressables 側の参照数とグループのパック方法にもよる。
+たとえば東西の `Area.unity` を別グループまたは別アドレスに置き、両方から Scene List の `Terrain` を必須にする。東を `HoldAsync` で先読みし、東西を `RunAsync` で起動する。東の `Hold` と `Run` はシーンを一つ共有し、`Run` がなくなると Content だけが停止する。東の最後の要求を返すと東のシーンが解放され、西が使う地形は残る。共有 Bundle が解放される時点は Addressables 側の参照数とグループのパック方法にもよる。
 
 [AddressableDelivery](USceneGraph.Addressables/AddressableDelivery.cs) が Unity の [LoadSceneAsync](https://docs.unity3d.com/Packages/com.unity.addressables@2.9/manual/LoadingScenes.html) で Additive ロードし、返却された `Scene` と元のフルパスを照合する。シーンの activation は完了させ、`SceneEntry` で Content の起動を制御する。`Hold` は Bundle のダウンロードだけを行う処理ではない。シーン単位のハンドルは Adapter に任せ、ゲームから手動で `Addressables.Release` しない。
 
@@ -43,12 +49,18 @@ Entry                  有効な唯一のルート。SceneEntry と必要に応�
 
 **Window → USceneGraph → Scene Graph** を開く。編集時はプロジェクトの宣言を表示し、再生中は実際の `UnitySceneHost` ごとに状態を表示する。通常の表示と追跡は取得・返却を行わない。明示的な「テスト再生」だけが専用ホストを作る。
 
+### グラフ内を移動する
+
+- Scene Graph と Navigation Graph では **Ctrl / Cmd + F** で検索欄に移る。**F3** で次の一致、**Shift + F3** で前の一致へ移る。
+- Scene Graph では一致したシーンの隣接ノードも描画する。巡回と一致件数は検索に直接一致したものだけが対象。**Enter** で検索を確定し、**↓** で一覧に移る。
+- 再生中の「直接の保持」は、対象シーンを保持する要求の件数。複数の利用者が同じシーンを経由して依存先を保持する場合は、「保持の理由と経路」で各起点を確認できる。
+
 ### 編集時の準備
 
 1. **Assets → Create → USceneGraph → Scene Catalog** で [SceneCatalogAsset](USceneGraph.Unity/SceneCatalogAsset.cs) を作る。Scene Graph で未選択なら「新規」、選択中なら「カタログ → 新規作成…」でも作成できる。
 2. カタログをダブルクリックすると、書き込み可能な場合は編集状態で開く。**＋ シーン** で名前やフォルダーを検索するか、Project からシーンをドロップする。キーは一意にする。シーンを移動した場合はアセットを再指定し、Scene List または Addressables Groups と照合して再生成する。
 3. 別のカタログに切り替えるときは左上のアセット欄で選ぶ。シーンが開かれていなくても [プレビューシーン](https://docs.unity3d.com/6000.3/Documentation/ScriptReference/SceneManagement.EditorSceneManager.OpenPreviewScene.html) を使って順に検査する。編集中のシーンでは未保存の内容を使う。検査はシーンを保存しない。`ExecuteAlways` などの独自処理はプレビュー環境でも副作用が出ないようにする。
-4. ゲーム側から `new UnitySceneHost(catalog.Build())` に同じアセットを渡す。コードで `SceneCatalog` を作る構成でも、再生中のグラフは利用できる。実行中のホストには作成時の定義が使われる。
+4. ゲーム側から同じアセットの `catalog.CreateHost()` を呼ぶ。コードで `SceneCatalog` を作る構成でも、再生中のグラフは利用できる。実行中のホストには作成時の定義が使われる。
 
 シーンに保存するオブジェクト参照には [SerializedSceneRef<T>](USceneGraph.Unity/SerializedSceneRef.cs) を使う。たとえば次のフィールドを `A` に置き、Inspector で `Scene Key = B`、`Export Id = Door` と設定する。`B` の `SceneEntry.Objects` で `Door` を公開する。
 
@@ -170,7 +182,7 @@ static class WorldAuthoring
 
 ## 取得と返却
 
-次は検証用プロジェクトのパスを使った例。ゲームでは Bootstrap でセッションごとにホストを一つ作り、同じ `Runtime.Root` の子をワールドやクエストに渡す。
+次は検証用プロジェクトのパスを使った例。ゲームでは Bootstrap でセッションごとにホストを一つ作り、同じ `host.Root` の子をワールドやクエストに渡す。
 
 ```csharp
 using System.Threading.Tasks;
@@ -191,18 +203,18 @@ public static class TownExample
         });
 
         await using var host = new UnitySceneHost(catalog);
-        var app = host.Runtime.Root;
+        var app = host.Root;
         await using var world = app.CreateChild("World");
         await using var quest = app.CreateChild("Quest");
-        await using var audio = await app.AcquireAsync("Audio", SceneMode.Run, "session");
+        await using var audio = await app.RunAsync("Audio", "session");
 
-        await using var pin = await quest.AcquireAsync("A", SceneMode.Hold, "quest");
+        await using var pin = await quest.HoldAsync("A", "quest");
         SceneHandle<GameObject> oldDoor;
-        await using (var east = await world.AcquireAsync("A", SceneMode.Run, "player"))
+        await using (var east = await world.RunAsync("A", "player"))
         {
             oldDoor = east.Require<GameObject>("Door");
             if (oldDoor.TryGet(out var door)) Debug.Log(door.name);
-            await using var west = await world.AcquireAsync("B", SceneMode.Run, "map");
+            await using var west = await world.RunAsync("B", "map");
             Debug.Log(host.Runtime.Explain("Terrain").Owners.Count); // 2
         }
 
